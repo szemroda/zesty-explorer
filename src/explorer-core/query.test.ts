@@ -243,6 +243,31 @@ describe('graph queries', () => {
     expect(filterNodeItemIds(graph, 'node-root', rootIds, [], 'excluded')).toEqual([]);
   });
 
+  it('matches rich text by the characters its entities show', () => {
+    const root = snapshot([
+      item('7-fish', { body: '<p>Fish &amp; chips</p>' }),
+      item('7-cafe', { body: '<p>caf&eacute;&nbsp;bar &#8211; open &#150; late</p>' }),
+    ]);
+    const graph = parentChildGraph(root, snapshot([]), new Map());
+    const rootIds = root.items.map((entry) => entry.id);
+
+    expect(filterNodeItemIds(graph, 'node-root', rootIds, [], 'fish & chips')).toEqual(['7-fish']);
+    expect(filterNodeItemIds(graph, 'node-root', rootIds, [], 'café bar – open – late')).toEqual([
+      '7-cafe',
+    ]);
+    expect(
+      filterNodeItemIds(graph, 'node-root', rootIds, [
+        {
+          id: 'body',
+          nodePath: [],
+          fieldPath: ['body'],
+          operator: 'equals',
+          value: 'Fish & chips',
+        },
+      ]),
+    ).toEqual(['7-fish']);
+  });
+
   it('keeps table filtering local to that node', () => {
     const graph = createExplorerGraph({
       rootNodeId: 'node-root',

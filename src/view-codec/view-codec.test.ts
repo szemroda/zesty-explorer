@@ -87,6 +87,10 @@ describe('ViewCodec', () => {
       withRoot({ reference: { ...root.reference, area: 'other' } }),
     ],
     ['pinned columns', withPresentation({ pinnedColumns: ['title'] })],
+    [
+      'widths of fields named like ephemeral state',
+      withPresentation({ columnWidths: { page: 180, token: 240 } }),
+    ],
   ])('round-trips %s', (_, state) => {
     expect(roundTrip(state)).toEqual({ ok: true, state });
   });
@@ -134,7 +138,11 @@ describe('ViewCodec', () => {
   });
 
   it('refuses secrets and ephemeral state at runtime', () => {
-    for (const extra of [{ sessionToken: 'secret' }, { expandedRows: ['7-a'] }])
+    for (const extra of [
+      { sessionToken: 'secret' },
+      { expandedRows: ['7-a'] },
+      { columnWidths: { token: 'secret' } },
+    ])
       expect(() => ViewCodec.encode(shared({ ...view, ...extra }))).toThrow(
         /non-secret view state/i,
       );

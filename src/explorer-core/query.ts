@@ -9,6 +9,7 @@ import type {
   SortState,
   ViewFilter,
 } from '../domain';
+import { decodeHtmlEntities } from './html-entities';
 
 export type ResolvedFieldValue =
   | { readonly kind: 'missing' }
@@ -101,9 +102,9 @@ export function resolveFieldPath(item: ContentItem, path: FieldPath): ResolvedFi
   return invalid;
 }
 
+/** The text a value shows: tags dropped, character references decoded, whitespace collapsed. */
 export function stripHtml(value: string): string {
-  return value
-    .replace(/<[^>]*>/g, ' ')
+  return decodeHtmlEntities(value.replace(/<[^>]*>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }

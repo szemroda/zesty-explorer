@@ -9,6 +9,7 @@ import type {
   RelationshipDefinition,
   Scalar,
 } from '../domain';
+import { isScalar } from './query';
 
 export type RelationshipIndex = ReadonlyMap<Scalar, readonly ItemZuid[]>;
 
@@ -29,9 +30,8 @@ function relationshipJoinPaths(relationship: RelationshipDefinition): {
     : { parent: ['id'], child: relationship.field };
 }
 
-function isScalar(value: unknown): value is Scalar {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
-}
+/** Item metadata a relationship can join on, beside content fields and the item ZUID. */
+export const metadataJoinPaths: ReadonlySet<string> = new Set(['created', 'modified', 'version']);
 
 function itemPathValue(item: ContentItem, path: FieldPath): unknown {
   const [head, ...tail] = path;
@@ -39,7 +39,9 @@ function itemPathValue(item: ContentItem, path: FieldPath): unknown {
   let value: unknown;
   if (head === 'id') value = item.id;
   else if (head === 'metadata') value = item.metadata;
-  else value = item.fields[head];
+  else if (metadataJoinPaths.has(head) && !Object.hasOwn(item.fields, head)) {
+    value = item.metadata[head];
+  } else value = item.fields[head];
 
   for (const segment of tail) {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
@@ -190,7 +192,7 @@ export function scalarFieldPaths(
   schema: CollectionSchema,
   snapshot?: CollectionSnapshot,
 ): readonly string[] {
-  const paths = new Set<string>(['id', 'created', 'modified', 'version']);
+  const paths = new Set<string>(['id', ...metadataJoinPaths]);
   for (const field of schema.fields) {
     if (field.kind !== 'structured') paths.add(field.name);
   }
