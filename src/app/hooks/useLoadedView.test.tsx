@@ -10,10 +10,10 @@ import {
   type ExplorerError,
   type ModelZuid,
 } from '../../domain';
+import { collectionApi } from '../../test/app-helpers';
 import { collectionNode, queryClientWrapper } from '../../test/fixtures';
 import type { CollectionApi } from '../../zesty-api';
 import type { LoadedCollection } from '../load-view';
-import { collectionApi } from './test-helpers';
 import { useLoadedView } from './useLoadedView';
 
 const generated = generateRelationshipGraph(2);
@@ -26,10 +26,14 @@ function collectionSnapshot(modelZuid: ModelZuid): CollectionSnapshot {
 const loadSnapshot: CollectionApi['loadCollectionSnapshot'] = (reference) =>
   Effect.succeed(collectionSnapshot(reference.modelZuid));
 
-// Renders the hook for a latest view of `root` in en-US; `rerender` changes the content state.
+// Renders the hook for a view of `root` in en-US, latest unless `contentState` says otherwise;
+// `rerender` changes the content state.
 function renderLoadedView(
   api: CollectionApi,
-  options: Partial<Parameters<typeof useLoadedView>[0]> = {},
+  {
+    contentState: initialState = 'latest',
+    ...options
+  }: Partial<Parameters<typeof useLoadedView>[0]> = {},
   client = new QueryClient(),
 ) {
   return renderHook(
@@ -45,7 +49,7 @@ function renderLoadedView(
         ...options,
       }),
     {
-      initialProps: { contentState: options.contentState ?? 'latest' },
+      initialProps: { contentState: initialState },
       wrapper: queryClientWrapper(client),
     },
   );
@@ -154,10 +158,15 @@ describe('loaded view query', () => {
     expect(result.current.loadedView).toBeUndefined();
   });
 
+  // A named language is read at once, before the instance's languages confirm it.
   it.each([
-    { language: undefined, reads: 'de-DE', when: 'the view names none' },
-    { language: 'cs', reads: 'cs', when: 'the view names one the instance has' },
-    { language: 'fr-FR', reads: 'de-DE', when: 'the instance no longer has the named one' },
+    { language: undefined, reads: ['de-DE'], when: 'the view names none' },
+    { language: 'cs', reads: ['cs'], when: 'the view names one the instance has' },
+    {
+      language: 'fr-FR',
+      reads: ['fr-FR', 'de-DE'],
+      when: 'the instance no longer has the named one',
+    },
   ])('reads $reads when $when', async ({ language, reads }) => {
     const loadCollectionSnapshot = vi.fn(loadSnapshot);
     const { result } = renderLoadedView(
@@ -173,23 +182,21 @@ describe('loaded view query', () => {
     );
 
     await waitFor(() => expect(result.current.status).toEqual({ kind: 'ready' }));
-    expect(result.current.contentScope).toEqual({ state: 'published', language: reads });
-    expect(loadCollectionSnapshot.mock.lastCall?.[1]).toEqual({
-      state: 'published',
-      language: reads,
-    });
+    expect(result.current.contentScope).toEqual({ state: 'published', language: reads.at(-1) });
+    expect(loadCollectionSnapshot.mock.calls.map(([, scope]) => scope)).toEqual(
+      reads.map((read) => ({ state: 'published', language: read })),
+    );
   });
 
   it('fails the view with the language list failure while its default language is unknown', async () => {
     const failure: ExplorerError = { kind: 'network', message: 'Unreachable' };
+    const loadCollectionSnapshot = vi.fn(loadSnapshot);
     const { result } = renderLoadedView(
-      collectionApi({
-        loadLanguages: () => Effect.fail(failure),
-        loadCollectionSnapshot: () => Effect.die('No snapshot is read without a language.'),
-      }),
+      collectionApi({ loadLanguages: () => Effect.fail(failure), loadCollectionSnapshot }),
       { language: undefined },
     );
 
     await waitFor(() => expect(result.current.status).toEqual({ kind: 'failed', failure }));
+    expect(loadCollectionSnapshot).not.toHaveBeenCalled();
   });
 });

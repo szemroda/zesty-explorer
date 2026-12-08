@@ -2,6 +2,7 @@ import { hashKey, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContentItem, ItemZuid } from '../../domain';
+import { itemReference } from '../../test/app-helpers';
 import { immediateRequestBudget } from '../../test/request-budget';
 import {
   countSavedVersionsOnScreen,
@@ -10,7 +11,6 @@ import {
   refreshActiveSavedVersions,
   type PublicationStatusSource,
 } from './publication-status-query';
-import { itemReference } from './test-helpers';
 
 const item: ContentItem = { id: '7-example', fields: {}, metadata: { version: 1 }, raw: {} };
 

@@ -16,7 +16,6 @@ const rootUrl = 'https://8-fixture.manager.zesty.io/content/6-rootmodel';
 const childUrl = 'https://8-fixture.manager.zesty.io/content/6-childmodel';
 
 interface FakeApiState {
-  unauthorized: boolean;
   networkFailure: boolean;
   partialRoot: boolean;
   forbiddenModels: Set<string>;
@@ -180,10 +179,6 @@ async function fulfillApi(route: Route, state: FakeApiState) {
   }
   expect(request.method()).toBe('GET');
   expect(request.headers().authorization).toBe(`Bearer ${syntheticToken}`);
-  if (state.unauthorized) {
-    await route.fulfill({ status: 401, headers: cors, json: {} });
-    return;
-  }
   const url = new URL(request.url());
   const data = zestyData(url, state);
   if (data === 'forbidden') await route.fulfill({ status: 403, headers: cors, json: {} });
@@ -193,7 +188,6 @@ async function fulfillApi(route: Route, state: FakeApiState) {
 
 async function installFakeApi(page: Page): Promise<FakeApiState> {
   const state: FakeApiState = {
-    unauthorized: false,
     networkFailure: false,
     partialRoot: false,
     forbiddenModels: new Set(),
@@ -565,7 +559,10 @@ test('loads saved versions of a published view, expanded rows first, then the re
       .getByRole('img', { name: 'Version v2 is the latest saved and currently published version' })
       .first(),
   ).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('status', { name: 'Loading publication status' })).not.toHaveCount(0);
+  // The last root row is still waiting for its saved versions.
+  await expect(
+    rootRows(page).last().getByRole('status', { name: 'Loading publication status' }),
+  ).toBeAttached();
 
   for (let pass = 0; pass < 3; pass += 1) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));

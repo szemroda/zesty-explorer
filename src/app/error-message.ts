@@ -9,6 +9,7 @@ export function describeExplorerError(error: ExplorerError, browserOrigin: strin
   return { message: error.message, recovery: recoveryFor(error, browserOrigin) };
 }
 
+// Exhaustive over `ExplorerError['kind']`: a new kind fails to compile until it has a case here.
 function recoveryFor(error: ExplorerError, browserOrigin: string): string {
   switch (error.kind) {
     case 'invalid-input':
@@ -35,10 +36,6 @@ function recoveryFor(error: ExplorerError, browserOrigin: string): string {
     case 'data-limit':
       return 'Narrow the view or remove collection nodes before retrying.';
     case 'cancelled':
-      return 'Retry the operation.';
-    default:
-      // A new error kind fails to compile here until it has a recovery of its own.
-      error satisfies never;
       return 'Retry the operation.';
   }
 }

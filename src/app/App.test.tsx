@@ -6,6 +6,7 @@ import { instanceReferenceFor } from '../collection-reference';
 import {
   decodeCollectionPage,
   fixtureCollectionPage,
+  fixtureItem,
   safeRequestUrl,
   type CollectionCatalog,
   type CollectionCatalogEntry,
@@ -18,6 +19,7 @@ import {
   type PersistedView,
   type ViewFilter,
 } from '../domain';
+import { choose } from '../test/app-helpers';
 import { collectionNode } from '../test/fixtures';
 import { immediateRequestBudget } from '../test/request-budget';
 import { ViewCodec, type SessionTokenStore } from '../view-codec';
@@ -553,11 +555,6 @@ describe('session tokens and the instance list', () => {
       open: () => loadCollections(storiesUrl),
     },
     {
-      source: 'item history',
-      failing: { loadInstanceUsers: () => Effect.fail(expired) },
-      open: () => submitStartForm(itemUrl),
-    },
-    {
       source: 'reading publications',
       failing: { loadModelPublishings: () => Effect.fail(expired) },
       view: { root: stories, viewFilters: [publicationFilter('one-of', ['published'])] },
@@ -583,6 +580,34 @@ describe('session tokens and the instance list', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     },
   );
+
+  it('asks for a new token, closing item details, when item history rejects it', async () => {
+    const authors = pending<never>();
+    const loadInstanceUsers = vi.fn<ZestyApi['loadInstanceUsers']>(() => Deferred.await(authors));
+    const store = renderApp({ loadInstanceUsers });
+    await submitStartForm(itemUrl);
+    const details = await screen.findByRole('dialog', { name: 'First story' });
+    await waitFor(() => expect(loadInstanceUsers).toHaveBeenCalled());
+    await act(() => Effect.runPromise(Deferred.fail(authors, expired)));
+    await expectTokenRequest();
+    expect(store.read('production')).toBeNull();
+    expect(details).not.toBeInTheDocument();
+  });
+
+  it('asks for a new token and keeps the linked view when Refresh is rejected', async () => {
+    let loads = 0;
+    await openStories({
+      loadCollectionSnapshot: () => {
+        loads += 1;
+        return loads === 2 ? Effect.fail(expired) : Effect.succeed(snapshot);
+      },
+    });
+    await screen.findByRole('row', { name: /First story/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await expectTokenRequest();
+    expect(loads).toBe(2);
+    expect(linkedView()?.root).toMatchObject({ name: 'Stories', reference: stories.reference });
+  });
 
   it.each([
     ['a root opened from its URL', '6-model123', false],
@@ -954,10 +979,7 @@ describe('shared views', () => {
       );
     const chooseLanguage = async (name: RegExp) => {
       fireEvent.click(screen.getByRole('combobox', { name: 'Content language' }));
-      const option = await screen.findByRole('option', { name });
-      fireEvent.pointerDown(option, { pointerType: 'mouse' });
-      fireEvent.pointerUp(option, { pointerType: 'mouse' });
-      fireEvent.click(option);
+      choose(await screen.findByRole('option', { name }));
     };
 
     await waitFor(() => expect(modelsRead('en-US')).toEqual(new Set(['6-model123', '6-child123'])));
@@ -1047,33 +1069,56 @@ describe('related collections', () => {
     await waitFor(() => expect(treeNames()).toEqual(['Stories']));
   });
 
-  it('finds related collections from the schemas Refresh reloaded', async () => {
-    let authorsLinkStories = true;
-    await openWithRelated({
+  // Authors links to Stories until `unlink` runs, as after its schema changes in Zesty.
+  function authorsLinkingStories() {
+    let linked = true;
+    return {
       loadCollectionSchema: schemasWith('6-authors123', () =>
         Effect.succeed(
-          authorsLinkStories
+          linked
             ? linksToStories('6-authors123')
             : { modelZuid: '6-authors123', label: '6-authors123', fields: [] },
         ),
       ),
-    });
+      unlink: () => {
+        linked = false;
+      },
+    };
+  }
+
+  it('lists the collections that reference a node from the schemas Refresh reloaded', async () => {
+    const authors = authorsLinkingStories();
+    await openStories(relatedApi({ loadCollectionSchema: authors.loadCollectionSchema }));
+    const openReferences = async () => {
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Add related collections to Stories' }),
+      );
+      return within(await screen.findByRole('region', { name: 'Referenced by' }));
+    };
+    expect(
+      await (await openReferences()).findByRole('button', { name: /^Authors/ }),
+    ).toBeInTheDocument();
+
+    authors.unlink();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(
+      await (
+        await openReferences()
+      ).findByText('No other collection links to it, or they are already shown.'),
+    ).toBeInTheDocument();
+  });
+
+  it('builds from the schemas Refresh reloaded when a root is opened again', async () => {
+    const authors = authorsLinkingStories();
+    await openWithRelated({ loadCollectionSchema: authors.loadCollectionSchema });
     fireEvent.click(await findToastAction('Added 2 related collections', 'Undo'));
 
-    // Authors no longer links to Stories in Zesty.
-    authorsLinkStories = false;
+    authors.unlink();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Change root collection' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Open Stories' }));
     expect(await screen.findByText('Added 1 related collection')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add related collections to Stories' }));
-    expect(
-      await within(await screen.findByRole('region', { name: 'Referenced by' })).findByText(
-        'No other collection links to it, or they are already shown.',
-      ),
-    ).toBeInTheDocument();
   });
 
   it('stops loading schemas when finding related collections is cancelled', async () => {
@@ -1167,8 +1212,13 @@ describe('related collections', () => {
     ['its catalog label', '6-authors123', 'Authors', '  Editorial authors  ', 'Editorial authors'],
     ['its model ZUID when the catalog lacks it', '6-other123', '6-other123', '', '6-other123'],
   ] as const)(
-    'names a node for a pasted related collection URL after %s or a trimmed typed name',
+    'names a node for a pasted related collection URL after %s or a trimmed typed name, and joins on its own link field',
     async (_, modelZuid, defaultName, typedName, nodeName) => {
+      // Each related item links to one story through its own `story` field.
+      const linkedItems = [
+        fixtureItem('7-000000-cccccc', { story: '7-000000-aaaaaa' }),
+        fixtureItem('7-000000-dddddd', { story: '7-000000-bbbbbb' }),
+      ];
       await openStories({
         loadCollectionCatalog: () =>
           Effect.succeed({
@@ -1178,6 +1228,17 @@ describe('related collections', () => {
         loadCollectionSchema: (reference) =>
           Effect.succeed(
             reference.modelZuid === schema.modelZuid ? schema : linksToStories(reference.modelZuid),
+          ),
+        loadCollectionSnapshot: (reference) =>
+          Effect.succeed(
+            reference.modelZuid === schema.modelZuid
+              ? snapshot
+              : {
+                  ...snapshot,
+                  modelZuid: reference.modelZuid,
+                  items: linkedItems,
+                  itemsById: new Map(linkedItems.map((item) => [item.id, item])),
+                },
           ),
       });
       await openAddRelationshipDialog();
@@ -1191,6 +1252,13 @@ describe('related collections', () => {
       fireEvent.change(screen.getByLabelText('Node name'), { target: { value: typedName } });
       fireEvent.click(screen.getByRole('button', { name: 'Add collection node' }));
       await waitFor(() => expect(treeNames()).toEqual(['Stories', nodeName]));
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Expand relationships for 7-000000-aaaaaa' }),
+      );
+      const related = await screen.findByRole('region', { name: `${nodeName} related items` });
+      expect(await within(related).findByText('7-000000-cccccc')).toBeInTheDocument();
+      expect(within(related).queryByText('7-000000-dddddd')).not.toBeInTheDocument();
     },
   );
 
@@ -1416,16 +1484,21 @@ describe('form errors', () => {
 });
 
 describe('Code tab', () => {
-  it.each<[string, ReturnType<ZestyApi['loadCodeFileVersions']>, string]>([
+  it.each<
+    [string, ReturnType<ZestyApi['loadCodeFileVersions']>, string, (dialog: HTMLElement) => void]
+  >([
     [
       'only the newest saved versions',
       Effect.succeed({ versions: [{ number: 3, code: source }], total: 1200 }),
       'Zesty returned only the newest 1 of 1200 saved versions. Older versions are not listed.',
+      (dialog) => expect(within(dialog).getByText('1200 total')).toBeInTheDocument(),
     ],
     [
       'no saved versions',
       Effect.succeed({ versions: [], total: 0 }),
       'Zesty returned no saved versions of this file.',
+      (dialog) =>
+        expect(within(dialog).queryByRole('heading', { name: /Version/ })).not.toBeInTheDocument(),
     ],
     [
       'a deleted file',
@@ -1435,14 +1508,15 @@ describe('Code tab', () => {
         status: 404,
       }),
       'Zesty did not find this code file. It may have been deleted.',
+      // The recovery Explorer offers for a missing collection does not apply to a code file.
+      (dialog) => expect(within(dialog).queryByText(/model still exists/)).not.toBeInTheDocument(),
     ],
-  ])('explains code history for %s', async (_, versions, explanation) => {
+  ])('explains code history for %s', async (_, versions, explanation, expectDetails) => {
     renderApp({ ...codeFiles, loadCodeFileVersions: () => versions });
     const dialog = await openCodeHistory();
 
     expect(await within(dialog).findByText(explanation)).toBeInTheDocument();
-    // The recovery Explorer offers for a missing collection does not apply to a code file.
-    expect(within(dialog).queryByText(/model still exists/)).not.toBeInTheDocument();
+    expectDetails(dialog);
   });
 
   it('retries failed code history and lists no earlier versions when a reopened history fails', async () => {
@@ -1533,6 +1607,7 @@ describe('Code tab', () => {
 
     expect(await screen.findByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
     expect(window.location.hash).toBe('');
+    expect(screen.queryByLabelText('Zesty session token')).not.toBeInTheDocument();
     loadCollections(instanceUrl);
     fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
     expect(await screen.findByRole('heading', { name: 'Choose a file' })).toBeInTheDocument();

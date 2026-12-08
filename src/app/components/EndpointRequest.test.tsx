@@ -206,6 +206,25 @@ describe('EndpointRequest', () => {
     await waitFor(() => expect(signal?.aborted).toBe(true));
   });
 
+  it('cancels a first pending request back to the empty response', async () => {
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return new Promise<never>(() => {});
+    });
+    renderPanel(endpoint('11-cancel', ''));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(signal).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0]!);
+
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    expect(screen.getByRole('region', { name: 'Response' })).toHaveTextContent(
+      'Send the request to see its response here',
+    );
+  });
+
   it('restores its form, and a refreshed source only adds new suggestions', () => {
     const file = endpoint('11-restore', '{{get_var.limit}}');
     const first = renderPanel(file);

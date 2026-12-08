@@ -1,8 +1,8 @@
 import { fireEvent } from '@testing-library/react';
 import { Effect } from 'effect';
-import type { ContentItemReference, ItemZuid } from '../../domain';
-import { collectionNode } from '../../test/fixtures';
-import type { CollectionApi } from '../../zesty-api';
+import type { ContentItemReference, ItemZuid } from '../domain';
+import type { CollectionApi } from '../zesty-api';
+import { collectionNode } from './fixtures';
 
 // An item of the `6-model` collection in the synthetic fixture instance.
 export function itemReference(itemZuid: ItemZuid): ContentItemReference {

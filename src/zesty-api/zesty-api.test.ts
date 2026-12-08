@@ -229,6 +229,26 @@ describe('rate limits and queueing', () => {
     },
   );
 
+  it('keeps the 429 diagnostic and the pause in memory when storage rejects its deadline', async () => {
+    const storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('storage denied');
+      },
+    };
+    const fake = respondWith({}, 429);
+    const api = zesty(fake, {
+      budget: createRequestBudget({ takeSlot: memoryRequestSlots(), storage }),
+    });
+    const error = await failure(api.loadCollectionCatalog(instance, 'token'));
+    expect(error).toMatchObject({ kind: 'rate-limit', diagnostic: { responseStatus: 429 } });
+    expect(error.message).toContain('Keep this tab open');
+    expect(await failure(api.loadCollectionCatalog(instance, 'token'))).toMatchObject({
+      kind: 'rate-limit',
+    });
+    expect(fake.requests).toHaveLength(1);
+  });
+
   it('queues lazy transports outside the request timeout and skips cancelled queued HTTP', async () => {
     const takeSlot = memoryRequestSlots(1);
     const release = await takeSlot(new AbortController().signal);

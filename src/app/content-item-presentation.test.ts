@@ -75,6 +75,7 @@ describe('content item presentation', () => {
 
   it.each([
     [{ title: '<p>Hello</p>', name: 'Named item' }, 'Hello'],
+    [{ name: 'Named item' }, 'Named item'],
     [{ title: '', name: 'Named item' }, 'Named item'],
     [{ role: 'Editor', full_name: 'Ada Keller' }, 'Ada Keller'],
     [{ title: '<p></p>' }, '7-item'],

@@ -4,8 +4,8 @@ import { Effect } from 'effect';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContentItem } from '../../domain';
+import { choose, itemReference } from '../../test/app-helpers';
 import type { ItemVersionApi } from '../../zesty-api';
-import { choose, itemReference } from '../hooks/test-helpers';
 import { ItemDetails } from './ItemDetails';
 
 const currentItem: ContentItem = {

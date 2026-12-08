@@ -7,8 +7,8 @@ import type {
   ItemZuid,
   ViewFilter,
 } from '../../domain';
+import { choose } from '../../test/app-helpers';
 import { collectionNode, latestScope } from '../../test/fixtures';
-import { choose } from '../hooks/test-helpers';
 import { buildLoadedViewGraph, rootLoadedView, type LoadedView } from '../load-view';
 import { tableFilterControls } from './FilterControls';
 
@@ -115,10 +115,11 @@ async function addFromToolbar(props: ControlsProps, field: string) {
 describe('table filter controls', () => {
   it('adds a filter on a picked option, counting only the rows of its own table', async () => {
     const onChange = vi.fn();
-    await addFromToolbar({ onChange, itemIds: ['7-0', '7-2'] }, 'State');
+    // Leaves out the only draft row, so Draft is still offered with no rows.
+    await addFromToolbar({ onChange, itemIds: ['7-0', '7-1'] }, 'State');
 
-    const review = await screen.findByRole('checkbox', { name: 'In review (1)' });
-    expect(screen.getByRole('checkbox', { name: 'Draft (1)' })).toBeInTheDocument();
+    const review = await screen.findByRole('checkbox', { name: 'In review (2)' });
+    expect(screen.getByRole('checkbox', { name: 'Draft (0)' })).toBeInTheDocument();
     expect(screen.getByText('Counts across 2 Articles items in this table')).toBeInTheDocument();
     fireEvent.click(review);
     fireEvent.keyDown(review, { key: 'Enter' });

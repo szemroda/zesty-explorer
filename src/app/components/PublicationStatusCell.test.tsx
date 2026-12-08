@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContentItem, ContentState, ItemZuid, ModelPublishing } from '../../domain';
+import { itemReference } from '../../test/app-helpers';
 import { memoryCooldownStorage, memoryRequestSlots } from '../../test/request-budget';
 import { createRequestBudget } from '../../zesty-api/request-budget';
 import { refreshActiveModelPublications } from '../hooks/model-publications-query';
@@ -10,7 +11,6 @@ import {
   refreshActiveSavedVersions,
   type PublicationStatusSource,
 } from '../hooks/publication-status-query';
-import { itemReference } from '../hooks/test-helpers';
 import { PublicationStatusCell, PublicationStatusProvider } from './PublicationStatusCell';
 
 type StatusApi = PublicationStatusSource['api'];

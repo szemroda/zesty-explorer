@@ -3,9 +3,9 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { parseCsv } from '../../import-check';
+import { collectionApi } from '../../test/app-helpers';
 import { collectionNode, queryClientWrapper } from '../../test/fixtures';
 import type { CollectionApi } from '../../zesty-api';
-import { collectionApi } from './test-helpers';
 import { useImportCheck } from './useImportCheck';
 
 describe('import check query', () => {

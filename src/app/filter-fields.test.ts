@@ -116,12 +116,12 @@ describe('filter fields', () => {
       item('7-a', { state: 'review', active: true, featured: 1 }),
       item('7-b', { state: 'review', active: false, featured: 0 }),
       item('7-c', { state: 'archived', active: 'yes', featured: 1 }),
-      item('7-d', {}, { state: 'draft' }),
+      item('7-d', {}, { state: 'review' }),
     ];
     const counts = (target: FilterField) => Object.fromEntries(optionCounts(target.field, items));
     const ones = save(featured, { options: ['1'] });
 
-    expect(counts(state)).toEqual({ draft: 1, review: 2 });
+    expect(counts(state)).toEqual({ draft: 0, review: 3 });
     expect(counts(active)).toEqual({ true: 1, false: 1 });
     expect(counts(featured)).toEqual({ 0: 1, 1: 2 });
     expect(
