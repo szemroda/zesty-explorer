@@ -2,10 +2,10 @@ import { QueryClient } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import type { CollectionCatalogEntry, CollectionSchema, CollectionSnapshot } from '../../domain';
 import { parseCsv } from '../../import-check';
 import { collectionNode, queryClientWrapper } from '../../test/fixtures';
 import type { CollectionApi } from '../../zesty-api';
+import { collectionApi } from './test-helpers';
 import { useImportCheck } from './useImportCheck';
 
 describe('import check query', () => {
@@ -20,10 +20,9 @@ describe('import check query', () => {
           items: [],
           itemsById: new Map(),
           partial: false,
-        } satisfies CollectionSnapshot),
+        }),
     );
-    const api: CollectionApi = {
-      loadCollectionCatalog: () => Effect.succeed({ collections: [], incomplete: false }),
+    const api = collectionApi({
       loadLanguages: () =>
         Effect.succeed([
           { code: 'en-US', name: 'English (US)', isDefault: false },
@@ -42,22 +41,21 @@ describe('import check query', () => {
               relatedModelZuid: '6-region',
             },
           ],
-        } satisfies CollectionSchema),
+        }),
       loadCollectionSnapshot,
-    };
-    const collection: CollectionCatalogEntry = {
-      label: 'Stores',
-      name: 'stores',
-      type: 'dataset',
-      group: 'content',
-      reference: collectionNode('node-stores', '6-stores').reference,
-    };
+    });
     const { result } = renderHook(
       () =>
         useImportCheck({
           api,
           credentials: { revision: 'revision', sessionToken: 'session-token' },
-          collection,
+          collection: {
+            label: 'Stores',
+            name: 'stores',
+            type: 'dataset',
+            group: 'content',
+            reference: collectionNode('node-stores', '6-stores').reference,
+          },
           source: { fileName: 'stores.csv', parsed: parseCsv('title\nBerlin\n') },
           mapping: undefined,
         }),

@@ -1,12 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { CollectionCatalogEntry, CollectionSchema, ModelZuid } from '../../domain';
+import type {
+  CollectionCatalogEntry,
+  CollectionField,
+  CollectionSchema,
+  FieldKind,
+  ModelZuid,
+} from '../../domain';
 import type { SchemaLoader } from '../hooks/useSchemaIndex';
 import { RootPicker } from './RootPicker';
 
 function entry(
-  modelZuid: string,
+  modelZuid: ModelZuid,
   label: string,
   type: string,
   group: CollectionCatalogEntry['group'],
@@ -18,7 +24,7 @@ function entry(
     group,
     reference: {
       instanceZuid: '8-abc123',
-      modelZuid: modelZuid as ModelZuid,
+      modelZuid,
       deployment: 'production',
       area: group === 'blocks' ? 'blocks' : 'content',
       apiBaseUrl: 'https://8-abc123.api.zesty.io/v1',
@@ -33,35 +39,28 @@ const collections = [
   entry('6-authors', 'Authors', 'dataset', 'content'),
 ];
 
+const field = (
+  label: string,
+  kind: FieldKind,
+  datatype: string,
+  relatedModelZuid?: ModelZuid,
+): CollectionField => ({
+  id: `12-${label}`,
+  name: label.toLowerCase(),
+  label,
+  kind,
+  datatype,
+  ...(relatedModelZuid && { relatedModelZuid }),
+});
 const schemas: Readonly<Record<string, CollectionSchema>> = {
   '6-stories': {
     modelZuid: '6-stories',
     label: 'Stories',
     fields: [
-      { id: '12-title', name: 'title', label: 'Title', kind: 'text', datatype: 'text' },
-      {
-        id: '12-featured',
-        name: 'featured',
-        label: 'Featured',
-        kind: 'boolean',
-        datatype: 'yes_no',
-      },
-      {
-        id: '12-author',
-        name: 'author',
-        label: 'Author',
-        kind: 'relationship',
-        datatype: 'one_to_one',
-        relatedModelZuid: '6-authors',
-      },
-      {
-        id: '12-tags',
-        name: 'tags',
-        label: 'Tags',
-        kind: 'relationship',
-        datatype: 'one-to-many',
-        relatedModelZuid: '6-hero',
-      },
+      field('Title', 'text', 'text'),
+      field('Featured', 'boolean', 'yes_no'),
+      field('Author', 'relationship', 'one_to_one', '6-authors'),
+      field('Tags', 'relationship', 'one-to-many', '6-hero'),
     ],
   },
 };
@@ -176,7 +175,7 @@ describe('RootPicker', () => {
     ).toBeVisible();
   });
 
-  it('offers Retry when the catalog fails, and says when the catalog is empty', () => {
+  it('offers Retry when the catalog fails', () => {
     const { onRetry } = renderPicker({
       collections: [],
       error: { kind: 'network', message: 'Catalog is unavailable.' },
