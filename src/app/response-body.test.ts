@@ -1,30 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { bodyTokens, errorPageText, formattedBody } from './response-body';
 
-const lines = (...text: string[]) => text.join('\n');
-
 describe('formattedBody', () => {
-  it('indents JSON after leading whitespace and leaves other text alone', () => {
-    expect(formattedBody('\n\n{"items":[1]}')).toBe(
-      lines('{', '  "items": [', '    1', '  ]', '}'),
-    );
-    expect(formattedBody('{"items":')).toBeUndefined();
-    expect(formattedBody('Parsley: unknown field')).toBeUndefined();
-    expect(formattedBody('')).toBeUndefined();
+  it.each([
+    ['incomplete JSON', '{"items":'],
+    ['plain text', 'Parsley: unknown field'],
+    ['an empty body', ''],
+    ['markup nested too deep', `${'<div>'.repeat(5_000)}text`],
+    ['too large markup', `<ul>${'<li>x'.repeat(200_000)}</ul>`],
+  ])('leaves %s as received', (_, body) => {
+    expect(formattedBody(body)).toBeUndefined();
   });
 
-  it('lays out JSON from its own text, keeping digits, repeated keys, and empty containers', () => {
-    expect(formattedBody('{"id":9007199254740993,"a":1,"a":[],"b":{ },"s":"x\\",y"}')).toBe(
-      lines(
-        '{',
-        '  "id": 9007199254740993,',
-        '  "a": 1,',
-        '  "a": [],',
-        '  "b": {},',
-        '  "s": "x\\",y"',
-        '}',
-      ),
-    );
+  it('indents JSON from its own text, keeping digits, repeated keys, and empty containers', () => {
+    expect(formattedBody('\n\n{"id":9007199254740993,"a":1,"a":[],"b":{ },"c":[2],"s":"x\\",y"}'))
+      .toBe(`{
+  "id": 9007199254740993,
+  "a": 1,
+  "a": [],
+  "b": {},
+  "c": [
+    2
+  ],
+  "s": "x\\",y"
+}`);
   });
 
   it('keeps short runs of text on one line and nests the rest', () => {
@@ -33,51 +32,43 @@ describe('formattedBody', () => {
       '<body>\n  <ul class="list"\n      id="articles"><li>First</li>\n<li><a href="/a">Second</a> article</li></ul>' +
       '<p>A paragraph that is long enough that it no longer fits on a single line of the formatted view, <em>with emphasis</em>.</p></body></html>';
 
-    expect(formattedBody(html)).toBe(
-      lines(
-        '<!DOCTYPE html>',
-        '<html>',
-        '  <head>',
-        '    <title>Guides</title>',
-        '    <meta charset="utf-8">',
-        '  </head>',
-        '  <body>',
-        '    <ul class="list" id="articles">',
-        '      <li>First</li>',
-        '      <li><a href="/a">Second</a> article</li>',
-        '    </ul>',
-        '    <p>',
-        '      A paragraph that is long enough that it no longer fits on a single line of the formatted view,',
-        '      <em>with emphasis</em>',
-        '      .',
-        '    </p>',
-        '  </body>',
-        '</html>',
-      ),
-    );
+    expect(formattedBody(html)).toBe(`<!DOCTYPE html>
+<html>
+  <head>
+    <title>Guides</title>
+    <meta charset="utf-8">
+  </head>
+  <body>
+    <ul class="list" id="articles">
+      <li>First</li>
+      <li><a href="/a">Second</a> article</li>
+    </ul>
+    <p>
+      A paragraph that is long enough that it no longer fits on a single line of the formatted view,
+      <em>with emphasis</em>
+      .
+    </p>
+  </body>
+</html>`);
   });
 
   it('collapses only HTML whitespace and keeps the space inside inline elements', () => {
     expect(
-      formattedBody(
-        '<p>\n  Hello<span> world</span>!\u00a0\u00a0<b\n   class="x  y">Bye</b>\n</p>',
-      ),
-    ).toBe('<p>Hello<span> world</span>!\u00a0\u00a0<b class="x  y">Bye</b></p>');
-  });
-
-  it('leaves markup too large or nested too deep to lay out as received', () => {
-    expect(formattedBody(`${'<div>'.repeat(5_000)}text`)).toBeUndefined();
-    expect(formattedBody(`<ul>${'<li>x'.repeat(200_000)}</ul>`)).toBeUndefined();
+      formattedBody('<p>\n  Hello<span> world</span>!  <b\n   class="x  y">Bye</b>\n</p>'),
+    ).toBe('<p>Hello<span> world</span>!  <b class="x  y">Bye</b></p>');
   });
 
   it('closes implied ends and keeps stray closing tags', () => {
     const items = Array.from({ length: 12 }, (_, index) => `<li>Item ${index}`).join('');
     const formatted = formattedBody(`<ul>${items}</ul></div>`)!.split('\n');
 
-    expect(formatted[0]).toBe('<ul>');
-    expect(formatted[1]).toBe('  <li>Item 0');
-    expect(formatted[12]).toBe('  <li>Item 11');
-    expect(formatted.slice(13)).toEqual(['</ul>', '</div>']);
+    expect([...formatted.slice(0, 2), ...formatted.slice(12)]).toEqual([
+      '<ul>',
+      '  <li>Item 0',
+      '  <li>Item 11',
+      '</ul>',
+      '</div>',
+    ]);
   });
 
   it('keeps preformatted text exactly and re-indents scripts', () => {
@@ -85,22 +76,18 @@ describe('formattedBody', () => {
       '<div><pre>  a\n    b</pre>\n<script>\n        const a = "<b>";\n\n        if (a) run();\n</script>' +
       '<style>p{color:red}</style><!-- a\n comment --></div>';
 
-    expect(formattedBody(html)).toBe(
-      lines(
-        '<div>',
-        '  <pre>  a',
-        '    b</pre>',
-        '  <script>',
-        '    const a = "<b>";',
-        '',
-        '    if (a) run();',
-        '  </script>',
-        '  <style>p{color:red}</style>',
-        '  <!-- a',
-        ' comment -->',
-        '</div>',
-      ),
-    );
+    expect(formattedBody(html)).toBe(`<div>
+  <pre>  a
+    b</pre>
+  <script>
+    const a = "<b>";
+
+    if (a) run();
+  </script>
+  <style>p{color:red}</style>
+  <!-- a
+ comment -->
+</div>`);
   });
 
   it('treats every XML element as one that may have content', () => {
@@ -108,74 +95,56 @@ describe('formattedBody', () => {
       '<?xml version="1.0"?><rss><channel><item><link>https://example.com/a-long-article-address</link>' +
       '<title>Article with a title long enough to wrap</title></item></channel></rss>';
 
-    expect(formattedBody(xml)).toBe(
-      lines(
-        '<?xml version="1.0"?>',
-        '<rss>',
-        '  <channel>',
-        '    <item>',
-        '      <link>https://example.com/a-long-article-address</link>',
-        '      <title>Article with a title long enough to wrap</title>',
-        '    </item>',
-        '  </channel>',
-        '</rss>',
-      ),
-    );
+    expect(formattedBody(xml)).toBe(`<?xml version="1.0"?>
+<rss>
+  <channel>
+    <item>
+      <link>https://example.com/a-long-article-address</link>
+      <title>Article with a title long enough to wrap</title>
+    </item>
+  </channel>
+</rss>`);
   });
 });
 
 describe('bodyTokens', () => {
-  const runs = (...args: Parameters<typeof bodyTokens>) =>
-    bodyTokens(...args).map((token) => [token.kind, token.text]);
+  it.each([
+    [
+      'JSON keys, values, and punctuation',
+      '{"id": -1.5e3, "ok": [true, null], "name": "a \\"b\\""}',
+      'json',
+      {
+        'json-punctuation': ['{', ':', ',', ':', '[', ',', '],', ':', '}'],
+        'json-key': ['"id"', '"ok"', '"name"'],
+        number: ['-1.5e3'],
+        builtin: ['true', 'null'],
+        string: ['"a \\"b\\""'],
+      },
+    ],
+    [
+      'JSON that is cut off',
+      '[{"title": "Unfinis',
+      'json',
+      { 'json-punctuation': ['[{', ':'], 'json-key': ['"title"'], string: ['"Unfinis'] },
+    ],
+    [
+      'markup tags, attribute values, and comments',
+      `<!DOCTYPE html><a href="/a?x>1" class='b'>1 < 2</a><!-- note -->`,
+      'markup',
+      {
+        comment: ['<!DOCTYPE html>', '<!-- note -->'],
+        'html-tag': ['<a href=', ' class=', '>', '</a>'],
+        string: ['"/a?x>1"', "'b'"],
+        text: ['1 < 2'],
+      },
+    ],
+  ] as const)('colors %s', (_, body, format, expected) => {
+    const tokens = bodyTokens(body, format);
+    const runs: Record<string, string[]> = {};
+    for (const { kind, text } of tokens) if (text.trim()) (runs[kind] ??= []).push(text);
 
-  it('colors JSON keys, values, and punctuation, even when the body is cut off', () => {
-    expect(runs('{"id": -1.5e3, "ok": [true, null], "name": "a \\"b\\""}', 'json')).toEqual([
-      ['json-punctuation', '{'],
-      ['json-key', '"id"'],
-      ['json-punctuation', ':'],
-      ['text', ' '],
-      ['number', '-1.5e3'],
-      ['json-punctuation', ','],
-      ['text', ' '],
-      ['json-key', '"ok"'],
-      ['json-punctuation', ':'],
-      ['text', ' '],
-      ['json-punctuation', '['],
-      ['builtin', 'true'],
-      ['json-punctuation', ','],
-      ['text', ' '],
-      ['builtin', 'null'],
-      ['json-punctuation', '],'],
-      ['text', ' '],
-      ['json-key', '"name"'],
-      ['json-punctuation', ':'],
-      ['text', ' '],
-      ['string', '"a \\"b\\""'],
-      ['json-punctuation', '}'],
-    ]);
-    expect(runs('[{"title": "Unfinis', 'json')).toEqual([
-      ['json-punctuation', '[{'],
-      ['json-key', '"title"'],
-      ['json-punctuation', ':'],
-      ['text', ' '],
-      ['string', '"Unfinis'],
-    ]);
-  });
-
-  it('colors markup tags, attribute values, and comments', () => {
-    expect(
-      runs(`<!DOCTYPE html><a href="/a?x>1" class='b'>1 < 2</a><!-- note -->`, 'markup'),
-    ).toEqual([
-      ['comment', '<!DOCTYPE html>'],
-      ['html-tag', '<a href='],
-      ['string', '"/a?x>1"'],
-      ['html-tag', ' class='],
-      ['string', "'b'"],
-      ['html-tag', '>'],
-      ['text', '1 < 2'],
-      ['html-tag', '</a>'],
-      ['comment', '<!-- note -->'],
-    ]);
+    expect(runs).toEqual(expected);
+    expect(tokens.map(({ text }) => text).join('')).toBe(body);
   });
 });
 

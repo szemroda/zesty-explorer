@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  CollectionNode,
-  CollectionSchema,
-  CollectionSnapshot,
-  ContentItem,
-  ItemZuid,
-  ModelZuid,
+import {
+  fixtureField as field,
+  fixtureItem as item,
+  fixtureSnapshot,
+  type CollectionNode,
+  type CollectionSchema,
+  type ContentItem,
 } from '../domain';
 import { nodePath } from '../explorer-core';
 import { collectionNode, latestScope } from '../test/fixtures';
@@ -19,50 +19,19 @@ import {
   type ExportView,
 } from './table-export';
 
-const item = (id: ItemZuid, fields: Record<string, unknown>): ContentItem => ({
-  id,
+const schema = (modelZuid: `6-${string}`, fields: CollectionSchema['fields']) => ({
+  modelZuid,
+  label: modelZuid,
   fields,
-  metadata: { created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z', version: 1 },
-  raw: {},
 });
-
-function snapshot(modelZuid: ModelZuid, items: readonly ContentItem[]): CollectionSnapshot {
-  return {
-    id: `snapshot-${modelZuid}`,
-    instanceZuid: '8-fixture-instance',
-    modelZuid,
-    state: 'latest',
-    language: 'en-US',
-    items,
-    itemsById: new Map(items.map((entry) => [entry.id, entry])),
-    partial: false,
-  };
-}
-
-const articleSchema: CollectionSchema = {
-  modelZuid: '6-articles',
-  label: 'Articles',
-  fields: [
-    { id: '12-title', name: 'title', label: 'Title', kind: 'text' },
-    { id: '12-key', name: 'key', label: 'Key', kind: 'text' },
-    { id: '12-body', name: 'body', label: 'Body', kind: 'text', datatype: 'wysiwyg_basic' },
-    { id: '12-featured', name: 'featured', label: 'Featured', kind: 'boolean' },
-    { id: '12-words', name: 'words', label: 'Words', kind: 'number' },
-  ],
-};
-const commentSchema: CollectionSchema = {
-  modelZuid: '6-comments',
-  label: 'Comments',
-  fields: [
-    { id: '12-name', name: 'name', label: 'Name', kind: 'text' },
-    { id: '12-approved', name: 'approved', label: 'Approved', kind: 'text' },
-  ],
-};
-const replySchema: CollectionSchema = {
-  modelZuid: '6-replies',
-  label: 'Replies',
-  fields: [{ id: '12-reply', name: 'reply', label: 'Reply', kind: 'text' }],
-};
+const articleSchema = schema('6-articles', [
+  field('title'),
+  field('body', 'text', { datatype: 'wysiwyg_basic' }),
+  field('featured', 'boolean'),
+  field('words', 'number'),
+]);
+const commentSchema = schema('6-comments', [field('name'), field('approved')]);
+const replySchema = schema('6-replies', [field('reply')]);
 
 const articles = [
   item('7-a1', {
@@ -87,7 +56,6 @@ const replies = [
 
 const replyNode: CollectionNode = {
   ...collectionNode('node-replies', '6-replies'),
-  name: 'Replies',
   relationship: { kind: 'custom', parentField: ['key'], childField: ['comment'] },
 };
 const base = collectionNode('node-comments', '6-comments', [replyNode]);
@@ -99,38 +67,28 @@ const commentNode: CollectionNode = {
   presentation: {
     ...base.presentation,
     filters: [
-      { id: 'approved', nodePath: [], fieldPath: ['approved'], operator: 'equals', value: 'yes' },
+      { id: 'ok', nodePath: [], fieldPath: ['approved'], operator: 'equals', value: 'yes' },
     ],
   },
 };
-const root: CollectionNode = {
-  ...collectionNode('node-articles', '6-articles', [commentNode]),
-  name: 'Articles',
-};
+const root = collectionNode('node-articles', '6-articles', [commentNode]);
 
+const collections = [
+  [root, articleSchema, articles],
+  [commentNode, commentSchema, comments],
+  [replyNode, replySchema, replies],
+] as const;
 const loadedView: LoadedView = {
   snapshots: {
-    snapshots: new Map([
-      [
-        snapshotQueryKey(root.reference, latestScope),
-        { status: 'complete', snapshot: snapshot('6-articles', articles) },
-      ],
-      [
-        snapshotQueryKey(commentNode.reference, latestScope),
-        { status: 'complete', snapshot: snapshot('6-comments', comments) },
-      ],
-      [
-        snapshotQueryKey(replyNode.reference, latestScope),
-        { status: 'complete', snapshot: snapshot('6-replies', replies) },
-      ],
-    ]),
+    snapshots: new Map(
+      collections.map(([node, { modelZuid }, items]) => [
+        snapshotQueryKey(node.reference, latestScope),
+        { status: 'complete', snapshot: fixtureSnapshot(modelZuid, items) },
+      ]),
+    ),
     totalItems: 8,
   },
-  schemas: new Map([
-    [root.id, articleSchema],
-    [commentNode.id, commentSchema],
-    [replyNode.id, replySchema],
-  ]),
+  schemas: new Map(collections.map(([node, schema]) => [node.id, schema])),
   schemaErrors: new Map(),
 };
 const view: ExportView = {
@@ -143,10 +101,17 @@ const columnsOf = (schema: CollectionSchema, items: readonly ContentItem[], ids:
   exportableColumns(contentItemColumns(schema, items)).filter((column) => ids.includes(column.id));
 
 describe('table export', () => {
-  it('writes cells as the table shows them and sums up related items after them', () => {
+  it('writes cells as the table shows them, without publication status, and sums up related items after them', () => {
     const table = exportTable(view, {
       rows: articles.map((article) => ({ item: article })),
-      columns: columnsOf(articleSchema, articles, ['$id', 'title', 'body', 'featured', 'words']),
+      columns: columnsOf(articleSchema, articles, [
+        '$id',
+        '$status',
+        'title',
+        'body',
+        'featured',
+        'words',
+      ]),
       related: [
         { node: commentNode, summary: 'names' },
         { node: commentNode, summary: 'count' },
@@ -163,9 +128,8 @@ describe('table export', () => {
   });
 
   it('lists a nested collection below every root item, with each row naming its parent', () => {
-    const path = nodePath(root, replyNode.id);
     const table = exportTable(view, {
-      rows: rowsUnderEveryParent(view, path, articles),
+      rows: rowsUnderEveryParent(view, nodePath(root, replyNode.id), articles),
       columns: columnsOf(replySchema, replies, ['reply']),
       parentNode: commentNode,
     });
@@ -180,23 +144,13 @@ describe('table export', () => {
   });
 
   it('numbers a repeated header, so JSON keeps every column', () => {
+    const title = { node: { ...commentNode, name: 'Title' }, summary: 'names' } as const;
     const table = exportTable(view, {
       rows: [{ item: articles[0]! }],
       columns: columnsOf(articleSchema, articles, ['title']),
-      related: [
-        { node: { ...commentNode, name: 'Title' }, summary: 'names' },
-        { node: { ...commentNode, name: 'Title' }, summary: 'names' },
-      ],
+      related: [title, title],
     });
 
     expect(table.headers).toEqual(['Title', 'Title (2)', 'Title (3)']);
-  });
-
-  it('leaves publication status out of the exportable columns', () => {
-    const ids = exportableColumns(contentItemColumns(replySchema, replies)).map(
-      (column) => column.id,
-    );
-
-    expect(ids).toEqual(['$id', 'reply', '$created', '$modified', '$version', '$raw']);
   });
 });

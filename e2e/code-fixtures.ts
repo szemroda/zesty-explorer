@@ -1,8 +1,16 @@
 // A fictional instance with code files for Code tab browser tests. No real Zesty source.
 import type { Page, Route } from '@playwright/test';
+import {
+  blockExternalRequests,
+  cors,
+  fulfillPage,
+  modelFields,
+  pasteUrl,
+  rawItem,
+  signIn,
+} from './helpers';
 
 export const codeInstanceUrl = 'https://8-fixture.manager.zesty.io/';
-export const syntheticToken = 'synthetic-session-token';
 
 const models = [
   { ZUID: '6-articles01', label: 'Articles', name: 'articles', type: 'pageset' },
@@ -12,50 +20,32 @@ const models = [
   { ZUID: '6-venues0001', label: 'Venues', name: 'venues', type: 'dataset' },
 ];
 
-const fields: Readonly<Record<string, readonly Readonly<Record<string, unknown>>[]>> = {
-  '6-articles01': [
-    { ZUID: '12-art-title', name: 'title', label: 'Title', datatype: 'text' },
-    { ZUID: '12-art-image', name: 'hero_image', label: 'Hero image', datatype: 'images' },
-    { ZUID: '12-art-date1', name: 'published_at', label: 'Published at', datatype: 'date' },
-    { ZUID: '12-art-hide1', name: 'hidden', label: 'Hidden', datatype: 'yes_no' },
-    {
-      ZUID: '12-art-categ',
-      name: 'category',
-      label: 'Category',
-      datatype: 'one_to_one',
-      relatedModelZUID: '6-categories',
-    },
-    {
-      ZUID: '12-art-auth1',
-      name: 'author',
-      label: 'Author',
-      datatype: 'one_to_one',
-      relatedModelZUID: '6-authors001',
-    },
-  ],
-  '6-authors001': [
-    { ZUID: '12-aut-name1', name: 'full_name', label: 'Full name', datatype: 'text' },
-    { ZUID: '12-aut-avat1', name: 'avatar', label: 'Avatar', datatype: 'images' },
-  ],
-  '6-categories': [
-    { ZUID: '12-cat-title', name: 'title', label: 'Title', datatype: 'text' },
-    { ZUID: '12-cat-slug1', name: 'slug', label: 'Slug', datatype: 'text' },
-  ],
-  '6-events0001': [
-    { ZUID: '12-evt-title', name: 'title', label: 'Title', datatype: 'text' },
-    { ZUID: '12-evt-start', name: 'starts_at', label: 'Starts at', datatype: 'datetime' },
-    {
-      ZUID: '12-evt-venue',
-      name: 'venue',
-      label: 'Venue',
-      datatype: 'one_to_one',
-      relatedModelZUID: '6-venues0001',
-    },
-  ],
-  '6-venues0001': [
-    { ZUID: '12-ven-name1', name: 'name', label: 'Name', datatype: 'text' },
-    { ZUID: '12-ven-city1', name: 'city', label: 'City', datatype: 'text' },
-  ],
+const fields: Readonly<Record<string, readonly unknown[]>> = {
+  '6-articles01': modelFields('art', [
+    ['title', 'Title', 'text'],
+    ['hero_image', 'Hero image', 'images'],
+    ['published_at', 'Published at', 'date'],
+    ['hidden', 'Hidden', 'yes_no'],
+    ['category', 'Category', 'one_to_one', '6-categories'],
+    ['author', 'Author', 'one_to_one', '6-authors001'],
+  ]),
+  '6-authors001': modelFields('aut', [
+    ['full_name', 'Full name', 'text'],
+    ['avatar', 'Avatar', 'images'],
+  ]),
+  '6-categories': modelFields('cat', [
+    ['title', 'Title', 'text'],
+    ['slug', 'Slug', 'text'],
+  ]),
+  '6-events0001': modelFields('evt', [
+    ['title', 'Title', 'text'],
+    ['starts_at', 'Starts at', 'datetime'],
+    ['venue', 'Venue', 'one_to_one', '6-venues0001'],
+  ]),
+  '6-venues0001': modelFields('ven', [
+    ['name', 'Name', 'text'],
+    ['city', 'City', 'text'],
+  ]),
 };
 
 const articlesJson = `(** Blog listing for the Next.js site. Do not rename, the app calls it directly **)
@@ -226,24 +216,14 @@ function versionsFor(fileId: string) {
   }));
 }
 
-const cors = {
-  'access-control-allow-origin': 'http://localhost:5173',
-  'access-control-allow-headers': 'authorization,content-type',
-  'access-control-allow-methods': 'GET,OPTIONS',
-};
-
 // A few content items so the Explorer tab can open a collection from the Code tab.
 function items(model: string) {
   const name = models.find((candidate) => candidate.ZUID === model)?.name ?? model;
-  return Array.from({ length: 6 }, (_, index) => ({
-    data: { title: `${name} item ${index + 1}` },
-    meta: {
-      ZUID: `7-${model.slice(2, 8)}-${String(index).padStart(6, '0')}`,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-02-01T00:00:00.000Z',
-      version: 1,
-    },
-  }));
+  return Array.from({ length: 6 }, (_, index) =>
+    rawItem(`7-${model.slice(2, 8)}-${String(index).padStart(6, '0')}`, {
+      title: `${name} item ${index + 1}`,
+    }),
+  );
 }
 
 async function fulfill(route: Route): Promise<void> {
@@ -282,11 +262,7 @@ async function fulfill(route: Route): Promise<void> {
     return;
   }
   if (url.pathname.endsWith('/items')) {
-    const data = url.searchParams.get('page') === '1' ? items(model) : [];
-    await route.fulfill({
-      headers: cors,
-      json: { data, _meta: { totalResults: data.length, start: 0, offset: 0, limit: data.length } },
-    });
+    await fulfillPage(route, url.searchParams.get('page') === '1' ? items(model) : []);
     return;
   }
   await route.fulfill({ headers: cors, json: { data: [] } });
@@ -294,16 +270,19 @@ async function fulfill(route: Route): Promise<void> {
 
 /** Serves the fictional instance and blocks every other external request. */
 export async function installCodeFixture(page: Page): Promise<void> {
-  await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.hostname === 'localhost') await route.continue();
-    else await route.abort('blockedbyclient');
-  });
+  await blockExternalRequests(page);
   await page.route('https://8-fixture.api.zesty.io/**', fulfill);
   await page.route('https://accounts.api.zesty.io/**', fulfillAccounts);
   for (const origin of [previewOrigin, liveOrigin, `https://${fixtureDevDomain}`]) {
     await page.route(`${origin}/**`, fulfillWebEngine);
   }
+}
+
+/** Installs the fixture, signs in, and opens the instance; a collection URL preselects its root. */
+export async function openCodeInstance(page: Page, url = codeInstanceUrl): Promise<void> {
+  await installCodeFixture(page);
+  await signIn(page);
+  await pasteUrl(page, url);
 }
 
 export const previewOrigin = 'https://fixture-dev.webengine.zesty.io';

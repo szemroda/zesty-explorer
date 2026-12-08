@@ -3,19 +3,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { Effect } from 'effect';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ContentItem, ContentItemReference } from '../../domain';
+import type { ContentItem } from '../../domain';
+import { choose, itemReference } from '../../test/app-helpers';
 import type { ItemVersionApi } from '../../zesty-api';
 import { ItemDetails } from './ItemDetails';
-
-const reference: ContentItemReference = {
-  instanceZuid: '8-instance',
-  modelZuid: '6-model',
-  itemZuid: '7-item',
-  deployment: 'production',
-  area: 'content',
-  apiBaseUrl: 'https://8-instance.api.zesty.io/v1',
-  managerBaseUrl: 'https://8-instance.manager.zesty.io',
-};
 
 const currentItem: ContentItem = {
   id: '7-item',
@@ -24,8 +15,13 @@ const currentItem: ContentItem = {
   raw: { title: 'Current raw title' },
 };
 
+// A saved version of the item with `title` and `raw` content.
+const version = (number: number, title = `Title ${number}`, raw: ContentItem['raw'] = {}) => ({
+  number,
+  item: { ...currentItem, fields: { title }, metadata: { version: number }, raw },
+});
+
 // Both version selects keep their lists mounted, so options are looked up in the opened one.
-// Base UI selects an option on a full pointer press, not on a bare click event.
 async function openVersionList(select: 'Before' | 'After') {
   const trigger = screen.getByRole('combobox', { name: select });
   fireEvent.click(trigger);
@@ -35,20 +31,19 @@ async function openVersionList(select: 'Before' | 'After') {
   return list;
 }
 
-async function chooseVersion(select: 'Before' | 'After', version: RegExp) {
-  const option = within(await openVersionList(select)).getByRole('option', { name: version });
-  fireEvent.pointerDown(option, { pointerType: 'mouse' });
-  fireEvent.pointerUp(option, { pointerType: 'mouse' });
-  fireEvent.click(option);
-}
-
-function renderDetails(api: ItemVersionApi, onAuthenticationFailure = vi.fn()) {
+// Renders the details of `currentItem`; each API source succeeds empty unless overridden.
+function renderDetails(api: Partial<ItemVersionApi>, onAuthenticationFailure = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ItemDetails
-        api={api}
-        reference={reference}
+        api={{
+          loadItemVersions: () => Effect.succeed([]),
+          loadItemPublishings: () => Effect.succeed([]),
+          loadInstanceUsers: () => Effect.succeed([]),
+          ...api,
+        }}
+        reference={itemReference('7-item')}
         sessionToken="session-token"
         credentialRevision="test-credentials"
         item={currentItem}
@@ -60,82 +55,49 @@ function renderDetails(api: ItemVersionApi, onAuthenticationFailure = vi.fn()) {
   );
 }
 
-describe('ItemDetails version preview', () => {
-  it('keeps the current item in the preview while history gates the version list', () => {
-    const pendingApi: ItemVersionApi = {
-      loadItemVersions: () => Effect.never,
-      loadItemPublishings: () => Effect.never,
-      loadInstanceUsers: () => Effect.never,
-    };
-
-    renderDetails(pendingApi);
+describe('ItemDetails', () => {
+  it('previews the current item and links it to Zesty Manager while history loads', () => {
+    renderDetails({ loadItemVersions: () => Effect.never });
 
     const history = screen.getByRole('region', { name: 'Saved versions' });
     expect(within(history).getByRole('status')).toHaveTextContent('Loading saved versions');
-    expect(within(history).queryByRole('radio', { name: /Version 1/ })).not.toBeInTheDocument();
-    expect(
-      within(history).queryByText('No saved versions match this search.'),
-    ).not.toBeInTheDocument();
+    expect(within(history).queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Version 1' })).toBeInTheDocument();
-  });
-
-  it('links the item to Zesty Manager in a new tab', () => {
-    renderDetails({
-      loadItemVersions: () => Effect.never,
-      loadItemPublishings: () => Effect.never,
-      loadInstanceUsers: () => Effect.never,
-    });
-
     const link = screen.getByRole('link', { name: 'Open in Zesty Manager' });
     expect(link).toHaveAttribute(
       'href',
-      'https://8-instance.manager.zesty.io/content/6-model/7-item',
+      'https://8-fixture-instance.manager.zesty.io/content/6-model/7-item',
     );
     expect(link).toHaveAttribute('target', '_blank');
   });
 
   it('switches fields and raw JSON together and shows enriched version statuses', async () => {
-    const historical: ContentItem = {
-      ...currentItem,
-      fields: { title: 'Historical title' },
-      metadata: { version: 2 },
-      raw: { title: 'Historical raw title' },
-    };
-    const api: ItemVersionApi = {
+    renderDetails({
       loadItemVersions: () =>
         Effect.succeed([
           {
-            number: 2,
+            ...version(2, 'Historical title', { title: 'Historical raw title' }),
             savedAt: '2026-09-22T12:35:00.000Z',
             authorZuid: '5-author',
-            item: historical,
           },
         ]),
       loadItemPublishings: () =>
         Effect.succeed([
           { version: 2, active: true },
-          {
-            version: 2,
-            active: false,
-            publishAt: '2099-09-26T07:30:00.000Z',
-          },
+          { version: 2, active: false, publishAt: '2099-09-26T07:30:00.000Z' },
         ]),
       loadInstanceUsers: () =>
         Effect.succeed([{ id: '5-author', firstName: 'Anna', lastName: 'Kowalska' }]),
-    };
-    renderDetails(api);
+    });
 
-    const history = await screen.findByRole('region', { name: 'Saved versions' });
-    const versionTwo = await within(history).findByRole('radio', { name: /Version 2/ });
-    expect(within(versionTwo).getByText('Latest saved')).toBeInTheDocument();
-    expect(within(versionTwo).getByText('Currently published')).toBeInTheDocument();
-    expect(within(versionTwo).getByText('Scheduled')).toBeInTheDocument();
-    expect(within(versionTwo).getByText(/Anna Kowalska/)).toBeInTheDocument();
+    const versionTwo = await screen.findByRole('radio', { name: /Version 2/ });
+    for (const text of ['Latest saved', 'Currently published', 'Scheduled', /Anna Kowalska/]) {
+      expect(within(versionTwo).getByText(text)).toBeInTheDocument();
+    }
 
     fireEvent.click(versionTwo);
     expect(screen.getByRole('heading', { name: 'Version 2' })).toBeInTheDocument();
     expect(screen.getByText('Historical title')).toBeInTheDocument();
-
     fireEvent.click(screen.getByRole('tab', { name: 'Raw JSON' }));
     expect(screen.getByText(/Historical raw title/)).toBeInTheDocument();
     expect(screen.queryByText(/Current raw title/)).not.toBeInTheDocument();
@@ -145,8 +107,6 @@ describe('ItemDetails version preview', () => {
     const onAuthenticationFailure = vi.fn();
     renderDetails(
       {
-        loadItemVersions: () => Effect.succeed([]),
-        loadItemPublishings: () => Effect.succeed([]),
         loadInstanceUsers: () =>
           Effect.fail({
             kind: 'authentication',
@@ -167,15 +127,11 @@ describe('ItemDetails version preview', () => {
     await waitFor(() => expect(onAuthenticationFailure).toHaveBeenCalled());
   });
 
-  it('moves through saved versions with arrow keys from one Tab stop', async () => {
-    const version = (number: number) => ({
-      number,
-      item: { ...currentItem, fields: { title: `Title ${number}` }, metadata: { version: number } },
-    });
+  it('lists saved versions before their statuses load and moves through them with arrow keys from one Tab stop', async () => {
     renderDetails({
       loadItemVersions: () => Effect.succeed([version(3), version(2)]),
-      loadItemPublishings: () => Effect.succeed([]),
-      loadInstanceUsers: () => Effect.succeed([]),
+      loadItemPublishings: () => Effect.never,
+      loadInstanceUsers: () => Effect.never,
     });
     const versions = await screen.findByRole('radiogroup', { name: 'Saved versions' });
     const cards = await within(versions).findAllByRole('radio');
@@ -185,24 +141,20 @@ describe('ItemDetails version preview', () => {
     cards[2]!.focus();
     fireEvent.keyDown(cards[2]!, { key: 'ArrowUp' });
     expect(screen.getByRole('heading', { name: 'Version 2' })).toBeInTheDocument();
+    expect(screen.getByText('Title 2')).toBeInTheDocument();
     expect(within(versions).getByRole('radio', { name: /Version 2/ })).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     expect(screen.getByRole('heading', { name: 'Version 3' })).toBeInTheDocument();
   });
 
   it('compares two saved versions as changed fields and a raw JSON diff', async () => {
-    const version = (number: number, title: string, raw: Record<string, unknown>) => ({
-      number,
-      item: { ...currentItem, fields: { title }, metadata: { version: number }, raw },
-    });
+    const raw = { title: 'Revised raw title' };
     renderDetails({
       loadItemVersions: () =>
         Effect.succeed([
-          version(3, 'Revised title', { title: 'Revised raw title', published: true }),
-          version(2, 'Revised title', { title: 'Revised raw title' }),
+          version(3, 'Revised title', { ...raw, published: true }),
+          version(2, 'Revised title', raw),
         ]),
-      loadItemPublishings: () => Effect.succeed([]),
-      loadInstanceUsers: () => Effect.succeed([]),
     });
     await screen.findByRole('radio', { name: /Version 3/ });
 
@@ -216,8 +168,8 @@ describe('ItemDetails version preview', () => {
     expect(comparison).toHaveTextContent('Current title');
     expect(comparison).toHaveTextContent('Revised title');
 
-    await chooseVersion('After', /Version 3/);
-    await chooseVersion('Before', /Version 2/);
+    choose(within(await openVersionList('After')).getByRole('option', { name: /Version 3/ }));
+    choose(within(await openVersionList('Before')).getByRole('option', { name: /Version 2/ }));
     expect(await screen.findByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
     const beforeList = await openVersionList('Before');
     expect(within(beforeList).getByRole('option', { name: /Version 3/ })).toHaveAttribute(

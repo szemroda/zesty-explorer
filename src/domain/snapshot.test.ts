@@ -1,51 +1,29 @@
 import { Either } from 'effect';
 import { describe, expect, it } from 'vitest';
-import {
-  decodeCollectionPage,
-  decodeItemVersions,
-  fixtureCollectionPage,
-  serializeFixture,
-} from './index';
+import { decodeCollectionPage, decodeItemVersions, fixtureCollectionPage } from './index';
+
+const [first] = fixtureCollectionPage.data;
 
 describe('collection snapshot contracts', () => {
   it('decodes content fields separately from technical metadata', () => {
-    const decoded = decodeCollectionPage(fixtureCollectionPage);
-    expect(Either.isRight(decoded)).toBe(true);
-    if (Either.isLeft(decoded)) return;
-
-    expect(decoded.right.items[0]).toEqual({
-      id: '7-000000-aaaaaa',
-      fields: {
-        title: 'First <strong>story</strong>',
-        category: 'news',
-        score: 12,
-        featured: true,
-        optional: null,
-      },
-      metadata: {
-        created: '2026-01-01T12:00:00.000Z',
-        modified: '2026-02-01T12:00:00.000Z',
-        version: 2,
-        workflowStatus: 'ready',
-      },
-      raw: fixtureCollectionPage.data[0],
-    });
-  });
-
-  it('returns a typed decoding error for malformed API data', () => {
-    const decoded = decodeCollectionPage({
-      data: [{ data: { secret: 'private-content-value' }, meta: { ZUID: 4 } }],
-      _meta: {},
-    });
-    expect(Either.isLeft(decoded)).toBe(true);
-    if (Either.isRight(decoded)) return;
-    expect(decoded.left.kind).toBe('decoding');
-    expect(decoded.left.diagnostic?.issues?.[0]).toEqual({
-      path: '$.data[0].meta.ZUID',
-      expected: 'string',
-      received: 'number',
-    });
-    expect(JSON.stringify(decoded.left)).not.toContain('private-content-value');
+    expect(decodeCollectionPage(fixtureCollectionPage)).toMatchObject(
+      Either.right({
+        items: [
+          {
+            id: '7-000000-aaaaaa',
+            fields: first.data,
+            metadata: {
+              created: '2026-01-01T12:00:00.000Z',
+              modified: '2026-02-01T12:00:00.000Z',
+              version: 2,
+              workflowStatus: 'ready',
+            },
+            raw: first,
+          },
+          { id: '7-000000-bbbbbb' },
+        ],
+      }),
+    );
   });
 
   it('accepts the empty page Zesty returns past the end of a collection', () => {
@@ -56,17 +34,29 @@ describe('collection snapshot contracts', () => {
     expect(decoded).toEqual(Either.right({ items: [] }));
   });
 
+  it('returns a typed decoding error for malformed API data without its content', () => {
+    const decoded = decodeCollectionPage({
+      data: [{ data: { secret: 'private-content-value' }, meta: { ZUID: 4 } }],
+      _meta: {},
+    });
+
+    const error = Either.flip(decoded).pipe(Either.getOrThrow);
+
+    expect(error.kind).toBe('decoding');
+    expect(error.diagnostic?.issues?.[0]).toEqual({
+      path: '$.data[0].meta.ZUID',
+      expected: 'string',
+      received: 'number',
+    });
+    expect(JSON.stringify(decoded)).not.toContain('private-content-value');
+  });
+
   it('rejects malformed item ZUIDs before branding them', () => {
     const decoded = decodeCollectionPage({
-      ...fixtureCollectionPage,
-      data: [
-        {
-          ...fixtureCollectionPage.data[0],
-          meta: { ...fixtureCollectionPage.data[0].meta, ZUID: 'wrong' },
-        },
-      ],
+      data: [{ ...first, meta: { ...first.meta, ZUID: 'wrong' } }],
+      _meta: {},
     });
-    expect(Either.isLeft(decoded)).toBe(true);
+    expect(decoded).toMatchObject(Either.left({ kind: 'decoding' }));
   });
 
   it('keeps version history usable when an author is null', () => {
@@ -76,31 +66,24 @@ describe('collection snapshot contracts', () => {
           data: { title: 'Saved title' },
           meta: {
             ZUID: '7-versioned-item',
-            createdAt: '2026-01-01T12:00:00.000Z',
-            updatedAt: '2026-01-02T12:00:00.000Z',
+            createdAt: '2026-01-01T12:00:00Z',
+            updatedAt: '2026-01-02T12:00:00Z',
             version: 1,
           },
           web: {
             versionZUID: '9-version-one',
-            createdAt: '2026-01-02T12:00:00.000Z',
+            createdAt: '2026-01-02T12:00:00Z',
             createdByUserZUID: null,
           },
         },
       ],
     });
 
-    expect(Either.isRight(decoded)).toBe(true);
-    if (Either.isLeft(decoded)) return;
-    expect(decoded.right[0]).toMatchObject({
-      number: 1,
-      savedAt: '2026-01-02T12:00:00.000Z',
-      item: { fields: { title: 'Saved title' } },
-    });
-    expect(decoded.right[0]).not.toHaveProperty('authorZuid');
-  });
-
-  it('rejects fixture data with token-shaped fields', () => {
-    expect(() => serializeFixture({ APP_SID: 'secret' })).toThrow(/session token/i);
-    expect(serializeFixture(fixtureCollectionPage)).not.toMatch(/APP_SID|authorization/i);
+    expect(decoded).toMatchObject(
+      Either.right([
+        { number: 1, savedAt: '2026-01-02T12:00:00Z', item: { fields: { title: 'Saved title' } } },
+      ]),
+    );
+    expect(Either.getOrThrow(decoded)[0]).not.toHaveProperty('authorZuid');
   });
 });

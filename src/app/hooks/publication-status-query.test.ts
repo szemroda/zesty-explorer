@@ -1,7 +1,9 @@
 import { hashKey, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import type { ContentItem, ContentItemReference, ItemZuid } from '../../domain';
+import type { ContentItem, ItemZuid } from '../../domain';
+import { itemReference } from '../../test/app-helpers';
+import { immediateRequestBudget } from '../../test/request-budget';
 import {
   countSavedVersionsOnScreen,
   loadSavedVersions,
@@ -9,30 +11,12 @@ import {
   refreshActiveSavedVersions,
   type PublicationStatusSource,
 } from './publication-status-query';
-import { createRequestBudget } from '../../zesty-api/request-budget';
-import { memoryRequestSlots, memoryCooldownStorage } from '../../test/request-budget';
 
 const item: ContentItem = { id: '7-example', fields: {}, metadata: { version: 1 }, raw: {} };
 
-function referenceFor(itemZuid: ItemZuid): ContentItemReference {
-  return {
-    instanceZuid: '8-instance',
-    modelZuid: '6-model',
-    itemZuid,
-    deployment: 'production',
-    area: 'content',
-    apiBaseUrl: 'https://8-instance.api.zesty.io/v1',
-    managerBaseUrl: 'https://8-instance.manager.zesty.io',
-  };
-}
-
 describe('loadSavedVersions', () => {
   it('shares four HTTP slots with interactive work and skips requests for a dropped row', async () => {
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(),
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-    });
+    const budget = immediateRequestBudget();
     let releaseVersions = () => {};
     const versionsReleased = new Promise<void>((resolve) => {
       releaseVersions = resolve;
@@ -60,17 +44,10 @@ describe('loadSavedVersions', () => {
       credentialRevision: 'revision',
       contentState: 'published' as const,
     };
-    const itemZuids: readonly ItemZuid[] = [
-      '7-row-1',
-      '7-row-2',
-      '7-row-3',
-      '7-row-4',
-      '7-row-5',
-      '7-row-6',
-    ];
+    const itemZuids = [1, 2, 3, 4, 5, 6].map((row): ItemZuid => `7-row-${row}`);
     const dropped = new Set<ItemZuid>();
     const rows = itemZuids.map((itemZuid) => {
-      const versions = loadSavedVersions(source, referenceFor(itemZuid), () =>
+      const versions = loadSavedVersions(source, itemReference(itemZuid), () =>
         dropped.has(itemZuid) ? { kind: 'dropped' } : { kind: 'needed', rank: 0 },
       );
       return { itemZuid, versions };

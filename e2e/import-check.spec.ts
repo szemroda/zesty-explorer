@@ -1,18 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
-import {
-  installImportFixture,
-  instanceUrl,
-  storesCsv,
-  syntheticToken,
-} from './import-check-fixtures';
+import { pasteUrl, signIn } from './helpers';
+import { installImportFixture, instanceUrl, storesCsv } from './import-check-fixtures';
 
 async function checkStoresCsv(page: Page, csv = storesCsv()): Promise<readonly string[]> {
   const requests = await installImportFixture(page);
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill(syntheticToken);
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Or paste a Zesty URL').fill(instanceUrl);
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
+  await signIn(page);
+  await pasteUrl(page, instanceUrl);
   await page.getByRole('tab', { name: 'Import check' }).click();
   await expect(page.getByRole('combobox', { name: 'Collection to import into' })).toHaveValue(
     'Store locations',
@@ -122,26 +115,21 @@ test('checks the file with the columns mapped like in Zesty', async ({ page }) =
   ).toContainText('Store name');
 });
 
-test('keeps the checked collection in the link', async ({ page }) => {
+test('keeps the check while another tab is open, and the checked collection in the link', async ({
+  page,
+}) => {
   await checkStoresCsv(page);
+  await expect(summary(page)).toContainText('260 items expected');
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await expect(summary(page)).toBeHidden();
+  await page.getByRole('tab', { name: 'Import check' }).click();
+  await expect(summary(page)).toContainText('260 items expected');
+
   const picker = page.getByRole('combobox', { name: 'Collection to import into' });
   await page.getByRole('button', { name: 'Change' }).click();
   await picker.fill('Articles');
   await page.getByRole('option', { name: /^Articles/ }).click();
   await expect(page).toHaveURL(/#view=/);
-
   await page.reload();
-  await expect(page.getByRole('combobox', { name: 'Collection to import into' })).toHaveValue(
-    'Articles',
-  );
-});
-
-test('keeps the check while another tab is open', async ({ page }) => {
-  await checkStoresCsv(page);
-  await expect(summary(page)).toContainText('260 items expected');
-
-  await page.getByRole('tab', { name: 'Explorer' }).click();
-  await expect(summary(page)).toBeHidden();
-  await page.getByRole('tab', { name: 'Import check' }).click();
-  await expect(summary(page)).toContainText('260 items expected');
+  await expect(picker).toHaveValue('Articles');
 });

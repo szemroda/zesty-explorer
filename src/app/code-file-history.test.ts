@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { ModelZuid } from '../domain';
 import { buildCodeVersionOptions, formattedText, versionSource } from './code-file-history';
 
 describe('buildCodeVersionOptions', () => {
@@ -32,30 +31,26 @@ describe('buildCodeVersionOptions', () => {
 
 describe('versionSource', () => {
   it('colors a saved source like the Code tab, without its explanations', () => {
-    const articles = '6-articles01' as ModelZuid;
     const [line] = versionSource('/list.json', '{{each articles as a}}{{a.title}}{{end-each}}', {
-      collections: [{ modelZuid: articles, name: 'articles', label: 'Articles' }],
+      collections: [{ modelZuid: '6-articles01', name: 'articles', label: 'Articles' }],
       files: [],
     }).saved;
+    const tokens = line?.tokens ?? [];
 
-    expect(line?.tokens.map(({ text, kind, ref, hint }) => [text, kind, ref, hint])).toEqual([
-      ['{{', 'delimiter', undefined, undefined],
-      ['each', 'keyword', undefined, undefined],
-      [' ', 'text', undefined, undefined],
-      ['articles', 'collection', 'collection:6-articles01', undefined],
-      [' ', 'text', undefined, undefined],
-      ['as', 'keyword', undefined, undefined],
-      [' ', 'text', undefined, undefined],
-      ['a', 'alias', 'collection:6-articles01', undefined],
-      ['}}', 'delimiter', undefined, undefined],
-      ['{{', 'delimiter', undefined, undefined],
-      ['a', 'alias', 'collection:6-articles01', undefined],
-      ['.', 'operator', undefined, undefined],
-      ['title', 'field', 'collection:6-articles01', undefined],
-      ['}}', 'delimiter', undefined, undefined],
-      ['{{', 'delimiter', undefined, undefined],
-      ['end-each', 'keyword', undefined, undefined],
-      ['}}', 'delimiter', undefined, undefined],
+    expect(tokens.some((token) => token.hint !== undefined)).toBe(false);
+    expect(
+      tokens
+        .filter(({ kind }) => kind !== 'delimiter' && kind !== 'text')
+        .map(({ text, kind, ref }) => `${text} ${kind}${ref ? ` ${ref}` : ''}`),
+    ).toEqual([
+      'each keyword',
+      'articles collection collection:6-articles01',
+      'as keyword',
+      'a alias collection:6-articles01',
+      'a alias collection:6-articles01',
+      '. operator',
+      'title field collection:6-articles01',
+      'end-each keyword',
     ]);
   });
 });

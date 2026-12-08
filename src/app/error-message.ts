@@ -6,59 +6,36 @@ export interface ErrorMessage {
 }
 
 export function describeExplorerError(error: ExplorerError, browserOrigin: string): ErrorMessage {
-  if (error.kind === 'invalid-input' || error.kind === 'blocked-host') {
-    return { message: error.message, recovery: 'Check the collection URL and try again.' };
+  return { message: error.message, recovery: recoveryFor(error, browserOrigin) };
+}
+
+// Exhaustive over `ExplorerError['kind']`: a new kind fails to compile until it has a case here.
+function recoveryFor(error: ExplorerError, browserOrigin: string): string {
+  switch (error.kind) {
+    case 'invalid-input':
+    case 'blocked-host':
+      return 'Check the collection URL and try again.';
+    case 'authentication':
+      return 'Copy a fresh deployment-specific cookie from Zesty Manager.';
+    case 'permission':
+      return 'Ask a Zesty administrator for read access, then retry.';
+    case 'missing-resource':
+      return 'Confirm that the model still exists.';
+    case 'decoding':
+      return 'Refresh once. If it repeats, the response shape is not supported.';
+    case 'network':
+      return `Check connectivity and the browser Network panel for requests from ${browserOrigin}. CORS may be the cause when the browser exposes no response.`;
+    case 'timeout':
+      return 'Retry after the connection stabilizes.';
+    case 'rate-limit':
+      return `Retry after ${new Date(error.retryAt).toLocaleString()}. Requests to this service are paused in this tab.`;
+    case 'request-budget':
+      return 'Allow session storage and reload the app in Chrome or Edge.';
+    case 'server':
+      return 'Retry after Zesty recovers.';
+    case 'data-limit':
+      return 'Narrow the view or remove collection nodes before retrying.';
+    case 'cancelled':
+      return 'Retry the operation.';
   }
-  if (error.kind === 'authentication') {
-    return {
-      message: error.message,
-      recovery: 'Copy a fresh deployment-specific cookie from Zesty Manager.',
-    };
-  }
-  if (error.kind === 'permission') {
-    return {
-      message: error.message,
-      recovery: 'Ask a Zesty administrator for read access, then retry.',
-    };
-  }
-  if (error.kind === 'missing-resource') {
-    return { message: error.message, recovery: 'Confirm that the model still exists.' };
-  }
-  if (error.kind === 'decoding') {
-    return {
-      message: error.message,
-      recovery: 'Refresh once. If it repeats, the response shape is not supported.',
-    };
-  }
-  if (error.kind === 'network') {
-    return {
-      message: error.message,
-      recovery: `Check connectivity and the browser Network panel for requests from ${browserOrigin}. CORS may be the cause when the browser exposes no response.`,
-    };
-  }
-  if (error.kind === 'timeout') {
-    return { message: error.message, recovery: 'Retry after the connection stabilizes.' };
-  }
-  if (error.kind === 'rate-limit') {
-    return {
-      message: error.message,
-      recovery: `Retry after ${new Date(error.retryAt).toLocaleString()}. Requests to this service are paused in this tab.`,
-    };
-  }
-  if (error.kind === 'request-budget') {
-    return {
-      message: error.message,
-      recovery: 'Allow session storage and reload the app in Chrome or Edge.',
-    };
-  }
-  if (error.kind === 'server') {
-    return { message: error.message, recovery: 'Retry after Zesty recovers.' };
-  }
-  if (error.kind === 'data-limit') {
-    return {
-      message: error.message,
-      recovery: 'Narrow the view or remove collection nodes before retrying.',
-    };
-  }
-  return { message: error.message, recovery: 'Retry the operation.' };
 }

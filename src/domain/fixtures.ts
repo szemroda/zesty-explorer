@@ -1,5 +1,12 @@
 import { collectionItemLimit } from './limits';
-import type { CollectionSnapshot, ItemZuid, ModelZuid } from './types';
+import type {
+  CollectionField,
+  CollectionSnapshot,
+  ContentItem,
+  FieldKind,
+  ItemZuid,
+  ModelZuid,
+} from './types';
 
 export const fixtureCollectionPage = {
   data: [
@@ -51,20 +58,53 @@ function itemZuid(prefix: string, index: number): ItemZuid {
   return `7-${prefix}-${index.toString().padStart(6, '0')}` as ItemZuid;
 }
 
-function makeSnapshot(
-  id: string,
-  modelZuid: string,
-  items: CollectionSnapshot['items'],
+/** A schema field labelled with its capitalized name, e.g. `title` as `Title`. */
+export function fixtureField(
+  name: string,
+  kind: FieldKind = 'text',
+  extra: Partial<CollectionField> = {},
+): CollectionField {
+  return {
+    id: `12-${name}`,
+    name,
+    label: name.charAt(0).toUpperCase() + name.slice(1),
+    kind,
+    ...extra,
+  };
+}
+
+/** A content item with the given values and no raw API payload. */
+export function fixtureItem(
+  id: ItemZuid,
+  fields: ContentItem['fields'] = {},
+  metadata: ContentItem['metadata'] = {},
+): ContentItem {
+  return { id, fields, metadata, raw: {} };
+}
+
+/** A complete snapshot of `items` in latest English content of the `8-fixture-instance`. */
+export function fixtureSnapshot(
+  modelZuid: ModelZuid,
+  items: readonly ContentItem[],
+  id: string = modelZuid,
 ): CollectionSnapshot {
   return {
     id: `snapshot-${id}`,
     instanceZuid: '8-fixture-instance',
-    modelZuid: modelZuid as ModelZuid,
+    modelZuid,
     state: 'latest',
     language: 'en-US',
     items,
     itemsById: new Map(items.map((item) => [item.id, item])),
     partial: false,
+  };
+}
+
+function generatedMetadata(index: number) {
+  return {
+    created: new Date(1_704_067_200_000 + index * 1_000).toISOString(),
+    modified: new Date(1_704_067_200_000 + index * 2_000).toISOString(),
+    version: 1,
   };
 }
 
@@ -75,59 +115,32 @@ export function generateRelationshipGraph(size: number, seed = 1) {
     );
   }
 
-  const parents = Array.from({ length: size }, (_, index) => {
-    const id = itemZuid('parent', index);
-    return {
-      id,
-      fields: {
+  const parents = Array.from({ length: size }, (_, index) =>
+    fixtureItem(
+      itemZuid('parent', index),
+      {
         title: `Parent ${index}`,
         childKey: `group-${(index % 100).toString().padStart(3, '0')}`,
         score: seededValue(index, seed) % 10_000,
         optional: index % 7 === 0 ? null : `value-${index}`,
       },
-      metadata: {
-        created: new Date(1_704_067_200_000 + index * 1_000).toISOString(),
-        modified: new Date(1_704_067_200_000 + index * 2_000).toISOString(),
-        version: 1,
-      },
-      raw: {},
-    };
-  });
-
-  const children = Array.from({ length: size }, (_, index) => {
-    const id = itemZuid('child', index);
-    return {
-      id,
-      fields: {
+      generatedMetadata(index),
+    ),
+  );
+  const children = Array.from({ length: size }, (_, index) =>
+    fixtureItem(
+      itemZuid('child', index),
+      {
         title: `Child ${index}`,
         parentKey: `group-${(index % 100).toString().padStart(3, '0')}`,
         active: index % 2 === 0,
       },
-      metadata: {
-        created: new Date(1_704_067_200_000 + index * 1_000).toISOString(),
-        modified: new Date(1_704_067_200_000 + index * 2_000).toISOString(),
-        version: 1,
-      },
-      raw: {},
-    };
-  });
+      generatedMetadata(index),
+    ),
+  );
 
   return {
-    parents: makeSnapshot('fixture-parents', '6-fixture-parents', parents),
-    children: makeSnapshot('fixture-children', '6-fixture-children', children),
+    parents: fixtureSnapshot('6-fixture-parents', parents, 'fixture-parents'),
+    children: fixtureSnapshot('6-fixture-children', children, 'fixture-children'),
   } as const;
-}
-
-const secretFieldPattern = /(^|[_.-])(app[_-]?sid|authorization|session[_-]?token)([_.-]|$)/i;
-
-export function serializeFixture(value: unknown): string {
-  const serialized = JSON.stringify(value, (key, child) => {
-    if (secretFieldPattern.test(key)) {
-      throw new Error('Fixture serialization refused a session token-shaped field.');
-    }
-    return child as unknown;
-  });
-
-  if (serialized === undefined) throw new Error('Fixture is not serializable.');
-  return serialized;
 }

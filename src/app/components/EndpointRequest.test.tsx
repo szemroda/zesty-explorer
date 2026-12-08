@@ -1,12 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type {
-  CodeFile,
-  CodeFileZuid,
-  CodeState,
-  InstanceReference,
-  PreviewLock,
-} from '../../domain';
+import type { CodeFile, CodeFileZuid, CodeState, InstanceReference } from '../../domain';
 import type { WebEngineBaseUrlsResult } from '../hooks/useCodeFiles';
 import type * as EndpointRequests from '../../zesty-api/webengine-request';
 import { EndpointRequest } from './EndpointRequest';
@@ -29,17 +23,13 @@ const instance: InstanceReference = {
   managerBaseUrl: 'https://8-fixture.manager.zesty.io',
 };
 const preview = 'https://h4sh-dev.webengine.zesty.io';
-// The preview host for latest code; published code has no live domain.
-const hosts = (
-  state: CodeState,
-  previewLock: PreviewLock = { kind: 'off' },
-): WebEngineBaseUrlsResult => ({
-  baseUrls: state === 'latest' ? [preview] : [],
+const hosts: WebEngineBaseUrlsResult = {
+  baseUrls: [preview],
   error: undefined,
-  previewLock,
+  previewLock: { kind: 'off' },
   previewLockError: undefined,
   refresh: () => {},
-});
+};
 const helpers: CodeFile = {
   id: '11-helpers',
   fileName: 'helpers',
@@ -53,14 +43,22 @@ function endpoint(id: CodeFileZuid, code: string): CodeFile {
   return { id, fileName: '/data/list.json', type: 'ajax-json', code, version: 1 };
 }
 
-function renderPanel(file: CodeFile, state: CodeState = 'latest', previewLock?: PreviewLock) {
+// Renders the request panel of latest code, unless `state` says otherwise; published code has
+// no live domain, so it gets no host.
+function renderPanel(
+  file: CodeFile,
+  {
+    state = 'latest',
+    ...hostOverrides
+  }: Partial<WebEngineBaseUrlsResult> & { state?: CodeState } = {},
+) {
   const panel = (current: CodeFile) => (
     <EndpointRequest
       instance={instance}
       state={state}
       file={current}
       files={[current, helpers]}
-      hosts={hosts(state, previewLock)}
+      hosts={{ ...hosts, ...(state === 'published' && { baseUrls: [] }), ...hostOverrides }}
     >
       <p>Source view</p>
     </EndpointRequest>
@@ -70,6 +68,10 @@ function renderPanel(file: CodeFile, state: CodeState = 'latest', previewLock?: 
 }
 
 const newTabLink = () => screen.getByRole('link', { name: 'Open in a new tab' });
+const setValue = (parameter: string, value: string) =>
+  fireEvent.change(screen.getByRole('textbox', { name: `Value of ?${parameter}` }), {
+    target: { value },
+  });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -87,9 +89,7 @@ describe('EndpointRequest', () => {
 
     expect(newTabLink()).toHaveAttribute('href', `${preview}/data/list.json`);
     fireEvent.click(screen.getByRole('button', { name: 'Add ?limit' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Value of ?limit' }), {
-      target: { value: '5' },
-    });
+    setValue('limit', '5');
     fireEvent.click(screen.getByRole('button', { name: 'Add ?debug' }));
     const sent = `${preview}/data/list.json?limit=5&debug=`;
     expect(newTabLink()).toHaveAttribute('href', sent);
@@ -100,9 +100,7 @@ describe('EndpointRequest', () => {
     expect(fetch).toHaveBeenCalledWith(sent, expect.objectContaining({ credentials: 'omit' }));
     expect(screen.getByTestId('response-body')).toHaveTextContent('{ "items": [ 1 ] }');
 
-    fireEvent.change(screen.getByRole('textbox', { name: 'Value of ?limit' }), {
-      target: { value: '6' },
-    });
+    setValue('limit', '6');
     expect(response).toHaveTextContent(sent);
     expect(screen.getByText('Source view')).not.toBeVisible();
   });
@@ -110,15 +108,12 @@ describe('EndpointRequest', () => {
   it('sends a locked preview its password without showing it, unless the form sets zpw', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(new Response('[]')));
     vi.stubGlobal('fetch', fetch);
-    renderPanel(endpoint('11-locked', '{{get_var.limit}}'), 'latest', {
-      kind: 'password',
-      password: 'pa ss&1',
+    renderPanel(endpoint('11-locked', '{{get_var.limit}}'), {
+      previewLock: { kind: 'password', password: 'pa ss&1' },
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Add ?limit' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Value of ?limit' }), {
-      target: { value: '5' },
-    });
+    setValue('limit', '5');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     const response = screen.getByRole('region', { name: 'Response' });
     await waitFor(() => expect(response).toHaveTextContent('200'));
@@ -133,9 +128,7 @@ describe('EndpointRequest', () => {
     fireEvent.change(screen.getAllByRole('textbox', { name: 'Parameter name' })[1]!, {
       target: { value: 'zpw' },
     });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Value of ?zpw' }), {
-      target: { value: 'mine' },
-    });
+    setValue('zpw', 'mine');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() =>
       expect(fetch).toHaveBeenLastCalledWith(
@@ -148,21 +141,10 @@ describe('EndpointRequest', () => {
   it('stays callable without a password when the preview lock cannot be read', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(new Response('[]')));
     vi.stubGlobal('fetch', fetch);
-    render(
-      <EndpointRequest
-        instance={instance}
-        state="latest"
-        file={endpoint('11-unreadable-lock', '')}
-        files={[]}
-        hosts={{
-          ...hosts('latest'),
-          previewLock: undefined,
-          previewLockError: { kind: 'network', message: 'Zesty could not be reached.' },
-        }}
-      >
-        <p>Source view</p>
-      </EndpointRequest>,
-    );
+    renderPanel(endpoint('11-unreadable-lock', ''), {
+      previewLock: undefined,
+      previewLockError: { kind: 'network', message: 'Zesty could not be reached.' },
+    });
 
     expect(screen.getAllByRole('status')[0]).toHaveTextContent(
       'Zesty Explorer could not read the preview lock password. If the preview answers 401, add ?zpw with the password.',
@@ -173,13 +155,35 @@ describe('EndpointRequest', () => {
     );
   });
 
-  it('hides the previous response while the next request is pending, and restores it on cancel', async () => {
+  it.each([
+    {
+      reason: 'published code has no live domain',
+      hosts: { state: 'published' as const },
+      message: 'This instance has no live domain, so its published endpoints have no address.',
+    },
+    {
+      reason: 'the host lookup failed, even with cached origins',
+      hosts: { error: { kind: 'network' as const, message: 'Zesty could not be reached.' } },
+      message: 'Zesty Explorer could not look up the preview host of this instance.',
+    },
+  ])('blocks Send with a reason when $reason', ({ hosts: overrides, message }) => {
+    renderPanel(endpoint('11-blocked', '{{get_var.limit}}'), overrides);
+
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getAllByRole('status')[0]).toHaveTextContent(message);
+  });
+
+  it('hides the previous response while the next request is pending, and cancel aborts it and restores the response', async () => {
+    let signal: AbortSignal | undefined;
     vi.stubGlobal(
       'fetch',
       vi
         .fn<typeof globalThis.fetch>()
         .mockResolvedValueOnce(new Response('first body'))
-        .mockReturnValueOnce(new Promise<never>(() => {})),
+        .mockImplementationOnce((_url, init) => {
+          signal = init?.signal ?? undefined;
+          return new Promise<never>(() => {});
+        }),
     );
     renderPanel(endpoint('11-resend', '{{get_var.limit}}'));
     fireEvent.click(screen.getByRole('button', { name: 'Add ?limit' }));
@@ -188,72 +192,21 @@ describe('EndpointRequest', () => {
       expect(screen.getByTestId('response-body')).toHaveTextContent('first body'),
     );
 
-    fireEvent.change(screen.getByRole('textbox', { name: 'Value of ?limit' }), {
-      target: { value: '6' },
-    });
+    setValue('limit', '6');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
     const response = screen.getByRole('region', { name: 'Response' });
     expect(response).toHaveTextContent(`Waiting for ${preview}/data/list.json?limit=6`);
     expect(response).not.toHaveTextContent('first body');
     expect(screen.getByRole('button', { name: /^Response/ })).not.toHaveTextContent('200');
 
+    await waitFor(() => expect(signal).toBeDefined());
     fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0]!);
     expect(screen.getByTestId('response-body')).toHaveTextContent('first body');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    await waitFor(() => expect(signal?.aborted).toBe(true));
   });
 
-  it('restores its form, and a refreshed source only adds new suggestions', () => {
-    const file = endpoint('11-restore', '{{get_var.limit}}');
-    const first = renderPanel(file);
-    fireEvent.click(screen.getByRole('button', { name: 'Add ?limit' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Value of ?limit' }), {
-      target: { value: '5' },
-    });
-    first.unmount();
-
-    const second = renderPanel(file);
-    expect(newTabLink()).toHaveAttribute('href', `${preview}/data/list.json?limit=5`);
-    second.rerenderWith({ ...file, code: '{{get_var.page}}' });
-    expect(screen.getByRole('button', { name: 'Add ?page' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add ?limit' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Value of ?limit' })).toHaveValue('5');
-  });
-
-  it('blocks Send with a reason when published code has no live domain', () => {
-    renderPanel(endpoint('11-published', '{{get_var.limit}}'), 'published');
-
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    expect(screen.getAllByRole('status')[0]).toHaveTextContent(
-      'This instance has no live domain, so its published endpoints have no address.',
-    );
-  });
-
-  it('does not send to cached origins after their lookup failed', () => {
-    render(
-      <EndpointRequest
-        instance={instance}
-        state="latest"
-        file={endpoint('11-lookup', '')}
-        files={[]}
-        hosts={{
-          baseUrls: [preview],
-          error: { kind: 'network', message: 'Zesty could not be reached.' },
-          previewLock: { kind: 'off' },
-          previewLockError: undefined,
-          refresh: () => {},
-        }}
-      >
-        <p>Source view</p>
-      </EndpointRequest>,
-    );
-
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    expect(screen.getAllByRole('status')[0]).toHaveTextContent(
-      'Zesty Explorer could not look up the preview host of this instance.',
-    );
-  });
-
-  it('cancels a pending request and keeps the previous state', async () => {
+  it('cancels a first pending request back to the empty response', async () => {
     let signal: AbortSignal | undefined;
     vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
       signal = init.signal ?? undefined;
@@ -270,5 +223,20 @@ describe('EndpointRequest', () => {
     expect(screen.getByRole('region', { name: 'Response' })).toHaveTextContent(
       'Send the request to see its response here',
     );
+  });
+
+  it('restores its form, and a refreshed source only adds new suggestions', () => {
+    const file = endpoint('11-restore', '{{get_var.limit}}');
+    const first = renderPanel(file);
+    fireEvent.click(screen.getByRole('button', { name: 'Add ?limit' }));
+    setValue('limit', '5');
+    first.unmount();
+
+    const second = renderPanel(file);
+    expect(newTabLink()).toHaveAttribute('href', `${preview}/data/list.json?limit=5`);
+    second.rerenderWith({ ...file, code: '{{get_var.page}}' });
+    expect(screen.getByRole('button', { name: 'Add ?page' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add ?limit' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Value of ?limit' })).toHaveValue('5');
   });
 });

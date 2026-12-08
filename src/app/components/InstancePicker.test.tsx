@@ -62,12 +62,7 @@ describe('InstancePicker', () => {
     expect(optionTexts()).toEqual(['Acme Corp8-acme001', 'Acme Corp8-acme123']);
     fireEvent.change(search, { target: { value: '8-unnamed' } });
     fireEvent.click(screen.getByRole('option', { name: /8-unnamed/ }));
-    expect(onChoose).toHaveBeenCalledWith({
-      instanceZuid: '8-unnamed',
-      deployment: 'production',
-      apiBaseUrl: 'https://8-unnamed.api.zesty.io/v1',
-      managerBaseUrl: 'https://8-unnamed.manager.zesty.io',
-    });
+    expect(onChoose).toHaveBeenCalledWith(entries[0]!.reference);
   });
 
   it('chooses the instance the arrow keys reach when Enter is pressed', () => {
@@ -91,13 +86,7 @@ describe('InstancePicker', () => {
     expect(screen.getAllByRole('option')[0]).toBe(missing);
     expect(missing).toHaveTextContent('Open');
     fireEvent.click(missing);
-    expect(onChoose).toHaveBeenCalledWith({
-      instanceZuid: '8-missing',
-      deployment: 'production',
-      apiBaseUrl: 'https://8-missing.api.zesty.io/v1',
-      managerBaseUrl: 'https://8-missing.manager.zesty.io',
-      suggestedModelZuid: '6-stories123',
-    });
+    expect(onChoose).toHaveBeenCalledWith(current);
   });
 
   it.each([
@@ -153,28 +142,24 @@ describe('InstancePicker', () => {
     );
   });
 
-  it('opens a pasted URL straight away and shows what is wrong with it', () => {
+  it('opens a pasted URL at once and a typed one only on Enter, showing what is wrong with it', () => {
     const onPasteUrl = vi.fn(() => 'This host is not an allowed Zesty deployment host.');
     const search = renderList({ onPasteUrl });
+    fireEvent.change(search, { target: { value: 'https://8-acme123.manager.zesty.io/' } });
+    expect(onPasteUrl).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(onPasteUrl).toHaveBeenLastCalledWith('https://8-acme123.manager.zesty.io/');
+
     fireEvent.input(search, {
       target: { value: 'https://example.com/content' },
       inputType: 'insertFromPaste',
     });
-    expect(onPasteUrl).toHaveBeenCalledWith('https://example.com/content');
+    expect(onPasteUrl).toHaveBeenLastCalledWith('https://example.com/content');
     expect(screen.getByRole('option')).toHaveTextContent(
       'Open this Zesty URLhttps://example.com/content',
     );
     expect(screen.getByRole('alert')).toHaveTextContent(
       'This host is not an allowed Zesty deployment host.',
     );
-  });
-
-  it('opens a typed URL on Enter, not while it is typed', () => {
-    const onPasteUrl = vi.fn(() => undefined);
-    const search = renderList({ onPasteUrl });
-    fireEvent.change(search, { target: { value: 'https://8-acme123.manager.zesty.io/' } });
-    expect(onPasteUrl).not.toHaveBeenCalled();
-    fireEvent.keyDown(search, { key: 'Enter' });
-    expect(onPasteUrl).toHaveBeenCalledWith('https://8-acme123.manager.zesty.io/');
   });
 });

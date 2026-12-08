@@ -94,7 +94,7 @@ function describeColumn(column: ColumnCheck): string {
 }
 
 describe('checkImport', () => {
-  it('predicts the outcome of each row of a pageset', () => {
+  it('predicts the outcome of each row of a pageset and reconciles the line count', () => {
     const result = check();
 
     expect(result.rows.map((row) => row.outcome)).toEqual([
@@ -128,6 +128,14 @@ describe('checkImport', () => {
     expect(result.rows[0]?.values.body).toBe('Quiet, green');
     expect(result.unreadableTextRows.map((row) => row.row)).toEqual([7]);
     expect(result.multilineRows.map((row) => row.row)).toEqual([8, 9]);
+    expect(result.funnel).toEqual({
+      dataLines: 12,
+      continuationLines: 2,
+      skippedBlankLines: 1,
+      rejected: 6,
+      atRisk: 1,
+      created: 3,
+    });
   });
 
   it('maps columns by name and drops unknown and shadowed ones', () => {
@@ -215,22 +223,6 @@ describe('checkImport', () => {
     expect(result.rows.map((row) => row.outcome)).toEqual(['created', 'rejected']);
   });
 
-  it('reconciles the line count with the items expected', () => {
-    const { funnel } = check();
-
-    expect(funnel).toEqual({
-      dataLines: 12,
-      continuationLines: 2,
-      skippedBlankLines: 1,
-      rejected: 6,
-      atRisk: 1,
-      created: 3,
-    });
-    expect(
-      funnel.dataLines - funnel.rejected - funnel.skippedBlankLines - funnel.continuationLines,
-    ).toBe(funnel.created);
-  });
-
   it('reconciles when a skipped blank record spans several lines', () => {
     const result = check('title,path\nBerlin,berlin\n"\n",\nParis,paris\n');
     const { funnel } = result;
@@ -285,62 +277,28 @@ describe('checkImport', () => {
     expect(result.rows[2]?.primary).toMatchObject({ code: 'path-duplicate', relatedRow: 2 });
   });
 
-  it('marks every row as rejected when Zesty rejects the whole file', () => {
-    const result = check('title,path\nBerlin,berlin\nParis,paris,extra\n');
-
-    expect(result.rows.map((row) => row.outcome)).toEqual(['rejected']);
-  });
-
-  it('accepts a valid yes/no value even when the field lists options', () => {
-    const result = check('title,path,open\nBerlin,berlin,true\nParis,paris,maybe\n', {
-      ...schema,
-      fields: [
-        ...schema.fields,
-        {
-          id: '12-open',
-          name: 'open',
-          label: 'Open',
-          kind: 'boolean',
-          options: [
-            { value: '0', label: 'No' },
-            { value: '1', label: 'Yes' },
-          ],
-        },
-      ],
-    });
-
-    expect(result.rows.map((row) => row.issues.map((issue) => issue.code))).toEqual([
-      [],
-      ['boolean-invalid'],
-    ]);
-  });
-
-  it('accepts dates written as YYYY-MM-DD, with an optional time', () => {
-    const result = check(
-      [
-        'title,path,opened',
-        'A,a,2024-03-01',
-        'B,b,2024-03-01 09:30',
-        'C,c,42',
-        'D,d,TBD 5',
-        'E,e,01/03/2024',
-      ].join('\n'),
-      {
-        ...schema,
-        fields: [
-          ...schema.fields,
-          { id: '12-opened', name: 'opened', label: 'Opened', kind: 'date' },
-        ],
-      },
+  it.each([
+    [
+      'a yes/no value even when the field lists options',
+      { kind: 'boolean', options: [{ value: '0', label: 'No' }] },
+      ['true', 'maybe'],
+      [[], ['boolean-invalid']],
+    ],
+    [
+      'dates written as YYYY-MM-DD, with an optional time',
+      { kind: 'date' },
+      ['2024-03-01', '2024-03-01 09:30', '42', 'TBD 5', '01/03/2024'],
+      [[], [], ['date-invalid'], ['date-invalid'], ['date-invalid']],
+    ],
+  ] as const)('accepts only %s', (_, field, values, codes) => {
+    const csv = ['title,path,extra', ...values.map((value, i) => `T${i},t${i},${value}`)].join(
+      '\n',
     );
-
-    expect(result.rows.map((row) => row.issues.map((issue) => issue.code))).toEqual([
-      [],
-      [],
-      ['date-invalid'],
-      ['date-invalid'],
-      ['date-invalid'],
-    ]);
+    const result = check(csv, {
+      ...schema,
+      fields: [...schema.fields, { id: '12-extra', name: 'extra', label: 'Extra', ...field }],
+    });
+    expect(result.rows.map((row) => row.issues.map((issue) => issue.code))).toEqual(codes);
   });
 
   it('applies Zesty’s path-part transform without collapsing dashes', () => {
@@ -376,6 +334,7 @@ describe('summarize', () => {
     const result = check('title,path\nBerlin,berlin\nParis,paris,extra\n');
 
     expect(result.fileRejected).toBe(true);
+    expect(result.rows.map((row) => row.outcome)).toEqual(['rejected']);
     expect(result.funnel).toMatchObject({ rejected: 0, created: 0 });
     expect(summarize(result)).toMatchObject([
       {
@@ -383,7 +342,6 @@ describe('summarize', () => {
         findings: [{ label: 'Line 3 has 3 columns; the header has 2.', lines: new Set([3]) }],
       },
     ]);
-    expect(summarize(result)).toHaveLength(1);
   });
 
   it('names a semicolon delimiter as the cause when it breaks the line structure', () => {
@@ -408,7 +366,7 @@ describe('summarize', () => {
 });
 
 describe('file lines', () => {
-  it('finds lines by position inside multi-line records, by row, and by text', () => {
+  it('finds lines by position inside multi-line records, by row, by text, and by finding', () => {
     const result = check();
     const lines = fileLines(result);
     const find = (query: string) =>
@@ -425,14 +383,9 @@ describe('file lines', () => {
     expect(find('#9')).toEqual([12]);
     expect(find('BERLIN')).toEqual([2, 3]);
     expect(find('')).toHaveLength(lines.length);
-  });
-
-  it('matches a finding on any line of a multi-line record', () => {
-    const lines = fileLines(check());
-
-    expect(
-      lines.filter((entry) => takesAnyLine(entry, new Set([11]))).map((entry) => entry.line),
-    ).toEqual([10]);
+    expect(lines.filter((entry) => takesAnyLine(entry, new Set([11]))).map((e) => e.line)).toEqual([
+      10,
+    ]);
   });
 });
 

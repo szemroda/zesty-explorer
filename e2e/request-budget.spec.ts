@@ -2,17 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   codeInstanceUrl,
   installCodeFixture,
+  openCodeInstance,
   previewOrigin,
-  syntheticToken,
 } from './code-fixtures';
+import { signIn } from './helpers';
 
 async function prepare(page: Page) {
-  await installCodeFixture(page);
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill(syntheticToken);
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Or paste a Zesty URL').fill(codeInstanceUrl);
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
+  await openCodeInstance(page);
   await expect(page.getByRole('heading', { name: 'Open a collection' })).toBeVisible();
   await page.getByRole('tab', { name: 'Code' }).click();
 }
@@ -51,9 +47,7 @@ test('paces each tab while sharing four active slots and releases them after req
       await route.fallback();
       active -= 1;
     });
-    await tab.goto('/');
-    await tab.getByLabel('Zesty session token').fill(syntheticToken);
-    await tab.getByRole('button', { name: 'Continue' }).click();
+    await signIn(tab);
     await expect(tab.getByRole('status', { name: 'Loading instance list' })).toBeHidden();
     await tab.getByLabel('Or paste a Zesty URL').fill(codeInstanceUrl);
   }
@@ -147,9 +141,7 @@ test('closing a tab releases its active slots and allows a queued tab to load', 
         tab.once('close', () => resolve());
       });
     });
-    await tab.goto('/');
-    await tab.getByLabel('Zesty session token').fill(syntheticToken);
-    await tab.getByRole('button', { name: 'Continue' }).click();
+    await signIn(tab);
     await expect(tab.getByRole('status', { name: 'Loading instance list' })).toBeHidden();
     await tab.getByLabel('Or paste a Zesty URL').fill(codeInstanceUrl);
   }

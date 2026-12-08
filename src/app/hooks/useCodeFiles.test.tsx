@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { Effect } from 'effect';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { CodeState, ExplorerError, InstanceReference, PreviewLock } from '../../domain';
 import { queryClientWrapper } from '../../test/fixtures';
 import type { CodeFileApi } from '../../zesty-api';
@@ -58,13 +58,14 @@ describe('WebEngine hosts query', () => {
   });
 
   it('never locks published code or reads the settings for it', async () => {
-    const loadPreviewLock = vi.fn<CodeFileApi['loadPreviewLock']>(() =>
-      Effect.succeed({ kind: 'password', password: 'secret' }),
+    const { result } = renderHosts('published', () =>
+      Effect.die('Published code has no preview lock.'),
     );
-    const { result } = renderHosts('published', loadPreviewLock);
 
-    await waitFor(() => expect(result.current.baseUrls).toBeDefined());
+    await waitFor(() =>
+      expect(result.current.baseUrls).toEqual(['https://h4sh-dev.webengine.zesty.io']),
+    );
     expect(result.current.previewLock).toEqual({ kind: 'off' });
-    expect(loadPreviewLock).not.toHaveBeenCalled();
+    expect(result.current.previewLockError).toBeUndefined();
   });
 });

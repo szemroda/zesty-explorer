@@ -111,57 +111,39 @@ const items = [
 
 describe('field paths and filter operators', () => {
   it('distinguishes missing, null, scalar, structured, and invalid paths', () => {
-    expect(resolveFieldPath(items[0]!, ['title']).kind).toBe('scalar');
-    expect(resolveFieldPath(items[1]!, ['nullable']).kind).toBe('null');
-    expect(resolveFieldPath(items[1]!, ['missing']).kind).toBe('missing');
-    expect(resolveFieldPath(items[0]!, ['nested']).kind).toBe('structured');
-    expect(resolveFieldPath(items[0]!, ['title', 'child']).kind).toBe('invalid');
+    const kinds = (
+      [
+        [0, ['title']],
+        [1, ['nullable']],
+        [1, ['missing']],
+        [0, ['nested']],
+        [0, ['title', 'child']],
+      ] as const
+    ).map(([index, path]) => resolveFieldPath(items[index]!, path).kind);
+    expect(kinds).toEqual(['scalar', 'null', 'missing', 'structured', 'invalid']);
     expect(resolveFieldPath(items[0]!, ['nested', 'code'])).toEqual({
       kind: 'scalar',
       value: 'alpha',
     });
   });
 
-  it.each([
-    ['contains', 'world', true],
-    ['equals', 'hello world', true],
-    ['starts-with', 'hello', true],
-    ['is-empty', undefined, false],
-    ['is-not-empty', undefined, true],
-  ] as const)('evaluates text operator %s', (operator, value, expected) => {
-    expect(matchesFilter(items[0]!, { fieldPath: ['title'], operator, value })).toBe(expected);
-  });
-
-  it('evaluates numeric, date, boolean, empty, and facet operators without coercion', () => {
-    expect(
-      matchesFilter(items[0]!, { fieldPath: ['count'], operator: 'greater-than', value: 5 }),
-    ).toBe(true);
-    expect(
-      matchesFilter(items[0]!, { fieldPath: ['count'], operator: 'equals', value: '10' }),
-    ).toBe(false);
-    expect(
-      matchesFilter(items[1]!, { fieldPath: ['count'], operator: 'between', value: [10, 20] }),
-    ).toBe(true);
-    expect(
-      matchesFilter(items[0]!, {
-        fieldPath: ['publishedAt'],
-        operator: 'less-than',
-        value: '2026-03-01',
-      }),
-    ).toBe(true);
-    expect(matchesFilter(items[0]!, { fieldPath: ['enabled'], operator: 'true' })).toBe(true);
-    expect(matchesFilter(items[1]!, { fieldPath: ['enabled'], operator: 'false' })).toBe(true);
-    expect(
-      matchesFilter(items[2]!, { fieldPath: ['count'], operator: 'not-equal', value: 10 }),
-    ).toBe(false);
-    expect(matchesFilter(items[1]!, { fieldPath: ['missing'], operator: 'is-empty' })).toBe(true);
-    expect(
-      matchesFilter(items[0]!, {
-        fieldPath: ['category'],
-        operator: 'one-of',
-        value: ['news', 'guide'],
-      }),
-    ).toBe(true);
+  it.each<[number, string, FilterOperator, unknown, boolean]>([
+    [0, 'title', 'contains', 'world', true],
+    [0, 'title', 'equals', 'hello world', true],
+    [0, 'title', 'starts-with', 'hello', true],
+    [0, 'title', 'is-empty', undefined, false],
+    [0, 'title', 'is-not-empty', undefined, true],
+    [0, 'count', 'greater-than', 5, true],
+    [0, 'count', 'equals', '10', false],
+    [1, 'count', 'between', [10, 20], true],
+    [0, 'publishedAt', 'less-than', '2026-03-01', true],
+    [0, 'enabled', 'true', undefined, true],
+    [1, 'enabled', 'false', undefined, true],
+    [2, 'count', 'not-equal', 10, false],
+    [1, 'missing', 'is-empty', undefined, true],
+    [0, 'category', 'one-of', ['news', 'guide'], true],
+  ])('item %i: %s %s %j is %s, without coercion', (index, field, operator, value, expected) => {
+    expect(matchesFilter(items[index]!, { fieldPath: [field], operator, value })).toBe(expected);
   });
 
   it('reads text "is not" as the exact inverse of "is"', () => {
@@ -171,40 +153,25 @@ describe('field paths and filter operators', () => {
     expect(matchesFilter(story, { ...condition, operator: 'not-equal' })).toBe(false);
   });
 
-  describe('a date-only operand compares whole days of datetime values', () => {
-    const ids = ['7-before', '7-start0', '7-end000', '7-after0'] as const;
+  // A date-only operand compares whole days of datetime values.
+  it.each<[FilterOperator, unknown, readonly string[]]>([
+    ['equals', '2026-01-31', ['7-start0', '7-end000']],
+    ['not-equal', '2026-01-31', ['7-before', '7-after0']],
+    ['greater-than', '2026-01-31', ['7-after0']],
+    ['less-than', '2026-01-31', ['7-before']],
+    ['between', ['2026-01-31', '2026-02-01'], ['7-start0', '7-end000', '7-after0']],
+    ['greater-than', '2026-01-31 12:00:00', ['7-end000', '7-after0']],
+  ])('compares dates by whole days: %s %j', (operator, value, expected) => {
     const dated = [
-      item(ids[0], { published: '2026-01-30 23:59:59' }),
-      item(ids[1], { published: '2026-01-31 00:00:00' }),
-      item(ids[2], { published: '2026-01-31 23:59:59' }),
-      item(ids[3], { published: '2026-02-01 00:00:00' }),
+      item('7-before', { published: '2026-01-30 23:59:59' }),
+      item('7-start0', { published: '2026-01-31 00:00:00' }),
+      item('7-end000', { published: '2026-01-31 23:59:59' }),
+      item('7-after0', { published: '2026-02-01 00:00:00' }),
     ];
-    const matching = (operator: FilterOperator, value: unknown) =>
-      dated
-        .filter((entry) => matchesFilter(entry, { fieldPath: ['published'], operator, value }))
-        .map((entry) => entry.id);
-
-    it('keeps any time on the day for "on" and none of it for "not on"', () => {
-      expect(matching('equals', '2026-01-31')).toEqual(['7-start0', '7-end000']);
-      expect(matching('not-equal', '2026-01-31')).toEqual(['7-before', '7-after0']);
-    });
-
-    it('excludes the day itself for "after" and "before"', () => {
-      expect(matching('greater-than', '2026-01-31')).toEqual(['7-after0']);
-      expect(matching('less-than', '2026-01-31')).toEqual(['7-before']);
-    });
-
-    it('includes both whole days for "between"', () => {
-      expect(matching('between', ['2026-01-31', '2026-02-01'])).toEqual([
-        '7-start0',
-        '7-end000',
-        '7-after0',
-      ]);
-    });
-
-    it('compares an operand with a time in full', () => {
-      expect(matching('greater-than', '2026-01-31 12:00:00')).toEqual(['7-end000', '7-after0']);
-    });
+    const matching = dated.filter((entry) =>
+      matchesFilter(entry, { fieldPath: ['published'], operator, value }),
+    );
+    expect(matching.map((entry) => entry.id)).toEqual(expected);
   });
 });
 
@@ -356,28 +323,32 @@ describe('publication state filters', () => {
     ).toEqual(['not-published', 'unpublished-changes', 'published', undefined]);
   });
 
-  it('tests only the item itself with "is"', () => {
+  it.each([
+    [
+      'tests only the item itself with "is"',
+      graph,
+      'one-of',
+      ['not-published', 'unpublished-changes'],
+      ['7-article-draft'],
+    ],
+    [
+      'also keeps an item whose related item at any level below matches',
+      graph,
+      'one-of-or-below',
+      ['unpublished-changes'],
+      ['7-article-parent'],
+    ],
+    [
+      'matches nothing until the publication state has loaded',
+      base,
+      'one-of-or-below',
+      ['not-published', 'unpublished-changes', 'published'],
+      [],
+    ],
+  ] as const)('%s', (_, source, operator, states, expected) => {
     expect(
-      filterNodeItemIds(graph, 'node-articles', articles, [
-        statusFilter('one-of', ['not-published', 'unpublished-changes']),
-      ]),
-    ).toEqual(['7-article-draft']);
-  });
-
-  it('also keeps an item whose related item at any level below matches', () => {
-    expect(
-      filterNodeItemIds(graph, 'node-articles', articles, [
-        statusFilter('one-of-or-below', ['unpublished-changes']),
-      ]),
-    ).toEqual(['7-article-parent']);
-  });
-
-  it('matches nothing until the publication state has loaded', () => {
-    expect(
-      filterNodeItemIds(base, 'node-articles', articles, [
-        statusFilter('one-of-or-below', ['not-published', 'unpublished-changes', 'published']),
-      ]),
-    ).toEqual([]);
+      filterNodeItemIds(source, 'node-articles', articles, [statusFilter(operator, states)]),
+    ).toEqual(expected);
   });
 });
 

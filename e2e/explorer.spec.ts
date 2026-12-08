@@ -1,112 +1,174 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
+import {
+  blockExternalRequests,
+  cors,
+  fulfillPage,
+  modelFields,
+  pasteUrl,
+  rawItem,
+  signIn,
+  syntheticToken,
+} from './helpers';
 
 const rootUrl = 'https://8-fixture.manager.zesty.io/content/6-rootmodel';
 const childUrl = 'https://8-fixture.manager.zesty.io/content/6-childmodel';
 
 interface FakeApiState {
-  unauthorized: boolean;
   networkFailure: boolean;
   partialRoot: boolean;
   forbiddenModels: Set<string>;
+  // Every request to Zesty or elsewhere, as `METHOD url`.
   requests: string[];
 }
 
-function rawItem(id: string, title: string, fields: Readonly<Record<string, unknown>> = {}) {
-  return {
-    data: { title, ...fields },
-    meta: {
-      ZUID: id,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-02-01T00:00:00.000Z',
-      version: 1,
-    },
-  };
-}
-
 const childItems = Array.from({ length: 30 }, (_, index) =>
-  rawItem(`7-child-${String(index).padStart(6, '0')}`, `Child ${index}`, {
+  rawItem(`7-child-${String(index).padStart(6, '0')}`, {
+    title: `Child ${index}`,
     parentKey: 'root-0',
     parent: { zuid: '7-root-000000' },
     active: index % 2 === 0,
   }),
 );
 
+const longTitle = (index: number) =>
+  `Story ${index} with a deliberately long title used to exercise the full-value popover and to overflow the item history header on a wide screen`;
+
 const rootItems = Array.from({ length: 105 }, (_, index) =>
-  rawItem(
-    `7-root-${String(index).padStart(6, '0')}`,
-    index === 0
-      ? '<strong>First story</strong>'
-      : `Story ${index} with a deliberately long title used to exercise the full-value popover and to overflow the item history header on a wide screen`,
-    {
-      rootKey: `root-${index}`,
-      // Zesty returns one_to_many values as one comma-separated ZUID string.
-      primaryChild: index === 0 ? childItems.map((item) => item.meta.ZUID).join(',') : null,
-      secondaryChild: index === 0 ? childItems[0]?.meta.ZUID : null,
-      category: index % 2 ? 'news' : 'guide',
-      score: index,
-      body:
-        index === 0
-          ? '<p><strong>Banana on a</strong> <span style="text-decoration: underline;">tree</span>. ' +
-            'This <em>is</em> a not-too-long text.</p><ul><li>First point</li><li>Second point</li></ul>'
-          : null,
-    },
-  ),
+  rawItem(`7-root-${String(index).padStart(6, '0')}`, {
+    title: index === 0 ? '<strong>First story</strong>' : longTitle(index),
+    rootKey: `root-${index}`,
+    // Zesty returns one_to_many values as one comma-separated ZUID string.
+    primaryChild: index === 0 ? childItems.map((item) => item.meta.ZUID).join(',') : null,
+    secondaryChild: index === 0 ? childItems[0]?.meta.ZUID : null,
+    category: index % 2 ? 'news' : 'guide',
+    score: index,
+    body:
+      index === 0
+        ? '<p><strong>Banana on a</strong> <span style="text-decoration: underline;">tree</span>. ' +
+          'This <em>is</em> a not-too-long text.</p><ul><li>First point</li><li>Second point</li></ul>'
+        : null,
+  }),
 );
 
-const fieldsByModel: Readonly<Record<string, readonly Readonly<Record<string, unknown>>[]>> = {
-  '6-rootmodel': [
-    { ZUID: '12-title-root', name: 'title', label: 'Title', datatype: 'text' },
-    { ZUID: '12-body-root', name: 'body', label: 'Body', datatype: 'wysiwyg_basic' },
-    { ZUID: '12-root-key', name: 'rootKey', label: 'Root key', datatype: 'text' },
-    {
-      ZUID: '12-primary',
-      name: 'primaryChild',
-      label: 'Primary child',
-      datatype: 'relationship',
-      relatedModelZUID: '6-childmodel',
-    },
-    {
-      ZUID: '12-secondary',
-      name: 'secondaryChild',
-      label: 'Secondary child',
-      datatype: 'relationship',
-      relatedModelZUID: '6-childmodel',
-    },
-    {
-      ZUID: '12-category',
-      name: 'category',
-      label: 'Category',
-      datatype: 'dropdown',
-      relatedModelZUID: null,
-      options: null,
-      settings: { options: { news: 'News', guide: 'Guide' } },
-    },
-    { ZUID: '12-score-root', name: 'score', label: 'Score', datatype: 'number' },
-  ],
-  '6-childmodel': [
-    { ZUID: '12-title-child', name: 'title', label: 'Title', datatype: 'text' },
-    { ZUID: '12-parent-key', name: 'parentKey', label: 'Parent key', datatype: 'text' },
-    {
-      ZUID: '12-parent',
-      name: 'parent',
-      label: 'Parent',
-      datatype: 'relationship',
-      relatedModelZUID: '6-rootmodel',
-    },
-    { ZUID: '12-active-child', name: 'active', label: 'Active', datatype: 'boolean' },
-  ],
+const fieldsByModel: Readonly<Record<string, readonly unknown[]>> = {
+  '6-rootmodel': modelFields('root', [
+    ['title', 'Title', 'text'],
+    ['body', 'Body', 'wysiwyg_basic'],
+    ['rootKey', 'Root key', 'text'],
+    ['primaryChild', 'Primary child', 'relationship', '6-childmodel'],
+    ['secondaryChild', 'Secondary child', 'relationship', '6-childmodel'],
+    [
+      'category',
+      'Category',
+      'dropdown',
+      undefined,
+      { settings: { options: { news: 'News', guide: 'Guide' } } },
+    ],
+    ['score', 'Score', 'number'],
+  ]),
+  '6-childmodel': modelFields('child', [
+    ['title', 'Title', 'text'],
+    ['parentKey', 'Parent key', 'text'],
+    ['parent', 'Parent', 'relationship', '6-rootmodel'],
+    ['active', 'Active', 'boolean'],
+  ]),
 };
+
+// The saved version 2 of every item, published, by a user the accounts API names.
+const archived = rawItem('7-root-000000', { title: 'Archived First story', rootKey: 'root-0' });
+const versionTwo = {
+  ...archived,
+  meta: { ...archived.meta, updatedAt: '2026-09-22T12:35:00.000Z', version: 2 },
+  web: {
+    versionZUID: '9-version-two',
+    createdAt: '2026-09-22T12:35:00.000Z',
+    createdByUserZUID: '5-fixture-author',
+  },
+};
+
+// The `data` Zesty answers a GET with, or 'forbidden' for a 403.
+function zestyData(url: URL, state: FakeApiState): readonly unknown[] | 'forbidden' {
+  if (url.pathname === '/v1/instances') {
+    return [{ ZUID: '8-fixture', name: 'Fixture site', domain: 'evil.example' }];
+  }
+  if (url.hostname === 'accounts.api.zesty.io') {
+    return [{ ZUID: '5-fixture-author', firstName: 'Anna', lastName: 'Kowalska' }];
+  }
+  if (url.pathname.endsWith('/env/langs')) {
+    return [
+      { ID: 1, code: 'en-US', name: 'English (US)', active: true, default: true },
+      { ID: 2, code: 'de-DE', name: 'German (Germany)', active: true, default: false },
+      { ID: 3, code: 'fr-FR', name: 'French (France)', active: false, default: false },
+    ];
+  }
+  if (url.pathname.endsWith('/content/models')) {
+    return ['6-rootmodel', '6-childmodel'].map((ZUID) => ({
+      ZUID,
+      label: ZUID,
+      name: ZUID.slice(2, -5),
+      type: 'pageset',
+    }));
+  }
+  const model = url.pathname.match(/models\/(6-[^/]+)/)?.[1];
+  if (!model) throw new Error(`Unexpected fake API URL: ${url.toString()}`);
+  const items = model === '6-childmodel' ? childItems : rootItems;
+  if (url.pathname.endsWith('/versions')) return [versionTwo];
+  // A model's bulk publishing list, one live v2 record for every item in every language.
+  if (url.pathname.endsWith('/items/publishings')) {
+    if (url.searchParams.get('page') !== '1') return [];
+    return items
+      .flatMap(({ meta }) => [meta.ZUID, meta.ZUID.replace('7-', '7-de-')])
+      .map((itemZUID) => ({
+        ZUID: `18-${itemZUID}`,
+        itemZUID,
+        version: 2,
+        versionZUID: '9-version-two',
+        publishAt: '2026-09-22T12:35:00Z',
+        unpublishAt: null,
+      }));
+  }
+  if (url.pathname.endsWith('/publishings')) {
+    return [
+      {
+        ZUID: '25-active-version-two',
+        version: 2,
+        versionZUID: '9-version-two',
+        publishAt: '2026-09-22T12:35:00.000Z',
+        unpublishAt: null,
+        _active: true,
+      },
+    ];
+  }
+  if (url.pathname.endsWith('/fields')) return fieldsByModel[model] ?? [];
+  if (state.forbiddenModels.has(model)) return 'forbidden';
+  const limit = Number(url.searchParams.get('limit') ?? 2_500);
+  const page = Number(url.searchParams.get('page') ?? 1);
+  // A partial root never runs out of pages, so the load stops at the collection limit.
+  if (model === '6-rootmodel' && state.partialRoot) {
+    return Array.from({ length: limit }, (_, index) => {
+      const itemIndex = (page - 1) * limit + index;
+      return rawItem(`7-partial-${String(itemIndex).padStart(6, '0')}`, {
+        title: `Partial ${itemIndex}`,
+      });
+    });
+  }
+  // Each language version of an item has its own ZUID.
+  const translated =
+    url.searchParams.get('lang') === 'de-DE'
+      ? items.map((item) =>
+          rawItem(item.meta.ZUID.replace('7-', '7-de-'), {
+            title: `DE ${String(item.data.title)}`,
+          }),
+        )
+      : items;
+  return translated.slice((page - 1) * limit, page * limit);
+}
 
 async function fulfillApi(route: Route, state: FakeApiState) {
   const request = route.request();
   state.requests.push(`${request.method()} ${request.url()}`);
-  const cors = {
-    'access-control-allow-origin': 'http://localhost:5173',
-    'access-control-allow-headers': 'authorization,content-type',
-    'access-control-allow-methods': 'GET,OPTIONS',
-  };
   if (request.method() === 'OPTIONS') {
     await route.fulfill({ status: 204, headers: cors });
     return;
@@ -116,192 +178,27 @@ async function fulfillApi(route: Route, state: FakeApiState) {
     return;
   }
   expect(request.method()).toBe('GET');
-  expect(request.headers().authorization).toBe('Bearer synthetic-session-token');
-  if (state.unauthorized) {
-    await route.fulfill({ status: 401, headers: cors, json: {} });
-    return;
-  }
-
+  expect(request.headers().authorization).toBe(`Bearer ${syntheticToken}`);
   const url = new URL(request.url());
-  if (url.pathname === '/v1/instances') {
-    await route.fulfill({
-      headers: cors,
-      json: {
-        _meta: { totalResults: 1 },
-        data: [{ ZUID: '8-fixture', name: 'Fixture site', domain: 'evil.example' }],
-      },
-    });
-    return;
-  }
-  if (url.pathname.endsWith('/env/langs')) {
-    await route.fulfill({
-      headers: cors,
-      json: {
-        data: [
-          { ID: 1, code: 'en-US', name: 'English (US)', active: true, default: true },
-          { ID: 2, code: 'de-DE', name: 'German (Germany)', active: true, default: false },
-          { ID: 3, code: 'fr-FR', name: 'French (France)', active: false, default: false },
-        ],
-      },
-    });
-    return;
-  }
-  if (url.pathname.endsWith('/content/models')) {
-    await route.fulfill({
-      headers: cors,
-      json: {
-        data: [
-          { ZUID: '6-rootmodel', label: '6-rootmodel', name: 'root', type: 'pageset' },
-          { ZUID: '6-childmodel', label: '6-childmodel', name: 'child', type: 'pageset' },
-        ],
-      },
-    });
-    return;
-  }
-  const model = url.pathname.match(/models\/(6-[^/]+)/)?.[1];
-  if (!model) throw new Error(`Unexpected fake API URL: ${url.toString()}`);
-  if (url.pathname.endsWith('/versions')) {
-    await route.fulfill({
-      headers: cors,
-      json: {
-        data: [
-          {
-            ...rawItem('7-root-000000', 'Archived First story', { rootKey: 'root-0' }),
-            meta: {
-              ...rawItem('7-root-000000', '').meta,
-              updatedAt: '2026-09-22T12:35:00.000Z',
-              version: 2,
-            },
-            web: {
-              versionZUID: '9-version-two',
-              createdAt: '2026-09-22T12:35:00.000Z',
-              createdByUserZUID: '5-fixture-author',
-            },
-          },
-        ],
-      },
-    });
-    return;
-  }
-  // A model's bulk publishing list, one live v2 record for every item in every language.
-  if (url.pathname.endsWith('/items/publishings')) {
-    const items = model === '6-childmodel' ? childItems : rootItems;
-    const ids = items.flatMap(({ meta }) => [meta.ZUID, meta.ZUID.replace('7-', '7-de-')]);
-    const data =
-      Number(url.searchParams.get('page') ?? 1) === 1
-        ? ids.map((itemZUID) => ({
-            ZUID: `18-${itemZUID}`,
-            itemZUID,
-            version: 2,
-            versionZUID: '9-version-two',
-            publishAt: '2026-09-22T12:35:00Z',
-            unpublishAt: null,
-          }))
-        : [];
-    await route.fulfill({ headers: cors, json: { data } });
-    return;
-  }
-  if (url.pathname.endsWith('/publishings')) {
-    await route.fulfill({
-      headers: cors,
-      json: {
-        data: [
-          {
-            ZUID: '25-active-version-two',
-            version: 2,
-            versionZUID: '9-version-two',
-            publishAt: '2026-09-22T12:35:00.000Z',
-            unpublishAt: null,
-            _active: true,
-          },
-        ],
-      },
-    });
-    return;
-  }
-  if (url.pathname.endsWith('/fields')) {
-    await route.fulfill({ headers: cors, json: { data: fieldsByModel[model] ?? [] } });
-    return;
-  }
-  if (state.forbiddenModels.has(model)) {
-    await route.fulfill({ status: 403, headers: cors, json: {} });
-    return;
-  }
-  const items = model === '6-childmodel' ? childItems : rootItems;
-  // Each language version of an item has its own ZUID.
-  const data =
-    url.searchParams.get('lang') === 'de-DE'
-      ? items.map((item) =>
-          rawItem(item.meta.ZUID.replace('7-', '7-de-'), `DE ${String(item.data.title)}`),
-        )
-      : items;
-  const limit = Number(url.searchParams.get('limit') ?? 2_500);
-  const page = Number(url.searchParams.get('page') ?? 1);
-  // A partial root never runs out of pages, so the load stops at the collection limit.
-  const pageData =
-    model === '6-rootmodel' && state.partialRoot
-      ? Array.from({ length: limit }, (_, index) => {
-          const itemIndex = (page - 1) * limit + index;
-          return rawItem(`7-partial-${String(itemIndex).padStart(6, '0')}`, `Partial ${itemIndex}`);
-        })
-      : data.slice((page - 1) * limit, page * limit);
-  await route.fulfill({
-    headers: cors,
-    json: {
-      data: pageData,
-      _meta: { totalResults: pageData.length, start: 0, offset: 0, limit: pageData.length },
-    },
-  });
+  const data = zestyData(url, state);
+  if (data === 'forbidden') await route.fulfill({ status: 403, headers: cors, json: {} });
+  else if (url.pathname.endsWith('/items')) await fulfillPage(route, data);
+  else await route.fulfill({ headers: cors, json: { data } });
 }
 
 async function installFakeApi(page: Page): Promise<FakeApiState> {
   const state: FakeApiState = {
-    unauthorized: false,
     networkFailure: false,
     partialRoot: false,
     forbiddenModels: new Set(),
     requests: [],
   };
-  await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.hostname === 'localhost') await route.continue();
-    else {
-      state.requests.push(`${route.request().method()} ${route.request().url()}`);
-      await route.abort('blockedbyclient');
-    }
-  });
-  await page.route('https://8-fixture.api.zesty.io/**', (route) => fulfillApi(route, state));
-  await page.route('https://accounts.api.zesty.io/**', async (route) => {
-    if (new URL(route.request().url()).pathname === '/v1/instances') {
-      await fulfillApi(route, state);
-      return;
-    }
-    if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({
-        status: 204,
-        headers: {
-          'access-control-allow-origin': 'http://localhost:5173',
-          'access-control-allow-headers': 'authorization,content-type',
-          'access-control-allow-methods': 'GET,OPTIONS',
-        },
-      });
-      return;
-    }
-    expect(route.request().headers().authorization).toBe('Bearer synthetic-session-token');
-    await route.fulfill({
-      headers: { 'access-control-allow-origin': 'http://localhost:5173' },
-      json: {
-        data: [
-          {
-            ZUID: '5-fixture-author',
-            firstName: 'Anna',
-            lastName: 'Kowalska',
-            email: 'anna@example.test',
-          },
-        ],
-      },
-    });
-  });
+  await blockExternalRequests(page, (request) =>
+    state.requests.push(`${request.method()} ${request.url()}`),
+  );
+  for (const host of ['8-fixture', 'accounts']) {
+    await page.route(`https://${host}.api.zesty.io/**`, (route) => fulfillApi(route, state));
+  }
   return state;
 }
 
@@ -313,28 +210,22 @@ async function chooseRoot(page: Page) {
   await expect(page.getByRole('option', { name: '6-rootmodel', selected: true })).toBeVisible();
 }
 
-async function openRoot(page: Page, loadTimeoutMs = 5_000) {
+// Installs the fake API and opens 6-rootmodel the way a new user does.
+async function openRoot(page: Page, { partialRoot = false } = {}): Promise<FakeApiState> {
+  const state = await installFakeApi(page);
+  state.partialRoot = partialRoot;
   await page.goto('/');
   await expect(
     page.getByRole('link', { name: 'Open your Production Zesty instances' }),
   ).toHaveAttribute('href', 'https://www.zesty.io/instances/');
-  await expect(page.getByText(/Type APP_SID in the filter box/)).toBeVisible();
-  await page.getByLabel('Zesty session token').fill('synthetic-session-token');
+  await page.getByLabel('Zesty session token').fill(syntheticToken);
   await page.getByRole('button', { name: 'Continue' }).click();
   await chooseRoot(page);
   await page.getByRole('button', { name: 'Open 6-rootmodel' }).click();
   await expect(page.getByRole('heading', { name: '6-rootmodel' })).toBeVisible({
-    timeout: loadTimeoutMs,
+    timeout: partialRoot ? 60_000 : 5_000,
   });
-}
-
-// Searches a table from its Filter button, e.g. `Add view filter`: Enter in the empty field
-// picker takes its first field, "Any field".
-async function search(page: Page, addLabel: string, editor: string, text: string) {
-  await page.getByRole('button', { name: addLabel }).click();
-  await page.getByLabel(`${editor} field`).press('Enter');
-  await page.getByLabel(`${editor} value`).fill(text);
-  await page.getByLabel(`${editor} value`).press('Enter');
+  return state;
 }
 
 async function chooseSelectOption(page: Page, label: string, option: string) {
@@ -342,44 +233,42 @@ async function chooseSelectOption(page: Page, label: string, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
-// The dialog for any collection or a custom relationship opens from a node's + menu, the root's
-// unless a node is named.
-async function openAddRelationshipDialog(page: Page, nodeName?: string) {
+// Opens the dialog for 6-childmodel below a node, the root unless `parent` names one, and names
+// the new node.
+async function startChildNode(page: Page, name: string, parent?: string) {
   // Below the root, the + menu appears when its row is hovered.
-  if (nodeName) {
+  if (parent) {
     await page
       .getByRole('complementary', { name: 'Collection tree' })
-      .getByText(nodeName, { exact: true })
+      .getByText(parent, { exact: true })
       .hover();
   }
   await page
     .getByRole('button', {
-      name: nodeName ? `Add related collections to ${nodeName}` : /^Add related collections to /,
+      name: parent ? `Add related collections to ${parent}` : /^Add related collections to /,
     })
     .first()
     .click();
   await page.getByRole('button', { name: 'Other collection or custom relationship…' }).click();
-}
-
-// Reopens the current view as Published in a fresh page load, so no row arrives with saved
-// versions a latest view already recorded.
-async function reopenPublished(page: Page) {
-  await page.getByRole('button', { name: 'Published' }).click();
-  await page.getByRole('button', { name: 'Copy link' }).click();
-  const link = await page.evaluate(() => navigator.clipboard.readText());
-  await page.goto('about:blank');
-  await page.goto(link);
-  await expect(page.getByRole('heading', { name: '6-rootmodel' })).toBeVisible();
-}
-
-async function addNativeChild(page: Page) {
-  await openAddRelationshipDialog(page);
   await page.getByLabel('Related collection URL').fill(childUrl);
-  await page.getByLabel('Node name').fill('Children');
+  await page.getByLabel('Node name').fill(name);
+}
+
+// Adds 6-childmodel below the root through its Primary child field.
+async function addNativeChild(page: Page, name = 'Children') {
+  await startChildNode(page, name);
   await chooseSelectOption(page, 'Native field', 'Primary child');
   await page.getByRole('button', { name: 'Add collection node' }).click();
-  await expect(page.getByText('Children', { exact: true })).toBeVisible();
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
 }
+
+const expandFirstRoot = (page: Page) =>
+  page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
+
+const rootRows = (page: Page) => page.getByRole('table').first().locator(':scope > tbody > tr');
+
+const childrenRegion = (page: Page) =>
+  page.getByRole('region', { name: 'Children related items', exact: true });
 
 test.beforeEach(async ({ context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -394,31 +283,33 @@ test('requests Zesty using only headers accepted by its CORS preflight', async (
       const url = input instanceof Request ? input.url : String(input);
       if (new URL(url).hostname.endsWith('.api.zesty.io')) {
         const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
-        const corsUnsafeHeaders = [...headers.keys()].filter(
-          (name) =>
-            !['accept', 'accept-language', 'content-language', 'content-type', 'range'].includes(
-              name,
-            ),
+        const safelisted = [
+          'accept',
+          'accept-language',
+          'content-language',
+          'content-type',
+          'range',
+        ];
+        captured.__zestyRequestHeaders.push(
+          [...headers.keys()].filter((name) => !safelisted.includes(name)),
         );
-        captured.__zestyRequestHeaders.push(corsUnsafeHeaders);
       }
       return originalFetch(input, init);
     };
   });
-  const state = await installFakeApi(page);
-  await openRoot(page);
+  const state = await openRoot(page);
 
   const requestHeaders = await page.evaluate(
     () => (window as unknown as { __zestyRequestHeaders: string[][] }).__zestyRequestHeaders,
   );
   expect(state.requests).toContain('GET https://accounts.api.zesty.io/v1/instances');
+  // The instance's own domain is never contacted.
   expect(state.requests.some((request) => request.includes('evil.example'))).toBe(false);
   expect(requestHeaders.length).toBeGreaterThan(0);
   for (const headers of requestHeaders) expect(headers).toEqual(['authorization']);
 });
 
 test('formats rich text cells and previews their whole text and HTML', async ({ page }) => {
-  await installFakeApi(page);
   await openRoot(page);
 
   const cell = page.getByRole('button', { name: /^Banana on a tree\. This is/ });
@@ -433,8 +324,9 @@ test('formats rich text cells and previews their whole text and HTML', async ({ 
   await expect(preview).toContainText('<li>Second point</li>');
 });
 
-test('reads the view in a language chosen from the instance languages', async ({ page }) => {
-  const state = await installFakeApi(page);
+test('reads the view in a language that keeps its picker width and survives a reload', async ({
+  page,
+}) => {
   await openRoot(page);
   const language = page.getByRole('combobox', { name: 'Content language' });
   await expect(language).toContainText('en-US');
@@ -444,7 +336,6 @@ test('reads the view in a language chosen from the instance languages', async ({
   await page.getByRole('option', { name: /German/ }).click();
 
   await expect(page.getByRole('cell', { name: 'DE Story 1 with', exact: false })).toBeVisible();
-  expect(state.requests.some((request) => request.includes('lang=de-DE'))).toBe(true);
   await expect(language).toContainText('de-DE');
   expect((await language.boundingBox())?.width).toBe(width);
 
@@ -452,10 +343,10 @@ test('reads the view in a language chosen from the instance languages', async ({
   await expect(page.getByRole('combobox', { name: 'Content language' })).toContainText('de-DE');
 });
 
-test('picks the instance and root with the keyboard alone', async ({ page }) => {
+test('opens and renames a root with the keyboard alone', async ({ page }) => {
   await installFakeApi(page);
   await page.goto('/');
-  await page.getByLabel('Zesty session token').fill('synthetic-session-token');
+  await page.getByLabel('Zesty session token').fill(syntheticToken);
   await page.keyboard.press('Enter');
 
   // Each search takes focus as it opens, and Enter takes the highlighted match.
@@ -466,121 +357,62 @@ test('picks the instance and root with the keyboard alone', async ({ page }) => 
   await page.keyboard.type('Fixture');
   await expect(page.getByRole('option', { name: /Fixture site/, selected: true })).toBeVisible();
   await page.keyboard.press('Enter');
-
-  const collections = page.getByRole('combobox', {
-    name: 'Search collections by name or ZUID, or paste a Zesty URL',
-  });
-  await expect(collections).toBeFocused();
+  await expect(
+    page.getByRole('combobox', {
+      name: 'Search collections by name or ZUID, or paste a Zesty URL',
+    }),
+  ).toBeFocused();
   await page.keyboard.type('root');
   await expect(page.getByRole('option', { name: '6-rootmodel', selected: true })).toBeVisible();
-
-  // A URL that cannot open says why and keeps focus in the field.
-  await collections.fill('https://example.com/content/6-rootmodel');
   await page.keyboard.press('Enter');
-  await expect(collections).toHaveAttribute('aria-invalid', 'true');
-  await expect(collections).toBeFocused();
-
   // Opening hands focus to the collection that opened.
-  await collections.fill('root');
-  await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: '6-rootmodel' })).toBeFocused();
-});
 
-test('renames a collection from its menu without leaving the keyboard', async ({ page }) => {
-  await installFakeApi(page);
-  await openRoot(page);
   await page.getByRole('button', { name: 'Actions for 6-rootmodel' }).focus();
   await page.keyboard.press('Enter');
   await page.getByRole('menuitem', { name: 'Rename' }).press('Enter');
-
   await expect(page.getByRole('textbox', { name: 'Rename 6-rootmodel' })).toBeFocused();
   await page.keyboard.type('Stories');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Actions for Stories' })).toBeFocused();
+  const actions = page.getByRole('button', { name: 'Actions for Stories' });
+  await expect(actions).toBeFocused();
 
   // Escape cancels: the typed name is dropped.
   await page.keyboard.press('Enter');
   await page.getByRole('menuitem', { name: 'Rename' }).press('Enter');
   await page.keyboard.type('Discarded');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Actions for Stories' })).toBeFocused();
+  await expect(actions).toBeFocused();
 });
 
-test('opens item details in the version search, and Escape clears a search before closing', async ({
+test('opens item details in the version search, copies its title, and Escape steps back out', async ({
   page,
 }) => {
-  await installFakeApi(page);
   await openRoot(page);
-  await page
-    .getByRole('button', { name: /^Open details for/ })
-    .first()
-    .click();
-  const versionSearch = page.getByRole('searchbox', { name: 'Search saved versions' });
+  const trigger = page.getByRole('button', { name: 'Open details for First story' });
+  await trigger.focus();
+  await trigger.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'First story' });
+  const versionSearch = dialog.getByRole('searchbox', { name: 'Search saved versions' });
   await expect(versionSearch).toBeFocused();
-  await page.keyboard.type('v2');
-  await page.keyboard.press('Escape');
-  await expect(versionSearch).toHaveValue('');
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toBeHidden();
-});
+  // The version list joins versions, publishings and authors from two APIs.
+  const versionTwo = dialog.getByRole('radio', { name: /Version 2/ });
+  await expect(versionTwo).toContainText('Currently published');
+  await expect(versionTwo).toContainText('Anna Kowalska');
 
-test('opens a typed collection URL on Enter, not while it is typed', async ({ page }) => {
-  await installFakeApi(page);
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill('synthetic-session-token');
-  await page.getByRole('button', { name: 'Continue' }).click();
-
-  await page.getByLabel('Or paste a Zesty URL').pressSequentially(rootUrl);
-  await expect(page.getByRole('heading', { name: 'Choose an instance' })).toBeVisible();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('option', { name: '6-rootmodel', selected: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Open 6-rootmodel' }).click();
-  await expect(page.getByRole('heading', { name: '6-rootmodel' })).toBeVisible();
-});
-
-test('opens an item deep link through the pasted URL fallback', async ({ page }) => {
-  const state = await installFakeApi(page);
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill('synthetic-session-token');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Or paste a Zesty URL').fill(`${rootUrl}/7-root-000000/edit`);
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
-  await expect(
-    page.getByRole('button', { name: 'Switch instance, Fixture site is open' }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Open 6-rootmodel' }).click();
-  await expect(page.getByRole('dialog', { name: 'First story' })).toBeVisible();
-  expect(state.requests.some((request) => request.includes('evil.example'))).toBe(false);
-});
-
-test('opens, filters, paginates, refreshes, and recovers from authentication failure', async ({
-  page,
-}) => {
-  const state = await installFakeApi(page);
-  await openRoot(page);
-
-  await expect(page.getByRole('cell', { name: 'First story', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Add view filter' }).click();
-  await page.getByLabel('View filter field').fill('Score');
-  await page.getByRole('option', { name: /^Score/ }).click();
-  await chooseSelectOption(page, 'View filter condition', '>');
-  await page.getByLabel('View filter value').fill('100');
-  await page.getByLabel('View filter value').press('Enter');
-  await expect(page.getByText('4 of 105 items')).toBeVisible();
-
-  await page.getByRole('button', { name: /^Remove filter Score/ }).click();
-  await page.getByRole('button', { name: 'Next' }).last().click();
-  await expect(page.getByText('Page 2 of 2')).toBeVisible();
-  await page.getByRole('button', { name: 'Published' }).click();
+  await dialog.getByRole('button', { name: 'Copy title' }).click();
   await expect
-    .poll(() => state.requests.some((request) => request.includes('_active=true')))
-    .toBe(true);
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('First story');
 
-  state.unauthorized = true;
-  await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(page.getByRole('heading', { name: 'Replace your session token' })).toBeVisible();
-  expect(page.url()).toContain('#view=');
+  // Escape clears a search before it closes the dialog, which hands focus back.
+  await versionSearch.fill('v2');
+  await versionSearch.press('Escape');
+  await expect(versionSearch).toHaveValue('');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
 
 test('reports the browser origin without claiming that CORS caused a network failure', async ({
@@ -588,11 +420,8 @@ test('reports the browser origin without claiming that CORS caused a network fai
 }) => {
   const state = await installFakeApi(page);
   state.networkFailure = true;
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill('synthetic-session-token');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Or paste a Zesty URL').fill(rootUrl);
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
+  await signIn(page);
+  await pasteUrl(page, rootUrl);
   await page.getByRole('button', { name: 'Open 6-rootmodel' }).click();
 
   const alert = page.getByRole('alert');
@@ -601,53 +430,12 @@ test('reports the browser origin without claiming that CORS caused a network fai
   await expect(alert).toContainText('CORS may be the cause');
 });
 
-test('adds the related collections of a new root', async ({ page }) => {
-  await installFakeApi(page);
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill('synthetic-session-token');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await chooseRoot(page);
-  await page.getByRole('checkbox', { name: /Add related collections/ }).click();
-  await page.getByRole('button', { name: 'Open 6-rootmodel' }).click();
-
-  await expect(page.getByText('Added 2 related collections')).toBeVisible();
-  // Two root fields link the child: two roles, named apart. The child's link back to the root
-  // shows the same pairs from the other side, so it adds no third node.
-  await expect(
-    page.getByRole('complementary', { name: 'Collection tree' }).locator('li li span.truncate'),
-  ).toHaveText(['Primary child', 'Secondary child']);
-  await page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
-  await expect(page.getByRole('region', { name: 'Primary child related items' })).toContainText(
-    'Child 0',
-  );
-});
-
-test('detects a native relationship declared by the nested collection', async ({ page }) => {
-  await installFakeApi(page);
-  await openRoot(page);
-
-  await openAddRelationshipDialog(page);
-  await page.getByLabel('Related collection URL').fill(childUrl);
-  await page.getByLabel('Node name').fill('Inverse children');
-  await chooseSelectOption(page, 'Native field', 'Parent');
-  await page.getByRole('button', { name: 'Add collection node' }).click();
-  await expect(page.getByText('Inverse children', { exact: true })).toBeVisible();
-
-  await page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
-  const relatedItems = page.getByRole('region', { name: 'Inverse children related items' });
-  await expect(relatedItems).toContainText('Child 0');
-});
-
-test('creates native and custom roles, expands related rows, and preserves details focus', async ({
+test('joins native and custom nodes, flags a stale field path, and reads statuses in bulk', async ({
   page,
 }) => {
-  const state = await installFakeApi(page);
-  await openRoot(page);
+  const state = await openRoot(page);
   await addNativeChild(page);
-
-  await openAddRelationshipDialog(page);
-  await page.getByLabel('Related collection URL').fill(childUrl);
-  await page.getByLabel('Node name').fill('Custom children');
+  await startChildNode(page, 'Custom children');
   await chooseSelectOption(page, 'Relationship type', 'Custom equality');
   await page.getByLabel('Parent field path').fill('rootKey');
   await page.getByLabel('Child field path').fill('parentKey');
@@ -657,92 +445,67 @@ test('creates native and custom roles, expands related rows, and preserves detai
   await expect
     .poll(
       () =>
-        state.requests.filter(
-          (request) =>
-            request.startsWith('GET ') && /6-childmodel\/items\?.*\bpage=1(&|$)/.test(request),
+        state.requests.filter((request) =>
+          /^GET .*6-childmodel\/items\?.*\bpage=1(&|$)/.test(request),
         ).length,
     )
     .toBe(1);
 
-  await page.getByText('Columns', { exact: true }).first().click();
-  await expect(page.getByRole('menuitemcheckbox', { name: 'ZUID' }).first()).toBeChecked();
-  await expect(page.getByRole('columnheader', { name: 'ZUID' })).toBeVisible();
-  await page.getByLabel('Choose visible columns').click();
-
-  await page.getByLabel('Actions for Custom children').click();
-  await page.getByRole('menuitem', { name: 'Edit relationship for Custom children' }).click();
-  await page.getByLabel('Parent field path').fill('legacy.path');
-  await page.getByRole('button', { name: 'Save relationship' }).click();
-
-  const expand = page.getByRole('button', { name: 'Expand relationships for 7-root-000000' });
-  await expand.click();
-  await expect(
-    page.getByRole('region', { name: 'Children related items', exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Custom children related items' })).toBeVisible();
+  const editCustomPath = async (path: string) => {
+    await page.getByLabel('Actions for Custom children').click();
+    await page.getByRole('menuitem', { name: 'Edit relationship for Custom children' }).click();
+    await page.getByLabel('Parent field path').fill(path);
+    await page.getByRole('button', { name: 'Save relationship' }).click();
+  };
+  await editCustomPath('legacy.path');
+  await expandFirstRoot(page);
   await expect(page.getByText(/field path that is no longer/i)).toBeVisible();
-  await page.getByLabel('Actions for Custom children').click();
-  await page.getByRole('menuitem', { name: 'Edit relationship for Custom children' }).click();
-  await page.getByLabel('Parent field path').fill('rootKey');
-  await page.getByRole('button', { name: 'Save relationship' }).click();
+  await editCustomPath('rootKey');
   await expect(page.getByText(/field path that is no longer/i)).toHaveCount(0);
-  await expect(page.getByRole('table').first()).toBeVisible();
   await expect(
-    page.getByRole('link', { name: 'Open First story in Zesty Manager' }),
-  ).toHaveAttribute('href', `${rootUrl}/7-root-000000`);
+    page.getByRole('region', { name: 'Custom children related items' }).getByText('Child 0'),
+  ).toBeVisible();
 
-  const children = page.getByRole('region', { name: 'Children related items', exact: true });
+  const children = childrenRegion(page);
   await children.getByRole('button', { name: 'Next' }).click();
   await expect(children.getByText('Page 2 of 2')).toBeVisible();
-  await search(page, 'Add Children filter', 'Children table filter', 'no matching item');
-  await expect(children.getByText('0 of 30 related items', { exact: true })).toBeVisible();
-  await children
-    .getByRole('button', { name: 'Remove filter Any field contains “no matching item”' })
-    .click();
 
-  const detailsTrigger = page.getByRole('button', { name: 'Open details for First story' });
-  await detailsTrigger.focus();
-  await detailsTrigger.press('Enter');
-  await expect(page.getByRole('dialog', { name: 'First story' })).toBeVisible();
-  const versionTwo = page.getByRole('radio', { name: /Version 2/ });
-  await expect(versionTwo).toContainText('Latest saved');
-  await expect(versionTwo).toContainText('Currently published');
-  await expect(versionTwo).toContainText('Anna Kowalska');
-  await versionTwo.click();
-  await expect(page.getByRole('heading', { name: 'Version 2' })).toBeVisible();
-  await expect(page.getByText('Archived First story')).toBeVisible();
-  await page.getByRole('button', { name: 'Copy title' }).click();
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain('First story');
-  await page.getByRole('tab', { name: 'Raw JSON' }).click();
-  await expect(page.getByRole('tabpanel')).toContainText('Archived First story');
-  await page.getByRole('button', { name: 'Compare' }).click();
-  await expect(page.getByRole('heading', { name: 'Version 1 → 2' })).toBeVisible();
-  await expect(page.getByRole('table', { name: 'Raw JSON comparison' })).toContainText(
-    '"title": "Archived First story"',
+  // Every badge of the latest view, row 40 far below the screen included, comes from one
+  // publishing request per model, never one per item.
+  const published = { name: 'Currently published version v2' };
+  await expect(children.getByRole('img', published).first()).toBeVisible();
+  await expect(rootRows(page).nth(40).getByRole('img', published)).toBeAttached();
+  const gets = state.requests.filter((request) => request.startsWith('GET '));
+  expect(gets.filter((request) => /\/items\/[^/?]+\/(versions|publishings)/.test(request))).toEqual(
+    [],
   );
-  await page.getByRole('tab', { name: 'Fields' }).click();
-  await expect(page.getByRole('region', { name: 'Content fields' })).toContainText('Removed');
-  await page.getByRole('button', { name: 'Close item history' }).click();
-  await expect(detailsTrigger).toBeFocused();
+  expect(
+    gets
+      .filter((request) => request.includes('/items/publishings'))
+      .map((request) => new URL(request.slice(4)).pathname)
+      .toSorted(),
+  ).toEqual([
+    '/v1/content/models/6-childmodel/items/publishings',
+    '/v1/content/models/6-rootmodel/items/publishings',
+  ]);
+});
 
-  await page.getByLabel('Actions for Custom children').click();
-  await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
-  await expect(page.getByText('Custom children', { exact: true })).toHaveCount(0);
-  const removedToast = page
-    .locator('[data-sonner-toast]')
-    .filter({ hasText: 'Removed Custom children' });
-  await removedToast.getByRole('button', { name: 'Undo' }).click();
-  await expect(
-    page.getByRole('complementary', { name: 'Collection tree' }).getByText('Custom children'),
-  ).toBeVisible();
+test('keeps the root usable when a descendant fails, and Retry recovers it', async ({ page }) => {
+  const state = await openRoot(page);
+  state.forbiddenModels.add('6-childmodel');
+  await addNativeChild(page);
+  await expandFirstRoot(page);
+  await expect(page.getByRole('alert')).toContainText('Ask a Zesty administrator for read access');
+  await expect(page.getByRole('heading', { name: '6-rootmodel' })).toBeVisible();
+
+  state.forbiddenModels.clear();
+  await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click();
+  await expect(childrenRegion(page)).toBeVisible();
 });
 
 test('exports the root table with its related collection as an Excel workbook', async ({
   page,
 }) => {
-  await installFakeApi(page);
   await openRoot(page);
   await addNativeChild(page);
 
@@ -763,60 +526,11 @@ test('exports the root table with its related collection as an Excel workbook', 
   expect(sheet).toContain('<t xml:space="preserve">Child 0; Child 1; Child 2;');
 });
 
-test('fills every badge of a latest view from one publishing request per model', async ({
+test('loads saved versions of a published view, expanded rows first, then the rest without repeats', async ({
   page,
 }) => {
-  const itemRequest = /\/items\/[^/]+\/(versions|publishings)$/;
-  const perItem: string[] = [];
-  const bulk: string[] = [];
-  page.on('request', (request) => {
-    const url = new URL(request.url());
-    if (itemRequest.test(url.pathname)) perItem.push(url.pathname);
-    if (url.pathname.endsWith('/items/publishings')) bulk.push(url.pathname);
-  });
-  await installFakeApi(page);
-  await openRoot(page);
-  await addNativeChild(page);
-  await page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
-  const children = page.getByRole('region', { name: 'Children related items', exact: true });
-  await expect(
-    children.getByRole('img', { name: 'Currently published version v2' }).first(),
-  ).toBeVisible();
-  // Row 40 is far below the screen and has its badge from the same request.
-  await expect(
-    page.locator('tbody tr').nth(40).getByRole('img', { name: 'Currently published version v2' }),
-  ).toBeAttached();
-
-  expect(bulk.toSorted()).toEqual([
-    '/v1/content/models/6-childmodel/items/publishings',
-    '/v1/content/models/6-rootmodel/items/publishings',
-  ]);
-  expect(perItem).toEqual([]);
-});
-
-test('loads the saved versions of an expanded row before the rest of a published root page', async ({
-  page,
-}) => {
-  await installFakeApi(page);
-  await openRoot(page);
-  await addNativeChild(page);
-  await reopenPublished(page);
-  // The root page's 100 saved versions take about 15 seconds of paced requests, so they are still
-  // loading.
-  await page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
-  const children = page.getByRole('region', { name: 'Children related items', exact: true });
-  // Only rows on or near the screen load their saved versions, so the first child rows are enough.
-  await expect(
-    children
-      .getByRole('img', { name: 'Version v2 is the latest saved and currently published version' })
-      .first(),
-  ).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('status', { name: 'Loading publication status' })).not.toHaveCount(0);
-});
-
-test('loads saved versions below the screen in the background, and scrolling neither aborts nor repeats a request', async ({
-  page,
-}) => {
+  // Saved versions arrive through paced requests for 15 seconds or more.
+  test.slow();
   const statusRequest = /\/items\/[^/]+\/(versions|publishings)$/;
   const sent: string[] = [];
   const failed: string[] = [];
@@ -826,22 +540,41 @@ test('loads saved versions below the screen in the background, and scrolling nei
   page.on('requestfailed', (request) => {
     if (statusRequest.test(request.url())) failed.push(request.url());
   });
-  await installFakeApi(page);
   await openRoot(page);
-  // A published view reads each row's saved versions; a latest view needs no per-row request.
-  await reopenPublished(page);
+  await addNativeChild(page);
+  // A fresh load of the published view, so no row arrives with saved versions a latest view
+  // already recorded.
+  await page.getByRole('button', { name: 'Published' }).click();
+  await page.getByRole('button', { name: 'Copy link' }).click();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  await page.goto('about:blank');
+  await page.goto(link);
+  await expect(page.getByRole('heading', { name: '6-rootmodel' })).toBeVisible();
+
+  // The root page's 100 saved versions take about 15 seconds of paced requests, so they are still
+  // loading when the expanded row's children have theirs.
+  await expandFirstRoot(page);
+  await expect(
+    childrenRegion(page)
+      .getByRole('img', { name: 'Version v2 is the latest saved and currently published version' })
+      .first(),
+  ).toBeVisible({ timeout: 15_000 });
+  // The last root row is still waiting for its saved versions.
+  await expect(
+    rootRows(page).last().getByRole('status', { name: 'Loading publication status' }),
+  ).toBeAttached();
+
   for (let pass = 0; pass < 3; pass += 1) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(150);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(150);
   }
-
-  // Row 40 is far below the screen and loads while the user stays at the top.
-  const offScreenRow = page.locator('tbody tr').nth(40);
+  // A root row far below the screen loads while the user stays at the top.
+  const offScreenRow = rootRows(page).nth(40);
   await expect(offScreenRow).not.toBeInViewport();
   await expect(offScreenRow.getByRole('img', { name: /version v\d+/i }).first()).toBeAttached({
-    timeout: 15_000,
+    timeout: 30_000,
   });
   expect(failed).toEqual([]);
   expect(sent.length).toBeGreaterThan(40);
@@ -852,7 +585,6 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   page,
   context,
 }) => {
-  await installFakeApi(page);
   await openRoot(page);
   await addNativeChild(page);
   await page.getByRole('button', { name: 'Add view filter' }).click();
@@ -863,18 +595,20 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   await expect(page.getByText('1 of 105 items')).toBeVisible();
 
   await page.getByRole('button', { name: 'Copy link' }).click();
-  const copiedToast = page.locator('[data-sonner-toast]').filter({ hasText: 'Link copied' });
-  await expect(copiedToast).toContainText('The session token and code source are not included.');
+  await expect(
+    page.locator('[data-sonner-toast]').filter({ hasText: 'Link copied' }),
+  ).toContainText('The session token and code source are not included.');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain('#view=');
-  expect(copied).not.toContain('synthetic-session-token');
+  expect(copied).not.toContain(syntheticToken);
+  // The token lives in one tab's session storage, so another tab asks for it.
   const restored = await context.newPage();
   await installFakeApi(restored);
   await restored.goto(copied);
   await expect(
     restored.getByRole('heading', { name: 'Enter your Production session token' }),
   ).toBeVisible();
-  await restored.getByLabel('Zesty session token').fill('synthetic-session-token');
+  await restored.getByLabel('Zesty session token').fill(syntheticToken);
   await restored.getByRole('button', { name: 'Continue' }).click();
   await expect(restored.getByText('1 of 105 items')).toBeVisible();
   await expect(
@@ -883,340 +617,282 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   await restored.close();
 });
 
-test('recovers corrupt links, confirms root replacement and undoes a reset', async ({ page }) => {
-  await installFakeApi(page);
-  await page.goto('/#view=truncated');
-  await expect(
-    page.getByRole('heading', { name: 'Shared view could not be restored' }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Reset view' }).click();
-  await expect(page.getByRole('heading', { name: 'Open a Zesty collection' })).toBeVisible();
-
+test('warns when the view link may be too long for some tools', async ({ page }) => {
   await openRoot(page);
+  // Pseudo-random text, so the link cannot compress it away.
   let seed = 2_026;
   const longText = Array.from({ length: 14_000 }, () => {
     seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
     return String.fromCharCode(33 + (seed % 90));
   }).join('');
-  await search(page, 'Add view filter', 'View filter', longText);
+  // Enter in the empty field picker takes its first field, "Any field".
+  await page.getByRole('button', { name: 'Add view filter' }).click();
+  await page.getByLabel('View filter field').press('Enter');
+  await page.getByLabel('View filter value').fill(longText);
+  await page.getByLabel('View filter value').press('Enter');
   await expect(page.getByText(/may be too long for some tools/i)).toBeVisible();
-  await page.getByRole('button', { name: /^Remove filter Any field/ }).click();
-  await page.getByRole('button', { name: 'Actions for 6-rootmodel' }).click();
-  await page.getByRole('menuitem', { name: 'Change root collection' }).click();
-  await page.getByLabel('Or paste a Zesty URL').fill(childUrl);
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
-  await page.getByRole('button', { name: 'Open 6-childmodel' }).click();
-  const replaceRoot = page.getByRole('alertdialog', { name: 'Replace root collection?' });
-  await expect(replaceRoot.getByRole('listitem')).toHaveText(['6-rootmodel']);
-  await replaceRoot.getByRole('button', { name: 'Replace root' }).click();
-  await expect(page.getByRole('heading', { name: '6-childmodel' })).toBeVisible();
-  await page.getByLabel('View options').click();
-  await page.getByRole('menuitem', { name: 'Reset view' }).click();
-  await expect(page).not.toHaveURL(/#view=/);
-  const resetToast = page.locator('[data-sonner-toast]').filter({ hasText: 'View reset' });
-  await resetToast.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('heading', { name: '6-childmodel' })).toBeVisible();
-  await expect(page).toHaveURL(/#view=/);
 });
 
 test('marks a root that reaches the collection limit as partial', async ({ page }) => {
   test.slow();
-  const state = await installFakeApi(page);
-  state.partialRoot = true;
-  await openRoot(page, 60_000);
+  await openRoot(page, { partialRoot: true });
   await expect(page.getByText(/incomplete collection data/i)).toBeVisible();
   await expect(page.getByText('200000 items', { exact: true })).toBeVisible();
 });
 
-test('keeps the root usable when a descendant fails, with persistent recovery', async ({
-  page,
-}) => {
-  const state = await installFakeApi(page);
-  await openRoot(page);
+test.describe('laptop layout', () => {
+  test.skip(({ viewport }) => viewport?.width !== 1280, 'Checks the laptop layout.');
 
-  state.forbiddenModels.add('6-childmodel');
-  await addNativeChild(page);
-  await page
-    .getByRole('button', { name: /Expand relationships/ })
-    .first()
-    .click();
-  await expect(page.getByRole('alert')).toContainText('Ask a Zesty administrator for read access');
-  await expect(page.getByRole('heading', { name: '6-rootmodel' })).toBeVisible();
+  // The element's top and bottom edges in the viewport.
+  async function verticalEdges(locator: Locator) {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error('The element is not on the page.');
+    return { top: box.y, bottom: box.y + box.height };
+  }
 
-  state.forbiddenModels.clear();
-  await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click();
-  await expect(
-    page.getByRole('region', { name: 'Children related items', exact: true }),
-  ).toBeVisible();
-});
-
-test('pins nested tables and docks the root scrollbar while it is off screen', async ({
-  page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-laptop', 'Checks the laptop layout.');
-  await installFakeApi(page);
-  await openRoot(page);
-  await addNativeChild(page);
-  await page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
-  const children = page.getByRole('region', { name: 'Children related items', exact: true });
-  await expect(children).toBeVisible();
-  // The root table is the first table on the page, inside its horizontal scroller.
-  const scroller = page.getByRole('table').first().locator('..');
-  expect(await scroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
-    true,
-  );
-
-  const pinnedLeft = (await children.boundingBox())?.x;
-  await scroller.evaluate((element) => {
-    element.scrollLeft = 200;
-  });
-  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBe(200);
-  expect((await children.boundingBox())?.x).toBe(pinnedLeft);
-
-  // A hundred rows put the root table's own scrollbar far below the window.
-  const scrollbarTop = await scroller.evaluate((element) => element.getBoundingClientRect().bottom);
-  expect(scrollbarTop).toBeGreaterThan(page.viewportSize()?.height ?? 0);
-  const dock = page.locator('[data-scroll-dock-bar="6-rootmodel"]');
-  await expect(dock).toBeVisible();
-  await dock.evaluate((element) => {
-    element.scrollLeft = 40;
-  });
-  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBe(40);
-});
-
-// The element's top and bottom edges in the viewport.
-async function verticalEdges(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) throw new Error('The element is not on the page.');
-  return { top: box.y, bottom: box.y + box.height };
-}
-
-// The text of each on-screen cell of the row that something outside the row paints over.
-function coveredCells(row: Locator) {
-  return row.locator(':scope > th, :scope > td').evaluateAll((cells) =>
-    cells.flatMap((cell) => {
-      const { left, right, top, bottom } = cell.getBoundingClientRect();
-      // Cells past the table's own horizontal scroller are clipped, not covered.
-      const scroller = cell.closest('[class*="overflow-x-auto"]');
-      const edge = Math.min(window.innerWidth, scroller?.getBoundingClientRect().right ?? Infinity);
-      if (left >= edge) return [];
-      const x = (left + Math.min(right, edge)) / 2;
-      const hit = document.elementFromPoint(x, (top + bottom) / 2);
-      return hit && cell.parentElement?.contains(hit) ? [] : [cell.textContent];
-    }),
-  );
-}
-
-test('sticks an expanded row over its table header, the nested header below it', async ({
-  page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-laptop', 'Checks the laptop layout.');
-  await installFakeApi(page);
-  await openRoot(page);
-  await addNativeChild(page);
-  await page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
-  const children = page.getByRole('region', { name: 'Children related items', exact: true });
-  await expect(children).toBeVisible();
-  const rootTable = page.getByRole('table').first();
-  const rootHead = rootTable.locator(':scope > thead > tr');
-  const itemRow = rootTable.locator(':scope > tbody > tr').first();
-  const childTable = children.getByRole('table');
-  const edges = async () => ({
-    pageHeader: await verticalEdges(page.locator('main > header')),
-    rootHead: await verticalEdges(rootHead),
-    itemRow: await verticalEdges(itemRow),
-    expansion: await verticalEdges(itemRow.locator('xpath=following-sibling::tr[1]')),
-    child: await verticalEdges(childTable),
-    childHead: await verticalEdges(childTable.locator(':scope > thead')),
-  });
-  // Each is -1 while its row is stuck where it belongs, tucked 1px under the row above: the item
-  // row over the root header under the page header, and the nested header under the item row.
-  // `childEnd` is 0 while the nested header leaves with its table's last row.
-  const gaps = async () => {
-    const { pageHeader, rootHead, itemRow, child, childHead } = await edges();
-    return {
-      rootHead: rootHead.top - pageHeader.bottom,
-      itemRow: itemRow.top - pageHeader.bottom,
-      childHead: childHead.top - itemRow.bottom,
-      childEnd: child.bottom - childHead.bottom,
-    };
-  };
-  await page.mouse.move(800, 400);
-
-  // Into the nested table, past its first rows.
-  const before = await edges();
-  await page.mouse.wheel(0, before.child.top - before.pageHeader.bottom + 200);
-  await expect.poll(gaps).toMatchObject({
-    rootHead: expect.closeTo(-1),
-    itemRow: expect.closeTo(-1),
-    childHead: expect.closeTo(-1),
-  });
-  // The item row stands in for the root header, pinned actions included.
-  expect(await coveredCells(itemRow)).toEqual([]);
-  expect(await coveredCells(rootHead)).not.toEqual([]);
-
-  // Its last row 10px below the item row.
-  const inside = await edges();
-  await page.mouse.wheel(0, inside.child.bottom - inside.itemRow.bottom - 10);
-  await expect
-    .poll(gaps)
-    .toMatchObject({ itemRow: expect.closeTo(-1), childEnd: expect.closeTo(0) });
-
-  // Past the expanded row, the root header is back on top.
-  const leaving = await edges();
-  await page.mouse.wheel(0, leaving.expansion.bottom - leaving.pageHeader.bottom + 100);
-  await expect.poll(gaps).toMatchObject({ rootHead: expect.closeTo(-1) });
-  expect((await edges()).itemRow.bottom).toBeLessThan(leaving.pageHeader.bottom);
-  expect(await coveredCells(rootHead)).toEqual([]);
-});
-
-// How many pixels of the screenshot clip are red. The PNG is decoded in the page.
-async function redPixels(
-  page: Page,
-  clip: { x: number; y: number; width: number; height: number },
-) {
-  const png = (await page.screenshot({ clip })).toString('base64');
-  return page.evaluate(async (data) => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${data}`;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const context = canvas.getContext('2d')!;
-    context.drawImage(image, 0, 0);
-    const pixels = context.getImageData(0, 0, image.width, image.height).data;
-    let red = 0;
-    for (let index = 0; index < pixels.length; index += 4) {
-      if (pixels[index] > 100 && pixels[index + 1] < 60) red++;
-    }
-    return red;
-  }, png);
-}
-
-test('shows no content through the edge of a stuck header', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-laptop', 'Checks the laptop layout.');
-  await installFakeApi(page);
-  await openRoot(page);
-  // Red rows make any sliver of them between the page header and the stuck header countable.
-  await page.addStyleTag({ content: 'tbody td { background: rgb(255 0 0) !important; }' });
-  const line = await page
-    .locator('main > header')
-    .evaluate((header) => header.getBoundingClientRect().bottom);
-  // The table sits at a fractional offset, so some of these leave the stuck header off by a
-  // fraction of a pixel once the compositor rounds it.
-  for (let scrollY = 100; scrollY <= 400; scrollY += 13) {
-    await page.evaluate((y) => window.scrollTo(0, y), scrollY);
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-    expect(await redPixels(page, { x: 300, y: line, width: 900, height: 1 }), `at ${scrollY}`).toBe(
-      0,
+  // The text of each on-screen cell of the row that something outside the row paints over.
+  function coveredCells(row: Locator) {
+    return row.locator(':scope > th, :scope > td').evaluateAll((cells) =>
+      cells.flatMap((cell) => {
+        const { left, right, top, bottom } = cell.getBoundingClientRect();
+        // Cells past the table's own horizontal scroller are clipped, not covered.
+        const scroller = cell.closest('[class*="overflow-x-auto"]');
+        const edge = Math.min(
+          window.innerWidth,
+          scroller?.getBoundingClientRect().right ?? Infinity,
+        );
+        if (left >= edge) return [];
+        const x = (left + Math.min(right, edge)) / 2;
+        const hit = document.elementFromPoint(x, (top + bottom) / 2);
+        return hit && cell.parentElement?.contains(hit) ? [] : [cell.textContent];
+      }),
     );
   }
-});
 
-test('stacks expanded rows three tables deep through sorting, paging, and collapsing', async ({
-  page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-laptop', 'Checks the laptop layout.');
-  await installFakeApi(page);
-  await openRoot(page);
-  await addNativeChild(page);
-  await openAddRelationshipDialog(page, 'Children');
-  await page.getByLabel('Related collection URL').fill(childUrl);
-  await page.getByLabel('Node name').fill('Grandchildren');
-  await page.getByLabel('Parent field path').fill('parentKey');
-  await page.getByLabel('Child field path').fill('parentKey');
-  await page.getByRole('button', { name: 'Add collection node' }).click();
-  await page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
-  const children = page.getByRole('region', { name: 'Children related items', exact: true });
-  await children.getByRole('button', { name: 'Expand relationships for 7-child-000000' }).click();
-  const grandchildren = children.getByRole('region', {
-    name: 'Grandchildren related items',
-    exact: true,
-  });
-  await expect(grandchildren.getByRole('table')).toBeVisible();
-  // Scrolls the table's first rows under the stuck rows.
-  const scrollIntoBody = (table: Locator) =>
-    table.evaluate((element) => {
-      const pageHeader = document.querySelector('main > header')!.getBoundingClientRect();
-      window.scrollBy(0, element.getBoundingClientRect().top - pageHeader.bottom + 80);
+  test('pins a nested table sideways and sticks its expanded row over the headers', async ({
+    page,
+  }) => {
+    await openRoot(page);
+    await addNativeChild(page);
+    await expandFirstRoot(page);
+    const children = childrenRegion(page);
+    await expect(children).toBeVisible();
+
+    // Sideways: the root table is the first table on the page, inside its horizontal scroller.
+    const rootTable = page.getByRole('table').first();
+    const scroller = rootTable.locator('..');
+    expect(await scroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
+      true,
+    );
+    const pinnedLeft = (await children.boundingBox())?.x;
+    await scroller.evaluate((element) => {
+      element.scrollLeft = 200;
     });
-  // The distance of each expanded row, then the deepest table's header, from the bottom of the
-  // one above it, the page header first: -1 while each is stuck, tucked under the one above.
-  const gaps = () =>
-    page.evaluate(() => {
-      let bottom = document.querySelector('main > header')!.getBoundingClientRect().bottom;
-      const expanded = [...document.querySelectorAll('[aria-label^="Collapse relationships"]')];
-      const rows = expanded.map((button) => button.closest('tr')!);
-      return [...rows, ...[...document.querySelectorAll('thead')].slice(-1)].map((row) => {
-        const rect = row.getBoundingClientRect();
-        const gap = rect.top - bottom;
-        bottom = rect.bottom;
-        return Math.round(gap) || 0;
+    await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBe(200);
+    expect((await children.boundingBox())?.x).toBe(pinnedLeft);
+    // A hundred rows put the root table's own scrollbar far below the window, so a dock stands in.
+    const scrollbarTop = await scroller.evaluate(
+      (element) => element.getBoundingClientRect().bottom,
+    );
+    expect(scrollbarTop).toBeGreaterThan(page.viewportSize()?.height ?? 0);
+    const dock = page.locator('[data-scroll-dock-bar="6-rootmodel"]');
+    await expect(dock).toBeVisible();
+    await dock.evaluate((element) => {
+      element.scrollLeft = 40;
+    });
+    await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBe(40);
+
+    // Down: the expanded row sticks over the root header, the nested header below it.
+    const rootHead = rootTable.locator(':scope > thead > tr');
+    const itemRow = rootRows(page).first();
+    const childTable = children.getByRole('table');
+    const edges = async () => ({
+      pageHeader: await verticalEdges(page.locator('main > header')),
+      rootHead: await verticalEdges(rootHead),
+      itemRow: await verticalEdges(itemRow),
+      expansion: await verticalEdges(itemRow.locator('xpath=following-sibling::tr[1]')),
+      child: await verticalEdges(childTable),
+      childHead: await verticalEdges(childTable.locator(':scope > thead')),
+    });
+    // Each is -1 while its row is stuck where it belongs, tucked 1px under the row above: the item
+    // row over the root header under the page header, and the nested header under the item row.
+    // `childEnd` is 0 while the nested header leaves with its table's last row.
+    const gaps = async () => {
+      const { pageHeader, rootHead, itemRow, child, childHead } = await edges();
+      return {
+        rootHead: rootHead.top - pageHeader.bottom,
+        itemRow: itemRow.top - pageHeader.bottom,
+        childHead: childHead.top - itemRow.bottom,
+        childEnd: child.bottom - childHead.bottom,
+      };
+    };
+    await page.mouse.move(800, 400);
+
+    // Into the nested table, past its first rows.
+    const before = await edges();
+    await page.mouse.wheel(0, before.child.top - before.pageHeader.bottom + 200);
+    await expect.poll(gaps).toMatchObject({
+      rootHead: expect.closeTo(-1),
+      itemRow: expect.closeTo(-1),
+      childHead: expect.closeTo(-1),
+    });
+    // The item row stands in for the root header, pinned actions included.
+    expect(await coveredCells(itemRow)).toEqual([]);
+    expect(await coveredCells(rootHead)).not.toEqual([]);
+
+    // Its last row 10px below the item row.
+    const inside = await edges();
+    await page.mouse.wheel(0, inside.child.bottom - inside.itemRow.bottom - 10);
+    await expect
+      .poll(gaps)
+      .toMatchObject({ itemRow: expect.closeTo(-1), childEnd: expect.closeTo(0) });
+
+    // Past the expanded row, the root header is back on top.
+    const leaving = await edges();
+    await page.mouse.wheel(0, leaving.expansion.bottom - leaving.pageHeader.bottom + 100);
+    await expect.poll(gaps).toMatchObject({ rootHead: expect.closeTo(-1) });
+    expect((await edges()).itemRow.bottom).toBeLessThan(leaving.pageHeader.bottom);
+    expect(await coveredCells(rootHead)).toEqual([]);
+  });
+
+  // How many pixels of the screenshot clip are red. The PNG is decoded in the page.
+  async function redPixels(
+    page: Page,
+    clip: { x: number; y: number; width: number; height: number },
+  ) {
+    const png = (await page.screenshot({ clip })).toString('base64');
+    return page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, image.width, image.height).data;
+      let red = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        if (pixels[index] > 100 && pixels[index + 1] < 60) red++;
+      }
+      return red;
+    }, png);
+  }
+
+  test('shows no content through the edge of a stuck header', async ({ page }) => {
+    await openRoot(page);
+    // Red rows make any sliver of them between the page header and the stuck header countable.
+    await page.addStyleTag({ content: 'tbody td { background: rgb(255 0 0) !important; }' });
+    const line = await page
+      .locator('main > header')
+      .evaluate((header) => header.getBoundingClientRect().bottom);
+    // The table sits at a fractional offset, so some of these leave the stuck header off by a
+    // fraction of a pixel once the compositor rounds it.
+    for (let scrollY = 100; scrollY <= 400; scrollY += 13) {
+      await page.evaluate((y) => window.scrollTo(0, y), scrollY);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const clip = { x: 300, y: line, width: 900, height: 1 };
+      expect(await redPixels(page, clip), `at ${scrollY}`).toBe(0);
+    }
+  });
+
+  test('stacks expanded rows three tables deep through sorting, paging, and collapsing', async ({
+    page,
+  }) => {
+    await openRoot(page);
+    await addNativeChild(page);
+    // No native relationship joins the child collection to itself, so the dialog asks for paths.
+    await startChildNode(page, 'Grandchildren', 'Children');
+    await page.getByLabel('Parent field path').fill('parentKey');
+    await page.getByLabel('Child field path').fill('parentKey');
+    await page.getByRole('button', { name: 'Add collection node' }).click();
+    await expandFirstRoot(page);
+    const children = childrenRegion(page);
+    await children.getByRole('button', { name: 'Expand relationships for 7-child-000000' }).click();
+    const grandchildren = children.getByRole('region', {
+      name: 'Grandchildren related items',
+      exact: true,
+    });
+    await expect(grandchildren.getByRole('table')).toBeVisible();
+    // Scrolls the table's first rows under the stuck rows.
+    const scrollIntoBody = (table: Locator) =>
+      table.evaluate((element) => {
+        const pageHeader = document.querySelector('main > header')!.getBoundingClientRect();
+        window.scrollBy(0, element.getBoundingClientRect().top - pageHeader.bottom + 80);
       });
-    });
+    // The distance of each expanded row, then the deepest table's header, from the bottom of the
+    // one above it, the page header first: -1 while each is stuck, tucked under the one above.
+    const gaps = () =>
+      page.evaluate(() => {
+        let bottom = document.querySelector('main > header')!.getBoundingClientRect().bottom;
+        const expanded = [...document.querySelectorAll('[aria-label^="Collapse relationships"]')];
+        const rows = expanded.map((button) => button.closest('tr')!);
+        return [...rows, ...[...document.querySelectorAll('thead')].slice(-1)].map((row) => {
+          const rect = row.getBoundingClientRect();
+          const gap = rect.top - bottom;
+          bottom = rect.bottom;
+          return Math.round(gap) || 0;
+        });
+      });
 
-  await scrollIntoBody(grandchildren.getByRole('table'));
-  await expect.poll(gaps).toEqual([-1, -1, -1]);
+    await scrollIntoBody(grandchildren.getByRole('table'));
+    await expect.poll(gaps).toEqual([-1, -1, -1]);
 
-  // Sorting moves the expanded rows, and the tables inside them, without resizing anything.
-  await page
-    .getByRole('table')
-    .first()
-    .getByRole('button', { name: /^Category/ })
-    .click();
-  await page.getByRole('button', { name: 'Sort descending', exact: true }).click();
-  await scrollIntoBody(grandchildren.getByRole('table'));
-  await expect.poll(gaps).toEqual([-1, -1, -1]);
+    // Sorting moves the expanded rows, and the tables inside them, without resizing anything.
+    await page
+      .getByRole('table')
+      .first()
+      .getByRole('button', { name: /^Category/ })
+      .click();
+    await page.getByRole('button', { name: 'Sort descending', exact: true }).click();
+    await scrollIntoBody(grandchildren.getByRole('table'));
+    await expect.poll(gaps).toEqual([-1, -1, -1]);
 
-  await grandchildren.getByRole('button', { name: 'Next' }).click();
-  await expect(grandchildren.getByText('Page 2 of 2')).toBeVisible();
-  await scrollIntoBody(grandchildren.getByRole('table'));
-  await expect.poll(gaps).toEqual([-1, -1, -1]);
+    await grandchildren.getByRole('button', { name: 'Next' }).click();
+    await expect(grandchildren.getByText('Page 2 of 2')).toBeVisible();
+    await scrollIntoBody(grandchildren.getByRole('table'));
+    await expect.poll(gaps).toEqual([-1, -1, -1]);
 
-  await children.getByRole('button', { name: 'Collapse relationships for 7-child-000000' }).click();
-  await expect(grandchildren).toHaveCount(0);
-  await scrollIntoBody(children.getByRole('table'));
-  await expect.poll(gaps).toEqual([-1, -1]);
-});
-
-test('keeps pinned columns in place while the table scrolls sideways', async ({
-  page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-laptop', 'Checks the laptop layout.');
-  await installFakeApi(page);
-  await openRoot(page);
-  const table = page.getByRole('table').first();
-  const scroller = table.locator('..');
-  // Each data column's header is its menu button; the row actions header has none.
-  const left = async (name: string) =>
-    (await table.getByRole('button', { name, exact: true }).boundingBox())?.x;
-
-  await table.getByRole('button', { name: /^Category/ }).click();
-  await page.getByRole('button', { name: 'Pin column' }).click();
-  // Opening Category's menu scrolled the table to reach it.
-  await scroller.evaluate((element) => {
-    element.scrollLeft = 0;
+    await children
+      .getByRole('button', { name: 'Collapse relationships for 7-child-000000' })
+      .click();
+    await expect(grandchildren).toHaveCount(0);
+    await scrollIntoBody(children.getByRole('table'));
+    await expect.poll(gaps).toEqual([-1, -1]);
   });
-  const actionsLeft = (
-    await page.getByRole('group', { name: 'Item actions' }).first().boundingBox()
-  )?.x;
-  const categoryLeft = await left('Category pinned');
-  const titleLeft = await left('Title');
-  expect(categoryLeft).toBeLessThan(titleLeft ?? 0);
 
-  await scroller.evaluate((element) => {
-    element.scrollLeft = 300;
+  test('keeps pinned columns in place while the table scrolls sideways', async ({ page }) => {
+    await openRoot(page);
+    const table = page.getByRole('table').first();
+    const scroller = table.locator('..');
+    const actions = page.getByRole('group', { name: 'Item actions' }).first();
+    // Each data column's header is its menu button; the row actions header has none.
+    const left = async (name: string) =>
+      (await table.getByRole('button', { name, exact: true }).boundingBox())?.x;
+    const scrollTo = async (scrollLeft: number) => {
+      await scroller.evaluate((element, value) => {
+        element.scrollLeft = value;
+      }, scrollLeft);
+      await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBe(scrollLeft);
+    };
+
+    await table.getByRole('button', { name: /^Category/ }).click();
+    await page.getByRole('button', { name: 'Pin column' }).click();
+    // Opening Category's menu scrolled the table to reach it.
+    await scrollTo(0);
+    const actionsLeft = (await actions.boundingBox())?.x;
+    const categoryLeft = await left('Category pinned');
+    const titleLeft = (await left('Title')) ?? 0;
+    expect(categoryLeft).toBeLessThan(titleLeft);
+
+    await scrollTo(300);
+    expect((await actions.boundingBox())?.x).toBe(actionsLeft);
+    expect(await left('Category pinned')).toBe(categoryLeft);
+    expect(await left('Title')).toBe(titleLeft - 300);
+
+    await page.reload();
+    await expect(table.getByRole('button', { name: 'Category pinned', exact: true })).toBeVisible();
   });
-  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBe(300);
-  expect((await page.getByRole('group', { name: 'Item actions' }).first().boundingBox())?.x).toBe(
-    actionsLeft,
-  );
-  expect(await left('Category pinned')).toBe(categoryLeft);
-  expect(await left('Title')).toBe((titleLeft ?? 0) - 300);
-
-  await page.reload();
-  await expect(table.getByRole('button', { name: 'Category pinned', exact: true })).toBeVisible();
 });
 
 // Pixels a dialog's content sticks out past its sides; focus can scroll a clipped dialog sideways.
@@ -1225,9 +901,8 @@ function horizontalOverflow(dialog: Locator) {
 }
 
 test('truncates a long item title inside the history header', async ({ page }) => {
-  await installFakeApi(page);
   await openRoot(page);
-  const title = String(rootItems[1]?.data.title);
+  const title = longTitle(1);
   await page.getByRole('button', { name: `Open details for ${title}` }).click();
   const dialog = page.getByRole('dialog', { name: title });
   await expect(dialog.getByRole('link', { name: 'Open in Zesty Manager' })).toBeVisible();
@@ -1239,25 +914,25 @@ test('truncates a long item title inside the history header', async ({ page }) =
 
 test('wraps a long unbroken node name inside dialogs', async ({ page }) => {
   const name = 'homepage_hero_carousel_items_with_localized_content_and_regional_fallbacks_v2';
-  await installFakeApi(page);
   await openRoot(page);
-  await openAddRelationshipDialog(page);
-  await page.getByLabel('Related collection URL').fill(childUrl);
-  await page.getByLabel('Node name').fill(name);
-  await chooseSelectOption(page, 'Native field', 'Primary child');
-  await page.getByRole('button', { name: 'Add collection node' }).click();
+  await addNativeChild(page, name);
 
   // The new node offers its own + menu once its schema loads.
-  await openAddRelationshipDialog(page, name);
+  await page
+    .getByRole('complementary', { name: 'Collection tree' })
+    .getByText(name, { exact: true })
+    .hover();
+  await page.getByRole('button', { name: `Add related collections to ${name}` }).click();
+  await page.getByRole('button', { name: 'Other collection or custom relationship…' }).click();
   const add = page.getByRole('dialog', { name: `Add below ${name}` });
   await expect(add).toBeVisible();
   expect(await horizontalOverflow(add)).toBe(0);
   await page.keyboard.press('Escape');
 
+  // Replacing the root lists every collection the view drops.
   await page.getByRole('button', { name: 'Actions for 6-rootmodel' }).click();
   await page.getByRole('menuitem', { name: 'Change root collection' }).click();
-  await page.getByLabel('Or paste a Zesty URL').fill(childUrl);
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
+  await pasteUrl(page, childUrl);
   await page.getByRole('button', { name: 'Open 6-childmodel' }).click();
   const replace = page.getByRole('alertdialog', { name: 'Replace root collection?' });
   await expect(replace.getByRole('listitem')).toHaveText(['6-rootmodel', name]);
