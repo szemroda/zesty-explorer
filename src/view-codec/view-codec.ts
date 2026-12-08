@@ -63,6 +63,10 @@ function assertNonSecretState(value: unknown): void {
     if (forbiddenKeys.has(key)) {
       throw new Error(`Only settled non-secret view state may be encoded. Found ${key}.`);
     }
+    // Widths are keyed by column id, which is a field name such as `page`.
+    if (key === 'columnWidths' && isRecord(child)) {
+      if (Object.values(child).every((width) => typeof width === 'number')) continue;
+    }
     assertNonSecretState(child);
   }
 }

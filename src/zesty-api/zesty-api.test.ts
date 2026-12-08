@@ -214,6 +214,25 @@ describe('rate limits and queueing', () => {
     expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(1_000);
   });
 
+  it('resumes requests that waited behind a short Retry-After once it ends', async () => {
+    vi.useFakeTimers();
+    const fake = fakeTransport((_, attempt) =>
+      attempt === 1 ? reply({}, 429, { 'Retry-After': '1' }) : reply(page([])),
+    );
+    const api = zesty(fake, {
+      budget: createRequestBudget({
+        takeSlot: memoryRequestSlots(),
+        storage: memoryCooldownStorage(),
+      }),
+    });
+    const results = Promise.all([
+      Effect.runPromise(api.loadCollectionCatalog(instance, 'token').pipe(Effect.either)),
+      Effect.runPromise(api.loadLanguages(instance, 'token').pipe(Effect.either)),
+    ]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await results).map((result) => result._tag)).toEqual(['Right', 'Right']);
+  });
+
   it.each([undefined, '60'])(
     'never replays a 429 with a long or missing hint (%s)',
     async (hint) => {

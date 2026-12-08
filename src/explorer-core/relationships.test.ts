@@ -84,6 +84,27 @@ describe('relationship indexes', () => {
     ).toEqual([[child0.id], []]);
   });
 
+  it('joins custom paths on item metadata unless a content field has that name', () => {
+    const version = { kind: 'custom', parentField: ['version'], childField: ['version'] } as const;
+    expect(
+      join(
+        [{ ...parent0, fields: {}, metadata: { version: 3 } }],
+        [
+          { ...child0, fields: {}, metadata: { version: 3 } },
+          { ...child1, fields: { version: 4 }, metadata: { version: 3 } },
+        ],
+        version,
+      ),
+    ).toEqual([[child0.id]]);
+  });
+
+  it('joins on a content field named like an item part', () => {
+    const raw = { kind: 'custom', parentField: ['raw'], childField: ['raw'] } as const;
+    expect(
+      join([{ ...parent0, fields: { raw: 'r1' } }], [{ ...child0, fields: { raw: 'r1' } }], raw),
+    ).toEqual([[child0.id]]);
+  });
+
   it.each([
     ['an item reference list', [child0.id, child1.id]],
     ['a one_to_many value stored as comma-separated ZUIDs', `${child0.id},${child1.id}`],

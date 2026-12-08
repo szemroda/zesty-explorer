@@ -1420,6 +1420,24 @@ describe('confirmations and undo', () => {
       ),
     );
   });
+
+  it('renames a replaced root starting from its own name', async () => {
+    renderSharedView();
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change root collection' }));
+    const picker = await screen.findByRole('dialog', { name: 'Open a collection' });
+    pasteUrl('https://8-abc123.manager.zesty.io/content/6-other123');
+    fireEvent.click(within(picker).getByRole('button', { name: 'Open 6-other123' }));
+    fireEvent.click(
+      within(
+        await screen.findByRole('alertdialog', { name: 'Replace root collection?' }),
+      ).getByRole('button', { name: 'Replace root' }),
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for 6-other123' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    expect(screen.getByLabelText('Rename 6-other123')).toHaveValue('6-other123');
+  });
 });
 
 describe('form errors', () => {

@@ -752,14 +752,12 @@ function createRequester(
                 const header = Object.entries(response.headers).find(
                   ([name]) => name.toLowerCase() === 'retry-after',
                 )?.[1];
-                const hint = retryAfterMs(header);
-                return rateLimited(hint).pipe(
+                return rateLimited(retryAfterMs(header)).pipe(
                   Effect.flatMap((retryAt) =>
                     Effect.fail<ExplorerError>({
                       kind: 'rate-limit',
                       message: `Zesty is rate limiting requests. Retry after ${new Date(retryAt).toLocaleString()}.`,
                       retryAt,
-                      ...(hint === undefined ? {} : { retryAfterMs: hint }),
                     }),
                   ),
                   Effect.mapError((error) =>
@@ -796,13 +794,8 @@ function createRequester(
         const delay = retryDelaysMs[retryIndex];
         if (error.kind === 'rate-limit') {
           const remaining = Math.max(0, error.retryAt - Date.now());
-          if (
-            !allowRateLimitRecovery ||
-            error.retryAfterMs === undefined ||
-            error.retryAfterMs > 5_000 ||
-            remaining > 5_000 ||
-            delay === undefined
-          ) {
+          // Recovers when the service's remaining pause is short, whichever request set it.
+          if (!allowRateLimitRecovery || remaining > 5_000 || delay === undefined) {
             return Effect.fail(error);
           }
           return Effect.sleep(remaining).pipe(

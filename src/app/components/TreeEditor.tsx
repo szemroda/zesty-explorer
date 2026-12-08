@@ -15,6 +15,7 @@ import type {
 import {
   findNativeRelationshipCandidates,
   findNativeRelationships,
+  metadataJoinPaths,
   sameNativeRelationship,
   viewTreeLimits,
   type RelatedCollections,
@@ -78,15 +79,7 @@ interface TreeEditorProps {
 }
 
 function schemaPaths(schema: CollectionSchema): readonly string[] {
-  return [
-    ...new Set([
-      'id',
-      'created',
-      'modified',
-      'version',
-      ...schema.fields.map((field) => field.name),
-    ]),
-  ];
+  return [...new Set(['id', ...metadataJoinPaths, ...schema.fields.map((field) => field.name)])];
 }
 
 // Both relationship forms need a parent and a child path for custom equality.
@@ -704,7 +697,8 @@ function TreeNodeRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [addingOther, setAddingOther] = useState(false);
-  const [name, setName] = useState(node.name);
+  // Starts from the node's current name each time Rename opens; the node can change meanwhile.
+  const [name, setName] = useState('');
   // Rename hands focus to the name field instead of back to the menu button, and Enter or Escape
   // hands it back.
   const actionsButton = useRef<HTMLButtonElement>(null);
@@ -743,7 +737,6 @@ function TreeNodeRow({
               }
               if (event.key === 'Escape') {
                 renameCancelled.current = true;
-                setName(node.name);
                 setEditing(false);
                 actionsButton.current?.focus();
               }
@@ -799,6 +792,7 @@ function TreeNodeRow({
             <DropdownMenuItem
               onClick={() => {
                 placesFocus.current = true;
+                setName(node.name);
                 setEditing(true);
               }}
             >
