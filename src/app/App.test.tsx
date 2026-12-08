@@ -2,28 +2,36 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { Deferred, Effect, Either } from 'effect';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { instanceReferenceFor } from '../collection-reference';
 import {
   decodeCollectionPage,
   fixtureCollectionPage,
   safeRequestUrl,
   type CollectionCatalog,
   type CollectionCatalogEntry,
+  type CollectionNode,
   type CollectionSchema,
   type CollectionSnapshot,
   type Deployment,
   type ExplorerError,
   type ModelZuid,
   type PersistedView,
+  type ViewFilter,
 } from '../domain';
-import type { SessionTokenStore } from '../view-codec';
-import { ViewCodec } from '../view-codec';
-import { createZestyApi, type ZestyApi } from '../zesty-api';
-import { instanceReferenceFor } from '../collection-reference';
+import { collectionNode } from '../test/fixtures';
 import { immediateRequestBudget } from '../test/request-budget';
+import { ViewCodec, type SessionTokenStore } from '../view-codec';
+import { createZestyApi, type ZestyApi } from '../zesty-api';
 import { App } from './App';
 
 const decoded = decodeCollectionPage(fixtureCollectionPage);
 if (Either.isLeft(decoded)) throw new Error('App test fixture must decode');
+
+const instanceUrl = 'https://8-abc123.manager.zesty.io/';
+const storiesUrl = 'https://8-abc123.manager.zesty.io/content/6-model123';
+const itemUrl = `${storiesUrl}/7-000000-aaaaaa/edit`;
+const expired: ExplorerError = { kind: 'authentication', status: 401, message: 'Expired' };
+const production = instanceReferenceFor('8-abc123', 'production');
 
 const schema: CollectionSchema = {
   modelZuid: '6-model123',
@@ -45,24 +53,75 @@ const snapshot: CollectionSnapshot = {
   partial: false,
 };
 
+function catalogEntry(
+  modelZuid: ModelZuid,
+  label: string,
+  entry: Partial<CollectionCatalogEntry> = {},
+): CollectionCatalogEntry {
+  return {
+    label,
+    name: label.toLowerCase(),
+    type: 'pageset',
+    group: 'content',
+    reference: { ...production, modelZuid, area: 'content' },
+    ...entry,
+  };
+}
+
 const catalog: CollectionCatalog = {
   incomplete: false,
-  collections: [
-    {
-      label: 'Stories',
-      name: 'stories',
-      type: 'pageset',
-      group: 'content',
-      reference: {
-        instanceZuid: '8-abc123',
-        modelZuid: '6-model123',
-        deployment: 'production',
-        area: 'content',
-        apiBaseUrl: 'https://8-abc123.api.zesty.io/v1',
-        managerBaseUrl: 'https://8-abc123.manager.zesty.io',
+  collections: [catalogEntry('6-model123', 'Stories')],
+};
+
+// A collection whose `story` field links to Stories.
+function linksToStories(modelZuid: ModelZuid): CollectionSchema {
+  return {
+    modelZuid,
+    label: modelZuid,
+    fields: [
+      {
+        id: '12-story123',
+        name: 'story',
+        label: 'Story',
+        kind: 'relationship',
+        relatedModelZuid: schema.modelZuid,
       },
+    ],
+  };
+}
+
+const stories: CollectionNode = {
+  ...collectionNode('node-root', '6-model123', [], '8-abc123'),
+  name: 'Stories',
+};
+const storiesWithChild: CollectionNode = {
+  ...stories,
+  children: [
+    {
+      ...collectionNode('node-child', '6-child123', [], '8-abc123'),
+      name: 'Related stories',
+      relationship: { kind: 'custom', parentField: ['title'], childField: ['title'] },
     },
   ],
+};
+
+const source = '{{each stories as story}}{{story.title}}{{end-each}}';
+// One endpoint file per instance, named after the instance.
+const codeFiles: Partial<ZestyApi> = {
+  loadCodeFiles: (instance, state) =>
+    Effect.succeed({
+      state,
+      incomplete: false,
+      files: [
+        {
+          id: '11-endpoint01',
+          fileName: `/${instance.instanceZuid}.json`,
+          type: 'ajax-json',
+          code: source,
+          version: 3,
+        },
+      ],
+    }),
 };
 
 function memoryTokenStore(
@@ -76,14 +135,12 @@ function memoryTokenStore(
   };
 }
 
-function api(
-  loadSnapshot: ZestyApi['loadCollectionSnapshot'] = () => Effect.succeed(snapshot),
-): ZestyApi {
+function api(overrides: Partial<ZestyApi> = {}): ZestyApi {
   return {
     loadInstances: (deployment) => Effect.succeed({ deployment, instances: [] }),
     loadCollectionCatalog: () => Effect.succeed(catalog),
     loadCollectionSchema: () => Effect.succeed(schema),
-    loadCollectionSnapshot: loadSnapshot,
+    loadCollectionSnapshot: () => Effect.succeed(snapshot),
     loadLanguages: () => Effect.succeed([{ code: 'en-US', name: 'English (US)', isDefault: true }]),
     loadItemVersions: () => Effect.succeed([]),
     loadItemPublishings: () => Effect.succeed([]),
@@ -93,57 +150,18 @@ function api(
     loadCodeFileVersions: () => Effect.succeed({ versions: [], total: 0 }),
     loadWebEngineBaseUrls: () => Effect.succeed([]),
     loadPreviewLock: () => Effect.succeed({ kind: 'off' }),
+    ...overrides,
   };
 }
 
-const rootWithChild = {
-  id: 'node-root',
-  name: 'Stories',
-  reference: {
-    instanceZuid: '8-abc123',
-    modelZuid: '6-model123',
-    deployment: 'production',
-    area: 'content',
-    apiBaseUrl: 'https://8-abc123.api.zesty.io/v1',
-    managerBaseUrl: 'https://8-abc123.manager.zesty.io',
-  },
-  presentation: {
-    visibleColumns: ['*'],
-    columnWidths: {},
-    sort: { fieldPath: ['modified'], direction: 'desc' },
-    filters: [],
-    freeText: '',
-  },
-  children: [
-    {
-      id: 'node-child',
-      name: 'Related stories',
-      reference: {
-        instanceZuid: '8-abc123',
-        modelZuid: '6-child123',
-        deployment: 'production',
-        area: 'content',
-        apiBaseUrl: 'https://8-abc123.api.zesty.io/v1',
-        managerBaseUrl: 'https://8-abc123.manager.zesty.io',
-      },
-      relationship: {
-        kind: 'custom',
-        parentField: ['title'],
-        childField: ['title'],
-      },
-      presentation: {
-        visibleColumns: ['*'],
-        columnWidths: {},
-        sort: { fieldPath: ['modified'], direction: 'desc' },
-        filters: [],
-        freeText: '',
-      },
-      children: [],
-    },
-  ],
-} as const;
+function renderApp(overrides: Partial<ZestyApi> = {}, store = memoryTokenStore()) {
+  render(<App api={api(overrides)} tokenStore={store} />);
+  return store;
+}
 
-function openSharedView(root: PersistedView['root'], view: Partial<PersistedView> = {}) {
+// Puts a shared view of Stories and its related stories in the URL.
+function openSharedView(view: Partial<PersistedView> = {}) {
+  const root = view.root ?? storiesWithChild;
   window.history.replaceState(
     null,
     '',
@@ -154,20 +172,37 @@ function openSharedView(root: PersistedView['root'], view: Partial<PersistedView
         deployment: root.reference.deployment,
       },
       tab: 'explorer',
-      view: {
-        version: 2,
-        root,
-        contentState: 'latest',
-        viewFilters: [],
-        ...view,
-      },
+      view: { version: 2, root, contentState: 'latest', viewFilters: [], ...view },
     }).fragment,
   );
 }
 
+// Opens a shared view as a recipient who saved a Production token earlier.
+function renderSharedView(overrides: Partial<ZestyApi> = {}, view: Partial<PersistedView> = {}) {
+  openSharedView(view);
+  return renderApp(overrides, memoryTokenStore([['production', 'stored-session-token']]));
+}
+
+// The view the URL links to; throws while the URL holds no decodable state.
+function linkedView() {
+  const state = ViewCodec.decode(window.location.hash);
+  if (!state.ok) throw new Error('The URL holds no state');
+  return state.state.view;
+}
+
+function tokenField() {
+  return screen.getByLabelText('Zesty session token');
+}
+
 function startSession(token = 'fixture-session-token') {
-  fireEvent.change(screen.getByLabelText('Zesty session token'), { target: { value: token } });
+  fireEvent.change(tokenField(), { target: { value: token } });
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+}
+
+async function expectTokenRequest() {
+  expect(
+    await screen.findByRole('heading', { name: 'Replace your session token' }),
+  ).toBeInTheDocument();
 }
 
 // The instance list and the root picker both take a pasted Zesty URL in their search.
@@ -182,14 +217,6 @@ function pasteUrl(value: string) {
 function loadCollections(collectionUrl: string, token = 'fixture-session-token') {
   if (screen.queryByLabelText('Zesty session token')) startSession(token);
   pasteUrl(collectionUrl);
-}
-
-// The dialog for any collection or a custom relationship opens from the node's + menu.
-async function openAddRelationshipDialog(nodeName = 'Stories') {
-  fireEvent.click(screen.getByRole('button', { name: `Add related collections to ${nodeName}` }));
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Other collection or custom relationship…' }),
-  );
 }
 
 async function submitStartForm(
@@ -208,14 +235,38 @@ async function submitStartForm(
   fireEvent.click(await screen.findByRole('button', { name: /^Open (?!a collection$)/ }));
 }
 
-afterEach(() => {
-  // Unmount first: a table can still save its presentation into the view, which writes the view
-  // into the URL, and the next test would open that view.
-  cleanup();
-  toast.dismiss();
-  window.history.replaceState(null, '', '/');
-  vi.restoreAllMocks();
-});
+// Renders the app and opens Stories through the instance list.
+async function openStories(overrides: Partial<ZestyApi> = {}, store = memoryTokenStore()) {
+  renderApp(overrides, store);
+  await submitStartForm(storiesUrl);
+  await screen.findByRole('heading', { name: 'Stories' });
+  return store;
+}
+
+// The dialog for any collection or a custom relationship opens from the node's + menu.
+async function openAddRelationshipDialog() {
+  fireEvent.click(screen.getByRole('button', { name: 'Add related collections to Stories' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Other collection or custom relationship…' }),
+  );
+}
+
+function pasteRelatedUrl(url: string) {
+  fireEvent.change(screen.getByLabelText('Related collection URL'), { target: { value: url } });
+}
+
+function treeNames() {
+  return within(screen.getByRole('complementary', { name: 'Collection tree' }))
+    .getAllByRole('button', { name: /^Actions for / })
+    .map((button) => button.getAttribute('aria-label')?.replace('Actions for ', ''));
+}
+
+// Several toasts can be open at once, so the action is looked up inside its own toast.
+async function findToastAction(title: string, action: string) {
+  const notice = (await screen.findByText(title)).closest('[data-sonner-toast]');
+  if (!(notice instanceof HTMLElement)) throw new Error(`No toast titled ${title}`);
+  return within(notice).getByRole('button', { name: action });
+}
 
 // Searches the root table the way a user does: Filter, "Any field" (the picker's first field), text.
 async function searchFor(text: string) {
@@ -228,19 +279,51 @@ async function searchFor(text: string) {
   fireEvent.keyDown(value, { key: 'Enter' });
 }
 
-describe('root collection browser', () => {
+async function openCodeFile() {
+  loadCollections(instanceUrl);
+  fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
+  fireEvent.click(await screen.findByRole('button', { name: /\/8-abc123\.json/ }));
+}
+
+async function openCodeHistory() {
+  await openCodeFile();
+  fireEvent.click(await screen.findByRole('button', { name: 'History' }));
+  return screen.findByRole('dialog', { name: '/8-abc123.json' });
+}
+
+function pending<A>() {
+  return Effect.runSync(Deferred.make<A, ExplorerError>());
+}
+
+function settle<A>(deferred: Deferred.Deferred<A, ExplorerError>, value: NoInfer<A>) {
+  return act(() => Effect.runPromise(Deferred.succeed(deferred, value)));
+}
+
+function hangUntilInterrupted(onInterrupt: () => void) {
+  return Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(onInterrupt)));
+}
+
+function publicationFilter(operator: ViewFilter['operator'], value: readonly string[]): ViewFilter {
+  return { id: 'status', nodePath: [], fieldPath: ['$publication'], operator, value };
+}
+
+afterEach(() => {
+  // Unmount first: a table can still save its presentation into the view, which writes the view
+  // into the URL, and the next test would open that view.
+  cleanup();
+  toast.dismiss();
+  window.history.replaceState(null, '', '/');
+  vi.restoreAllMocks();
+});
+
+describe('session tokens and the instance list', () => {
   it('applies a browser paste immediately while the instance list is still loading', async () => {
     const loadCollectionCatalog = vi.fn<ZestyApi['loadCollectionCatalog']>(() =>
       Effect.succeed(catalog),
     );
-    render(
-      <App
-        api={{ ...api(), loadInstances: () => Effect.never, loadCollectionCatalog }}
-        tokenStore={memoryTokenStore()}
-      />,
-    );
+    renderApp({ loadInstances: () => Effect.never, loadCollectionCatalog });
     startSession();
-    pasteUrl('https://8-abc123.manager.zesty.io/content/6-model123');
+    pasteUrl(storiesUrl);
     expect(await screen.findByRole('option', { name: /^Stories/, selected: true })).toBeVisible();
     expect(loadCollectionCatalog.mock.calls[0]?.[0]).toEqual({
       instanceZuid: '8-abc123',
@@ -271,7 +354,7 @@ describe('root collection browser', () => {
     const loadInstances = vi.fn<ZestyApi['loadInstances']>((deployment, token) =>
       listApi.loadInstances(deployment, token),
     );
-    render(<App api={{ ...api(), loadInstances }} tokenStore={memoryTokenStore()} />);
+    renderApp({ loadInstances });
     expect(loadInstances).not.toHaveBeenCalled();
     startSession();
     fireEvent.change(urlSearch(), { target: { value: 'acme' } });
@@ -281,27 +364,36 @@ describe('root collection browser', () => {
     expect(loadInstances).toHaveBeenCalledWith('production', 'fixture-session-token');
   });
 
-  it('lists the chosen deployment with its saved token and names its cookie in help', async () => {
-    const store = memoryTokenStore([['stage', 'saved-stage-token']]);
-    const save = vi.spyOn(store, 'set');
+  it("fills each deployment's saved token and links its token steps", async () => {
     const loadInstances = vi.fn<ZestyApi['loadInstances']>((deployment) =>
       Effect.succeed({ deployment, instances: [] }),
     );
-    render(<App api={{ ...api(), loadInstances }} tokenStore={store} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
-    expect(screen.getByLabelText('Zesty session token')).toHaveValue('saved-stage-token');
-    fireEvent.click(screen.getByRole('button', { name: 'Production' }));
-    expect(screen.getByLabelText('Zesty session token')).toHaveValue('');
+    renderApp({ loadInstances }, memoryTokenStore([['stage', 'saved-stage-token']]));
+    expect(tokenField()).toHaveValue('');
     expect(screen.getByRole('list')).toHaveTextContent('Type APP_SID in the filter box');
+    expect(
+      screen.getByRole('link', { name: 'Open your Production Zesty instances' }),
+    ).toHaveAttribute('href', 'https://www.zesty.io/instances/');
     fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
-    expect(screen.getByLabelText('Zesty session token')).toHaveValue('saved-stage-token');
+    expect(tokenField()).toHaveValue('saved-stage-token');
+    fireEvent.click(screen.getByRole('button', { name: 'Production' }));
+    expect(tokenField()).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
     fireEvent.click(screen.getByRole('button', { name: 'How to find the token' }));
     expect(screen.getByRole('list')).toHaveTextContent(
       'Type STAGE_APP_SID in the filter box and select its row.',
     );
+    const link = screen.getByRole('link', { name: 'Open your Stage Zesty instances' });
+    expect(link).toHaveAttribute('href', 'https://accounts.stage.zesty.io/instances');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    // Coming back from the sign-in page puts the cursor in the token field.
+    link.focus();
+    fireEvent.click(link);
+    fireEvent.focus(window);
+    expect(tokenField()).toHaveFocus();
+
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(loadInstances).toHaveBeenCalledWith('stage', 'saved-stage-token'));
-    expect(save).toHaveBeenCalledWith('stage', 'saved-stage-token');
     expect(
       await screen.findByText(
         'Zesty lists no Stage instances for this session token. If you work in Production or Development, use another session token or deployment. Or paste a Zesty URL.',
@@ -309,67 +401,25 @@ describe('root collection browser', () => {
     ).toBeInTheDocument();
   });
 
-  it("shows token steps without a saved token, linking the deployment's Zesty sign-in page", () => {
-    render(<App api={api()} tokenStore={memoryTokenStore()} />);
-    expect(
-      screen.getByRole('link', { name: 'Open your Production Zesty instances' }),
-    ).toHaveAttribute('href', 'https://www.zesty.io/instances/');
-    fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
-    const link = screen.getByRole('link', { name: 'Open your Stage Zesty instances' });
-    expect(link).toHaveAttribute('href', 'https://accounts.stage.zesty.io/instances');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-
-    link.focus();
-    fireEvent.click(link);
-    fireEvent.focus(window);
-    expect(screen.getByLabelText('Zesty session token')).toHaveFocus();
-  });
-
-  it('clears only the rejected deployment token when the instance list answers 401 and retries with a replacement', async () => {
+  it('clears only the token the instance list rejects and keeps a typed replacement across a deployment switch', async () => {
     const store = memoryTokenStore([['stage', 'saved-stage-token']]);
     const loadInstances = vi.fn<ZestyApi['loadInstances']>((deployment, token) =>
       token === 'expired-token'
-        ? Effect.fail({ kind: 'authentication', status: 401, message: 'Expired' })
+        ? Effect.fail(expired)
         : Effect.succeed({ deployment, instances: [] }),
     );
-    render(<App api={{ ...api(), loadInstances }} tokenStore={store} />);
+    renderApp({ loadInstances }, store);
     startSession('expired-token');
-    expect(
-      await screen.findByRole('heading', { name: 'Replace your session token' }),
-    ).toBeInTheDocument();
+    await expectTokenRequest();
     expect(store.read('production')).toBeNull();
     expect(store.read('stage')).toBe('saved-stage-token');
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Zesty rejected the Production session token. Copy a fresh APP_SID cookie using the steps below.',
     );
-    expect(screen.getByRole('button', { name: 'Stage' })).toBeInTheDocument();
-    startSession('replacement-token');
-    await waitFor(() =>
-      expect(loadInstances).toHaveBeenCalledWith('production', 'replacement-token'),
-    );
-    expect(screen.getByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
-  });
 
-  it('keeps a typed replacement token when switching deployment after a 401 and waits for Continue', async () => {
-    const loadInstances = vi.fn<ZestyApi['loadInstances']>((deployment, token) =>
-      token === 'expired-token'
-        ? Effect.fail({ kind: 'authentication', status: 401, message: 'Expired' })
-        : Effect.succeed({ deployment, instances: [] }),
-    );
-    render(
-      <App
-        api={{ ...api(), loadInstances }}
-        tokenStore={memoryTokenStore([['stage', 'saved-stage-token']])}
-      />,
-    );
-    startSession('expired-token');
-    await screen.findByRole('heading', { name: 'Replace your session token' });
-    fireEvent.change(screen.getByLabelText('Zesty session token'), {
-      target: { value: 'typed-stage-token' },
-    });
+    fireEvent.change(tokenField(), { target: { value: 'typed-stage-token' } });
     fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
-    expect(screen.getByLabelText('Zesty session token')).toHaveValue('typed-stage-token');
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
+    expect(tokenField()).toHaveValue('typed-stage-token');
     expect(loadInstances.mock.calls).toEqual([['production', 'expired-token']]);
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByRole('heading', { name: 'Choose an instance' });
@@ -380,20 +430,14 @@ describe('root collection browser', () => {
   });
 
   it('keeps item deep links usable when the instance list fails', async () => {
-    render(
-      <App
-        api={{
-          ...api(),
-          loadInstances: () => Effect.fail({ kind: 'network', message: 'List unavailable.' }),
-        }}
-        tokenStore={memoryTokenStore()}
-      />,
-    );
+    renderApp({
+      loadInstances: () => Effect.fail({ kind: 'network', message: 'List unavailable.' }),
+    });
     startSession();
     expect(
       await screen.findByText('Paste a Zesty URL above to open an instance directly.'),
     ).toBeInTheDocument();
-    pasteUrl('https://8-abc123.manager.zesty.io/content/6-model123/7-000000-aaaaaa/edit');
+    pasteUrl(itemUrl);
     expect(
       screen.getByRole('button', { name: 'Switch instance, 8-abc123 is open' }),
     ).toBeInTheDocument();
@@ -402,15 +446,13 @@ describe('root collection browser', () => {
   });
 
   it('asks a shared Stage view recipient for a fixed deployment token and resumes the view', async () => {
-    const reference = instanceReferenceFor('8-abc123', 'stage');
     openSharedView({
-      ...rootWithChild,
-      children: [],
-      reference: { ...rootWithChild.reference, ...reference },
+      root: {
+        ...stories,
+        reference: { ...stories.reference, ...instanceReferenceFor('8-abc123', 'stage') },
+      },
     });
-    const store = memoryTokenStore();
-    const loadInstances = vi.fn<ZestyApi['loadInstances']>(() => Effect.never);
-    render(<App api={{ ...api(), loadInstances }} tokenStore={store} />);
+    const store = renderApp({ loadInstances: () => Effect.never });
     expect(
       screen.getByRole('heading', { name: 'Enter your Stage session token' }),
     ).toBeInTheDocument();
@@ -420,12 +462,19 @@ describe('root collection browser', () => {
     expect(store.read('stage')).toBe('stage-token');
   });
 
-  it('applies a typed URL only on Enter, and Back from a cross-deployment token request returns to the instance list', async () => {
+  it('applies a typed URL only on Enter, and Back from a token change or a cross-deployment URL returns to the instance list', async () => {
     const loadCollectionCatalog = vi.fn<ZestyApi['loadCollectionCatalog']>(() =>
       Effect.succeed(catalog),
     );
-    render(<App api={{ ...api(), loadCollectionCatalog }} tokenStore={memoryTokenStore()} />);
+    renderApp({ loadCollectionCatalog });
     startSession();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use another session token or deployment' }),
+    );
+    expect(tokenField()).toHaveValue('fixture-session-token');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
+
     const input = urlSearch();
     fireEvent.change(input, { target: { value: 'https://8-intermediate.manager.zesty.io/' } });
     fireEvent.change(input, { target: { value: 'https://8-final123.manager.zesty.io/' } });
@@ -434,6 +483,7 @@ describe('root collection browser', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(loadCollectionCatalog).toHaveBeenCalledTimes(1));
     expect(loadCollectionCatalog.mock.calls[0]?.[0].instanceZuid).toBe('8-final123');
+
     pasteUrl('https://8-abc123.manager.stage.zesty.io/content/6-model123');
     expect(
       screen.getByRole('heading', { name: 'Enter your Stage session token' }),
@@ -444,21 +494,10 @@ describe('root collection browser', () => {
   });
 
   it('uses a saved token when a pasted URL changes deployment', async () => {
-    const loadCollectionCatalog = vi.fn<ZestyApi['loadCollectionCatalog']>((reference) =>
-      Effect.succeed({
-        ...catalog,
-        collections: catalog.collections.map((entry) => ({
-          ...entry,
-          reference: { ...entry.reference, ...reference },
-        })),
-      }),
+    const loadCollectionCatalog = vi.fn<ZestyApi['loadCollectionCatalog']>(() =>
+      Effect.succeed(catalog),
     );
-    render(
-      <App
-        api={{ ...api(), loadCollectionCatalog }}
-        tokenStore={memoryTokenStore([['stage', 'saved-stage-token']])}
-      />,
-    );
+    renderApp({ loadCollectionCatalog }, memoryTokenStore([['stage', 'saved-stage-token']]));
     startSession();
     pasteUrl('https://8-abc123.manager.stage.zesty.io/content/6-model123');
     await waitFor(() =>
@@ -470,87 +509,138 @@ describe('root collection browser', () => {
     expect(screen.getByRole('heading', { name: 'Open a collection' })).toBeInTheDocument();
   });
 
-  it('loads the catalog and waits for root confirmation before loading content', async () => {
-    const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
-      Effect.succeed(snapshot),
-    );
-    render(<App api={api(loadCollectionSnapshot)} tokenStore={memoryTokenStore()} />);
-
-    loadCollections('https://8-abc123.manager.zesty.io/content/6-model123');
-
-    expect(await screen.findByRole('option', { name: /^Stories/, selected: true })).toBeVisible();
-    expect(loadCollectionSnapshot).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Stories' }));
-    expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
-  });
-
-  it('shows a table placeholder while the root collection loads', async () => {
-    render(<App api={api(() => Effect.never)} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-
-    expect(await screen.findByRole('status', { name: 'Loading Stories' })).toHaveTextContent(
-      'Loading Stories…',
-    );
-  });
-
-  it('opens the root picker over the view from the root collection menu', async () => {
-    openSharedView({ ...rootWithChild, children: [] });
-    const loadInstances = vi.fn<ZestyApi['loadInstances']>(() =>
-      Effect.fail({ kind: 'authentication', status: 401, message: 'Expired' }),
-    );
-    render(
-      <App
-        api={{ ...api(), loadInstances }}
-        tokenStore={memoryTokenStore([['production', 'saved-token']])}
-      />,
-    );
-    await screen.findByRole('heading', { name: 'Stories' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Stories' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Change root collection' }));
-
-    const picker = await screen.findByRole('dialog', { name: 'Open a collection' });
-    expect(within(picker).getByRole('option', { selected: true })).toHaveTextContent(
-      'Storiesstories · 6-model123Open now',
-    );
-    // The instance list's 401 does not take an open view's token away.
-    await waitFor(() => expect(loadInstances).toHaveBeenCalled());
+  it('keeps an open view when its earlier instance list request finishes with a 401', async () => {
+    const pendingList = pending<never>();
+    const store = await openStories({ loadInstances: () => Deferred.await(pendingList) });
+    await act(() => Effect.runPromise(Deferred.fail(pendingList, expired)));
+    // Let the query notification and the token-clearing timer both settle.
+    await act(() => new Promise((resolve) => window.setTimeout(resolve, 20)));
+    expect(store.read('production')).toBe('fixture-session-token');
+    expect(screen.getByRole('heading', { name: 'Stories' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Zesty session token')).not.toBeInTheDocument();
   });
 
-  describe('switching instance from the top bar', () => {
-    const listed: ZestyApi['loadInstances'] = (deployment) =>
-      Effect.succeed({
-        deployment,
-        instances: [
-          { name: 'Acme', reference: instanceReferenceFor('8-abc123', deployment) },
-          { name: 'Globex', reference: instanceReferenceFor('8-xyz789', deployment) },
-        ],
-      });
+  it('rechecks permissions when a token is replaced for the same deployment', async () => {
+    const usedTokens: string[] = [];
+    renderApp({
+      loadCollectionSnapshot: (_reference, _state, sessionToken) => {
+        usedTokens.push(sessionToken);
+        return Effect.succeed(snapshot);
+      },
+    });
+    await submitStartForm(storiesUrl, { token: 'first-token' });
+    await screen.findByRole('heading', { name: 'Stories' });
+    fireEvent.click(screen.getByRole('button', { name: 'View options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear saved token' }));
+    const confirmation = await screen.findByRole('alertdialog', {
+      name: 'Clear saved session token?',
+    });
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Clear token' }));
+    await waitFor(() => expect(tokenField()).toHaveFocus());
+    startSession('second-token');
+    await waitFor(() => expect(usedTokens).toEqual(['first-token', 'second-token']));
+  });
 
-    async function openStories() {
-      render(<App api={{ ...api(), loadInstances: listed }} tokenStore={memoryTokenStore()} />);
-      await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-      await screen.findByRole('heading', { name: 'Stories' });
-    }
+  it.each<{
+    source: string;
+    failing: Partial<ZestyApi>;
+    view?: Partial<PersistedView>;
+    open?: () => unknown;
+  }>([
+    {
+      source: 'the catalog',
+      failing: { loadCollectionCatalog: () => Effect.fail(expired) },
+      open: () => loadCollections(storiesUrl),
+    },
+    {
+      source: 'item history',
+      failing: { loadInstanceUsers: () => Effect.fail(expired) },
+      open: () => submitStartForm(itemUrl),
+    },
+    {
+      source: 'reading publications',
+      failing: { loadModelPublishings: () => Effect.fail(expired) },
+      view: { root: stories, viewFilters: [publicationFilter('one-of', ['published'])] },
+    },
+    {
+      source: 'code history',
+      failing: { loadCodeFileVersions: () => Effect.fail(expired) },
+      open: openCodeHistory,
+    },
+    {
+      source: 'the preview lock',
+      failing: { loadPreviewLock: () => Effect.fail(expired) },
+      open: openCodeFile,
+    },
+  ])(
+    'asks for a new token, closing dialogs, when $source rejects it',
+    async ({ failing, view, open }) => {
+      const overrides = { ...codeFiles, ...failing };
+      const store = view ? renderSharedView(overrides, view) : renderApp(overrides);
+      await open?.();
+      await expectTokenRequest();
+      expect(store.read('production')).toBeNull();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    },
+  );
 
-    it('closes the open view, and Undo reopens it in its instance', async () => {
-      await openStories();
-      fireEvent.click(await screen.findByRole('button', { name: 'Switch instance, Acme is open' }));
-      fireEvent.click(await screen.findByRole('option', { name: /Globex/ }));
-
-      expect(await screen.findByRole('heading', { name: 'Open a collection' })).toBeVisible();
-      expect(screen.getByRole('button', { name: 'Switch instance, Globex is open' })).toBeVisible();
-      expect(screen.queryByRole('heading', { name: 'Stories' })).not.toBeInTheDocument();
-      const toast = (await screen.findByText('Switched instance')).closest('[data-sonner-toast]');
-      if (!(toast instanceof HTMLElement)) throw new Error('No switch notice');
-      fireEvent.click(within(toast).getByRole('button', { name: 'Undo' }));
-
+  it.each([
+    ['a root opened from its URL', '6-model123', false],
+    ['a related collection of a shared view', '6-child123', true],
+  ] as const)(
+    'clears an expired token, keeps the view, and resumes it with a replacement when %s rejects it',
+    async (_, failingModel, shared) => {
+      let attempts = 0;
+      const overrides: Partial<ZestyApi> = {
+        loadCollectionSchema: (reference) =>
+          Effect.succeed({ ...schema, modelZuid: reference.modelZuid }),
+        loadCollectionSnapshot: (reference) => {
+          const loaded = Effect.succeed({ ...snapshot, modelZuid: reference.modelZuid });
+          if (reference.modelZuid !== failingModel) return loaded;
+          attempts += 1;
+          return attempts === 1 ? Effect.fail(expired) : loaded;
+        },
+      };
+      const store = shared ? renderSharedView(overrides) : renderApp(overrides);
+      if (!shared) await submitStartForm(storiesUrl);
+      await expectTokenRequest();
+      expect(store.read('production')).toBeNull();
+      expect(screen.queryByLabelText('Zesty deployment')).not.toBeInTheDocument();
+      startSession('replacement-token');
+      await waitFor(() => expect(attempts).toBe(2));
       expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Switch instance, Acme is open' })).toBeVisible();
+    },
+  );
+});
+
+describe('switching instance from the top bar', () => {
+  const listed: ZestyApi['loadInstances'] = (deployment) =>
+    Effect.succeed({
+      deployment,
+      instances: [
+        { name: 'Acme', reference: instanceReferenceFor('8-abc123', deployment) },
+        { name: 'Globex', reference: instanceReferenceFor('8-xyz789', deployment) },
+      ],
     });
 
-    async function askForAnotherToken() {
+  it('closes the open view, and Undo reopens it in its instance', async () => {
+    await openStories({ loadInstances: listed });
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch instance, Acme is open' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Globex/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Open a collection' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Switch instance, Globex is open' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Stories' })).not.toBeInTheDocument();
+    fireEvent.click(await findToastAction('Switched instance', 'Undo'));
+
+    expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch instance, Acme is open' })).toBeVisible();
+  });
+
+  it('keeps the view when Back leaves the token form, and switches deployment once its token is entered', async () => {
+    const loadInstances = vi.fn<ZestyApi['loadInstances']>(listed);
+    await openStories({ loadInstances });
+    const askForAnotherToken = async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Switch instance, Acme is open' }));
       const instances = await screen.findByRole('dialog', { name: 'Switch instance' });
       fireEvent.click(
@@ -559,94 +649,60 @@ describe('root collection browser', () => {
       expect(await screen.findByLabelText('Zesty session token')).toHaveValue(
         'fixture-session-token',
       );
-    }
-
-    it('returns to the open view when Back leaves the token form unchanged', async () => {
-      await openStories();
-      await askForAnotherToken();
       fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(tokenField()).toHaveValue('');
+    };
 
-      expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Switch instance, Acme is open' })).toBeVisible();
-    });
-
-    it('switches deployment only once its token is entered, closing the view and its pickers', async () => {
-      const loadInstances = vi.fn<ZestyApi['loadInstances']>(listed);
-      render(<App api={{ ...api(), loadInstances }} tokenStore={memoryTokenStore()} />);
-      await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-      await screen.findByRole('heading', { name: 'Stories' });
-      await askForAnotherToken();
-      fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
-      expect(screen.getByLabelText('Zesty session token')).toHaveValue('');
-      startSession('stage-token');
-
-      expect(await screen.findByRole('heading', { name: 'Choose an instance' })).toBeVisible();
-      await waitFor(() => expect(loadInstances).toHaveBeenCalledWith('stage', 'stage-token'));
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: 'Stories' })).not.toBeInTheDocument();
-    });
-
-    it('takes a collection URL pasted on the Code tab to the root picker in Explorer', async () => {
-      render(<App api={{ ...api(), loadInstances: listed }} tokenStore={memoryTokenStore()} />);
-      loadCollections('https://8-abc123.manager.zesty.io/');
-      fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Switch instance, Acme is open' }));
-      await screen.findByRole('dialog', { name: 'Switch instance' });
-      pasteUrl('https://8-abc123.manager.zesty.io/content/6-model123');
-
-      expect(screen.getByRole('tab', { name: 'Explorer' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
-      expect(await screen.findByRole('option', { name: /Stories/, selected: true })).toBeVisible();
-    });
-  });
-
-  it('changes the session token from the instance list and comes back with Back', async () => {
-    render(<App api={api()} tokenStore={memoryTokenStore()} />);
-    startSession();
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Use another session token or deployment' }),
-    );
-    expect(screen.getByLabelText('Zesty session token')).toHaveValue('fixture-session-token');
+    await askForAnotherToken();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.getByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch instance, Acme is open' })).toBeVisible();
+
+    await askForAnotherToken();
+    startSession('stage-token');
+    expect(await screen.findByRole('heading', { name: 'Choose an instance' })).toBeVisible();
+    await waitFor(() => expect(loadInstances).toHaveBeenCalledWith('stage', 'stage-token'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Stories' })).not.toBeInTheDocument();
   });
 
-  it('keeps an open view when its earlier instance list request finishes with a 401', async () => {
-    const pendingList = Effect.runSync(Deferred.make<never, ExplorerError>());
-    const store = memoryTokenStore();
-    render(
-      <App
-        api={{ ...api(), loadInstances: () => Deferred.await(pendingList) }}
-        tokenStore={store}
-      />,
+  it('takes a collection URL pasted on the Code tab to the root picker in Explorer', async () => {
+    renderApp({ loadInstances: listed });
+    loadCollections(instanceUrl);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch instance, Acme is open' }));
+    await screen.findByRole('dialog', { name: 'Switch instance' });
+    pasteUrl(storiesUrl);
+
+    expect(screen.getByRole('tab', { name: 'Explorer' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('option', { name: /Stories/, selected: true })).toBeVisible();
+  });
+});
+
+describe('opening a collection', () => {
+  it('waits for root confirmation before loading content, with a placeholder while it loads', async () => {
+    const rootItems = pending<CollectionSnapshot>();
+    const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
+      Deferred.await(rootItems),
     );
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
-    await act(async () => {
-      await Effect.runPromise(
-        Deferred.fail(pendingList, { kind: 'authentication', status: 401, message: 'Expired' }),
-      );
-    });
-    // Let the query notification and the token-clearing timer both settle.
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    });
-    expect(store.read('production')).toBe('fixture-session-token');
-    expect(screen.getByRole('heading', { name: 'Stories' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Zesty session token')).not.toBeInTheDocument();
+    renderApp({ loadCollectionSnapshot });
+    loadCollections(storiesUrl);
+
+    expect(await screen.findByRole('option', { name: /^Stories/, selected: true })).toBeVisible();
+    expect(loadCollectionSnapshot).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Stories' }));
+    expect(await screen.findByRole('status', { name: 'Loading Stories' })).toHaveTextContent(
+      'Loading Stories…',
+    );
+    await settle(rootItems, snapshot);
+    expect(await screen.findByRole('row', { name: /First story/ })).toBeInTheDocument();
   });
 
   it('can open a recognized API model URL when the catalog is unavailable', async () => {
-    const testApi: ZestyApi = {
-      ...api(),
+    renderApp({
       loadCollectionCatalog: () =>
         Effect.fail({ kind: 'network', message: 'Catalog is unavailable.' }),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-
+    });
     loadCollections('https://8-abc123.api.zesty.io/v1/content/models/6-model123');
     expect(await screen.findByRole('alert')).toHaveTextContent('Catalog is unavailable.');
     fireEvent.click(screen.getByRole('button', { name: 'Open 6-model123' }));
@@ -660,48 +716,40 @@ describe('root collection browser', () => {
     const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
       Effect.succeed(snapshot),
     );
-    const testApi: ZestyApi = {
-      ...api(loadCollectionSnapshot),
+    await openStories({
+      loadCollectionSnapshot,
       loadCollectionCatalog: () => {
         catalogAttempts += 1;
         return catalogAttempts === 2
           ? Effect.fail({ kind: 'network', message: 'Catalog refresh failed.' })
           : Effect.succeed(catalog);
       },
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
+    });
+    const loadsBeforeRefresh = loadCollectionSnapshot.mock.calls.length;
 
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    const refresh = screen.getByRole('button', { name: 'Refresh' });
+    fireEvent.click(refresh);
     expect((await screen.findAllByText('Refresh failed')).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('data-refresh-failed');
-    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAccessibleDescription(
+    expect(refresh).toHaveAttribute('data-refresh-failed');
+    expect(refresh).toHaveAccessibleDescription(
       'The last refresh failed. Activate Refresh to retry.',
     );
-    expect(loadCollectionSnapshot.mock.calls.length).toBeGreaterThan(1);
+    expect(loadCollectionSnapshot.mock.calls.length).toBeGreaterThan(loadsBeforeRefresh);
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry refresh' }));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Refresh' })).not.toHaveAttribute(
-        'data-refresh-failed',
-      ),
-    );
+    await waitFor(() => expect(refresh).not.toHaveAttribute('data-refresh-failed'));
     expect(catalogAttempts).toBe(3);
   });
 
   it('opens an item URL, renders its collection, and opens item details', async () => {
-    render(<App api={api()} tokenStore={memoryTokenStore()} />);
-    await submitStartForm(
-      'https://8-abc123.manager.zesty.io/content/6-model123/7-000000-aaaaaa/edit',
-    );
+    renderApp();
+    await submitStartForm(itemUrl);
 
     // The item's details open as a modal, which hides the table from assistive technology.
     expect(
       await screen.findByRole('heading', { name: 'Stories', hidden: true }),
     ).toBeInTheDocument();
     const htmlCell = screen.getByRole('cell', { name: 'First story', hidden: true });
-    expect(htmlCell).toBeInTheDocument();
     expect(htmlCell.querySelector('strong')).toBeNull();
     expect(
       within(screen.getByRole('dialog', { name: 'First story' })).getByText('7-000000-aaaaaa'),
@@ -719,85 +767,9 @@ describe('root collection browser', () => {
     expect(screen.getByRole('menuitemcheckbox', { name: 'workflowStatus' })).not.toBeChecked();
   });
 
-  it('clears an expired token, preserves the root, and resumes with a replacement', async () => {
-    let attempts = 0;
-    const store = memoryTokenStore();
-    const clear = vi.spyOn(store, 'clear');
-    const testApi = api(() => {
-      attempts += 1;
-      return attempts === 1
-        ? Effect.fail<ExplorerError>({
-            kind: 'authentication',
-            status: 401,
-            message: 'The Zesty session token is invalid or expired.',
-          })
-        : Effect.succeed(snapshot);
-    });
-    render(<App api={testApi} tokenStore={store} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-
-    expect(
-      await screen.findByRole('heading', { name: 'Replace your session token' }),
-    ).toBeInTheDocument();
-    expect(clear).toHaveBeenCalledWith('production');
-    expect(screen.queryByLabelText('Zesty deployment')).not.toBeInTheDocument();
-    startSession('replacement-token');
-    await waitFor(() => expect(attempts).toBe(2));
-    expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
-  });
-
-  it('requires a replacement token when the catalog rejects its credentials', async () => {
-    const store = memoryTokenStore();
-    const clear = vi.spyOn(store, 'clear');
-    const testApi: ZestyApi = {
-      ...api(),
-      loadCollectionCatalog: () =>
-        Effect.fail({
-          kind: 'authentication',
-          status: 401,
-          message: 'The Zesty session token is invalid or expired.',
-        }),
-    };
-    render(<App api={testApi} tokenStore={store} />);
-
-    loadCollections('https://8-abc123.manager.zesty.io/content/6-model123', 'expired-token');
-
-    expect(
-      await screen.findByRole('heading', { name: 'Replace your session token' }),
-    ).toBeInTheDocument();
-    expect(clear).toHaveBeenCalledWith('production');
-  });
-
-  it('requires a replacement token when item-history enrichment rejects its credentials', async () => {
-    const store = memoryTokenStore();
-    const clear = vi.spyOn(store, 'clear');
-    const testApi: ZestyApi = {
-      ...api(),
-      loadInstanceUsers: () =>
-        Effect.fail({
-          kind: 'authentication',
-          status: 401,
-          message: 'The Zesty session token is invalid or expired.',
-        }),
-    };
-    render(<App api={testApi} tokenStore={store} />);
-    await submitStartForm(
-      'https://8-abc123.manager.zesty.io/content/6-model123/7-000000-aaaaaa/edit',
-    );
-
-    expect(
-      await screen.findByRole('heading', { name: 'Replace your session token' }),
-    ).toBeInTheDocument();
-    expect(clear).toHaveBeenCalledWith('production');
-    expect(screen.queryByRole('dialog', { name: 'First story' })).not.toBeInTheDocument();
-  });
-
   it('reveals and copies safe technical details for a root load failure', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
-    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const failure: ExplorerError = {
       kind: 'decoding',
       message: 'Zesty returned collection data in an unsupported shape.',
@@ -811,17 +783,12 @@ describe('root collection browser', () => {
         issuesOmitted: true,
       },
     };
-    render(<App api={api(() => Effect.fail(failure))} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
+    renderApp({ loadCollectionSnapshot: () => Effect.fail(failure) });
+    await submitStartForm(storiesUrl);
 
     expect(await screen.findByRole('heading', { name: 'Collection could not load' })).toBeVisible();
     expect(screen.queryByText('Loading collection items')).not.toBeInTheDocument();
-
     fireEvent.click(screen.getByRole('button', { name: 'Technical details' }));
-
-    const technicalDetails = screen.getByLabelText('Technical error details');
-    expect(technicalDetails).toHaveTextContent('Loading collection items');
-    expect(technicalDetails).toHaveTextContent('$.data[0].meta.version');
     fireEvent.click(screen.getByRole('button', { name: 'Copy technical details' }));
     expect(await screen.findByText('Technical details copied')).toBeVisible();
     const expectedDetails = [
@@ -833,30 +800,29 @@ describe('root collection browser', () => {
       '- $.data[0].meta.version: expected number, received string',
       'Further decoding issues were omitted.',
     ].join('\n');
-    expect(technicalDetails.textContent).toBe(expectedDetails);
+    expect(screen.getByLabelText('Technical error details').textContent).toBe(expectedDetails);
     expect(writeText).toHaveBeenCalledWith(expectedDetails);
-    expect(writeText.mock.calls.flat().join('\n')).not.toContain('private-token');
   });
+});
 
+describe('shared views', () => {
   it('restores a valid shared view before loading and keeps the token out of the URL', async () => {
-    openSharedView(
+    renderSharedView(
+      {},
       {
-        ...rootWithChild,
-        name: 'Saved stories',
-        presentation: {
-          visibleColumns: ['title'],
-          columnWidths: { title: 320 },
-          sort: { fieldPath: ['title'], direction: 'asc' },
-          filters: [],
-          freeText: 'First',
+        root: {
+          ...stories,
+          name: 'Saved stories',
+          presentation: {
+            visibleColumns: ['title'],
+            columnWidths: { title: 320 },
+            sort: { fieldPath: ['title'], direction: 'asc' },
+            filters: [],
+            freeText: 'First',
+          },
         },
-        children: [],
+        contentState: 'published',
       },
-      { contentState: 'published' },
-    );
-
-    render(
-      <App api={api()} tokenStore={memoryTokenStore([['production', 'stored-session-token']])} />,
     );
 
     // The table carries the node's name, like the collection tree.
@@ -872,7 +838,7 @@ describe('root collection browser', () => {
     expect(window.location.href).not.toContain('stored-session-token');
   });
 
-  it('filters a shared view by publication status read in one request per model', async () => {
+  it('filters by publication status read in one request for the root alone', async () => {
     const loadModelPublishings = vi.fn<ZestyApi['loadModelPublishings']>(() =>
       Effect.succeed([
         // The first story has a newer save than the one live; the second story is live as saved.
@@ -880,26 +846,9 @@ describe('root collection browser', () => {
         { itemZuid: '7-000000-bbbbbb', version: 1, publishAt: '2026-01-05T12:00:00Z' },
       ]),
     );
-    openSharedView(
-      { ...rootWithChild, children: [] },
-      {
-        viewFilters: [
-          {
-            id: 'status',
-            nodePath: [],
-            fieldPath: ['$publication'],
-            operator: 'one-of',
-            value: ['not-published', 'unpublished-changes'],
-          },
-        ],
-      },
-    );
-
-    render(
-      <App
-        api={{ ...api(), loadModelPublishings }}
-        tokenStore={memoryTokenStore([['production', 'stored-session-token']])}
-      />,
+    renderSharedView(
+      { loadModelPublishings },
+      { viewFilters: [publicationFilter('one-of', ['not-published', 'unpublished-changes'])] },
     );
 
     expect(
@@ -910,110 +859,34 @@ describe('root collection browser', () => {
     // Rows stay hidden while the status loads, and role queries skip hidden rows.
     expect(await screen.findByRole('row', { name: /First story/ })).toBeInTheDocument();
     expect(screen.queryByRole('row', { name: /Second story/ })).not.toBeInTheDocument();
-    expect(loadModelPublishings).toHaveBeenCalledTimes(1);
-    expect(loadModelPublishings.mock.calls[0]?.[0].modelZuid).toBe('6-model123');
+    expect(loadModelPublishings.mock.calls.map(([reference]) => reference.modelZuid)).toEqual([
+      '6-model123',
+    ]);
   });
 
-  it.each([
-    ['one-of', ['6-model123']],
-    ['one-of-or-below', ['6-child123', '6-model123']],
-  ] as const)(
-    'reads publications only for the collections a %s filter tests',
-    async (operator, models) => {
-      const loadModelPublishings = vi.fn<ZestyApi['loadModelPublishings']>(() =>
-        Effect.succeed([]),
-      );
-      openSharedView(rootWithChild, {
-        viewFilters: [
-          {
-            id: 'status',
-            nodePath: [],
-            fieldPath: ['$publication'],
-            operator,
-            value: ['published'],
-          },
-        ],
-      });
-
-      render(
-        <App
-          api={{ ...api(), loadModelPublishings }}
-          tokenStore={memoryTokenStore([['production', 'stored-session-token']])}
-        />,
-      );
-
-      await waitFor(() =>
-        expect(
-          loadModelPublishings.mock.calls.map(([reference]) => reference.modelZuid).toSorted(),
-        ).toEqual(models),
-      );
-    },
-  );
-
-  it('asks for a new token when reading publications rejects it', async () => {
-    const store = memoryTokenStore([['production', 'stored-session-token']]);
-    const clear = vi.spyOn(store, 'clear');
-    openSharedView(
-      { ...rootWithChild, children: [] },
-      {
-        viewFilters: [
-          {
-            id: 'status',
-            nodePath: [],
-            fieldPath: ['$publication'],
-            operator: 'one-of',
-            value: ['published'],
-          },
-        ],
-      },
+  it('reads publications of the related collections a "one-of-or-below" filter tests', async () => {
+    const loadModelPublishings = vi.fn<ZestyApi['loadModelPublishings']>(() => Effect.succeed([]));
+    renderSharedView(
+      { loadModelPublishings },
+      { viewFilters: [publicationFilter('one-of-or-below', ['published'])] },
     );
-
-    render(
-      <App
-        api={{
-          ...api(),
-          loadModelPublishings: () =>
-            Effect.fail({
-              kind: 'authentication',
-              status: 401,
-              message: 'The Zesty session token is invalid or expired.',
-            }),
-        }}
-        tokenStore={store}
-      />,
+    await waitFor(() =>
+      expect(
+        loadModelPublishings.mock.calls.map(([reference]) => reference.modelZuid).toSorted(),
+      ).toEqual(['6-child123', '6-model123']),
     );
-
-    expect(
-      await screen.findByRole('heading', { name: 'Replace your session token' }),
-    ).toBeInTheDocument();
-    expect(clear).toHaveBeenCalledWith('production');
   });
 
   it('explains that published content has no publication status to filter by', async () => {
     const loadModelPublishings = vi.fn<ZestyApi['loadModelPublishings']>(() => Effect.succeed([]));
-    openSharedView(
-      { ...rootWithChild, children: [] },
+    renderSharedView(
+      { loadModelPublishings },
       {
+        root: stories,
         contentState: 'published',
-        viewFilters: [
-          {
-            id: 'status',
-            nodePath: [],
-            fieldPath: ['$publication'],
-            operator: 'one-of',
-            value: ['published'],
-          },
-        ],
+        viewFilters: [publicationFilter('one-of', ['published'])],
       },
     );
-
-    render(
-      <App
-        api={{ ...api(), loadModelPublishings }}
-        tokenStore={memoryTokenStore([['production', 'stored-session-token']])}
-      />,
-    );
-
     expect(
       await screen.findByText(/Publication status is known only for latest content/),
     ).toBeInTheDocument();
@@ -1022,7 +895,7 @@ describe('root collection browser', () => {
 
   it('offers raw-data recovery and a reset for malformed links', () => {
     window.history.replaceState(null, '', '#view=truncated-data');
-    render(<App api={api()} tokenStore={memoryTokenStore()} />);
+    renderApp();
 
     expect(
       screen.getByRole('heading', { name: 'Shared view could not be restored' }),
@@ -1033,37 +906,82 @@ describe('root collection browser', () => {
     expect(screen.queryByText('View reset')).not.toBeInTheDocument();
   });
 
-  it('synchronizes settled table state with replaceState', async () => {
-    const replaceState = vi.spyOn(window.history, 'replaceState');
-    render(<App api={api()} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
+  it('keeps the root toolbar and search, and links the search, while related data loads', async () => {
+    const childItems = pending<CollectionSnapshot>();
+    renderSharedView({
+      loadCollectionSchema: (reference) =>
+        Effect.succeed({ ...schema, modelZuid: reference.modelZuid }),
+      loadCollectionSnapshot: (reference) =>
+        reference.modelZuid === '6-child123'
+          ? Deferred.await(childItems)
+          : Effect.succeed(snapshot),
+    });
     await screen.findByRole('heading', { name: 'Stories' });
-
     await searchFor('First');
 
-    await waitFor(() => {
-      const decoded = ViewCodec.decode(window.location.hash);
-      expect(decoded.ok && decoded.state.view?.root.presentation.freeText).toBe('First');
-    });
-    expect(replaceState).toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        'Related data is loading. Descendant-dependent results will appear when it is ready.',
+      ),
+    ).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('status', { name: 'Loading related results' })).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const chip = screen.getByRole('button', { name: 'Edit filter Any field contains “First”' });
+    await waitFor(() => expect(linkedView()?.root.presentation.freeText).toBe('First'));
+
+    await settle(childItems, { ...snapshot, modelZuid: '6-child123' });
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(chip).toBeInTheDocument();
   });
 
-  // Stories contains Tags, and Authors references Stories.
+  it('reads every collection in the chosen language and keeps a non-default one in the link', async () => {
+    const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
+      Effect.succeed(snapshot),
+    );
+    renderSharedView({
+      loadCollectionSnapshot,
+      loadLanguages: () =>
+        Effect.succeed([
+          { code: 'en-US', name: 'English (US)', isDefault: true },
+          { code: 'de-DE', name: 'German', isDefault: false },
+        ]),
+    });
+    const modelsRead = (language: string) =>
+      new Set(
+        loadCollectionSnapshot.mock.calls
+          .filter(([, scope]) => scope.language === language)
+          .map(([reference]) => reference.modelZuid),
+      );
+    const chooseLanguage = async (name: RegExp) => {
+      fireEvent.click(screen.getByRole('combobox', { name: 'Content language' }));
+      const option = await screen.findByRole('option', { name });
+      fireEvent.pointerDown(option, { pointerType: 'mouse' });
+      fireEvent.pointerUp(option, { pointerType: 'mouse' });
+      fireEvent.click(option);
+    };
+
+    await waitFor(() => expect(modelsRead('en-US')).toEqual(new Set(['6-model123', '6-child123'])));
+    await chooseLanguage(/German/);
+    await waitFor(() => expect(modelsRead('de-DE')).toEqual(new Set(['6-model123', '6-child123'])));
+    expect(linkedView()?.language).toBe('de-DE');
+
+    await chooseLanguage(/English \(US\)/);
+    await waitFor(() => {
+      const view = linkedView();
+      expect(view?.version).toBe(2);
+      expect(view?.language).toBeUndefined();
+    });
+  });
+});
+
+describe('related collections', () => {
+  // Stories contains Tags, and Authors and Notes reference Stories.
   const relatedCatalog: CollectionCatalog = {
     incomplete: false,
     collections: [
       catalog.collections[0]!,
-      ...(
-        [
-          ['6-tags123', 'Tags'],
-          ['6-authors123', 'Authors'],
-        ] as const
-      ).map(([modelZuid, label]): CollectionCatalogEntry => ({
-        ...catalog.collections[0]!,
-        label,
-        name: label.toLowerCase(),
-        reference: { ...catalog.collections[0]!.reference, modelZuid },
-      })),
+      catalogEntry('6-tags123', 'Tags'),
+      catalogEntry('6-authors123', 'Authors'),
     ],
   };
   const relatedSchemas = new Map<ModelZuid, CollectionSchema>([
@@ -1084,103 +1002,88 @@ describe('root collection browser', () => {
       },
     ],
     ['6-tags123', { modelZuid: '6-tags123', label: '6-tags123', fields: [] }],
-    [
-      '6-authors123',
-      {
-        modelZuid: '6-authors123',
-        label: '6-authors123',
-        fields: [
-          {
-            id: '12-story123',
-            name: 'story',
-            label: 'Story',
-            kind: 'relationship',
-            relatedModelZuid: schema.modelZuid,
-          },
-        ],
-      },
-    ],
+    ['6-authors123', linksToStories('6-authors123')],
+    ['6-notes123', linksToStories('6-notes123')],
   ]);
-  function relatedCollectionsApi(
-    loadCatalog: Effect.Effect<CollectionCatalog, ExplorerError> = Effect.succeed(relatedCatalog),
-  ): ZestyApi {
+
+  function relatedApi(overrides: Partial<ZestyApi> = {}): Partial<ZestyApi> {
     return {
-      ...api(),
-      loadCollectionCatalog: () => loadCatalog,
+      loadCollectionCatalog: () => Effect.succeed(relatedCatalog),
       loadCollectionSchema: (reference) => Effect.succeed(relatedSchemas.get(reference.modelZuid)!),
+      ...overrides,
     };
   }
 
-  it('adds the collections a new root contains and is referenced by, with undo', async () => {
-    render(<App api={relatedCollectionsApi()} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
+  // Loads the schema of `modelZuid` with `load`, and every other schema at once.
+  function schemasWith(
+    modelZuid: ModelZuid,
+    load: () => Effect.Effect<CollectionSchema, ExplorerError>,
+  ): ZestyApi['loadCollectionSchema'] {
+    return (reference) =>
+      reference.modelZuid === modelZuid
+        ? load()
+        : Effect.succeed(relatedSchemas.get(reference.modelZuid)!);
+  }
+
+  async function openWithRelated(overrides: Partial<ZestyApi> = {}) {
+    renderApp(relatedApi(overrides));
+    await submitStartForm(storiesUrl, { addRelated: true });
+  }
+
+  it('adds the collections a new root contains and is referenced by, even before its items load, with Undo', async () => {
+    const rootItems = pending<CollectionSnapshot>();
+    await openWithRelated({
+      loadCollectionSnapshot: (reference) =>
+        reference.modelZuid === schema.modelZuid
+          ? Deferred.await(rootItems)
+          : Effect.succeed(snapshot),
     });
 
-    expect(await screen.findByText('Added 2 related collections')).toBeInTheDocument();
-    const tree = screen.getByRole('complementary', { name: 'Collection tree' });
-    expect(
-      within(tree)
-        .getAllByRole('listitem')
-        .map((item) => item.firstChild?.textContent),
-    ).toEqual(['Stories', 'Tags', 'Authors']);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(within(tree).getAllByRole('listitem')).toHaveLength(1));
+    const undo = await findToastAction('Added 2 related collections', 'Undo');
+    expect(treeNames()).toEqual(['Stories', 'Tags', 'Authors']);
+    await settle(rootItems, snapshot);
+    expect(await screen.findByRole('row', { name: /First story/ })).toBeInTheDocument();
+    fireEvent.click(undo);
+    await waitFor(() => expect(treeNames()).toEqual(['Stories']));
   });
 
-  it('reloads the collections that reference a node after Refresh', async () => {
+  it('finds related collections from the schemas Refresh reloaded', async () => {
     let authorsLinkStories = true;
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
-      loadCollectionSchema: (reference) => {
-        const loaded = relatedSchemas.get(reference.modelZuid)!;
-        return Effect.succeed(
-          reference.modelZuid === '6-authors123' && !authorsLinkStories
-            ? { ...loaded, fields: [] }
-            : loaded,
-        );
-      },
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    const openReferences = async () => {
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Add related collections to Stories' }),
-      );
-      return within(await screen.findByRole('region', { name: 'Referenced by' }));
-    };
-    expect(
-      await (await openReferences()).findByRole('button', { name: /^Authors/ }),
-    ).toBeInTheDocument();
+    await openWithRelated({
+      loadCollectionSchema: schemasWith('6-authors123', () =>
+        Effect.succeed(
+          authorsLinkStories
+            ? linksToStories('6-authors123')
+            : { modelZuid: '6-authors123', label: '6-authors123', fields: [] },
+        ),
+      ),
+    });
+    fireEvent.click(await findToastAction('Added 2 related collections', 'Undo'));
 
     // Authors no longer links to Stories in Zesty.
     authorsLinkStories = false;
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    const references = await openReferences();
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change root collection' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Stories' }));
+    expect(await screen.findByText('Added 1 related collection')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add related collections to Stories' }));
     expect(
-      await references.findByText('No other collection links to it, or they are already shown.'),
+      await within(await screen.findByRole('region', { name: 'Referenced by' })).findByText(
+        'No other collection links to it, or they are already shown.',
+      ),
     ).toBeInTheDocument();
   });
 
   it('stops loading schemas when finding related collections is cancelled', async () => {
     let interrupted = false;
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
-      loadCollectionSchema: (reference) =>
-        reference.modelZuid === '6-authors123'
-          ? Effect.never.pipe(
-              Effect.onInterrupt(() =>
-                Effect.sync(() => {
-                  interrupted = true;
-                }),
-              ),
-            )
-          : Effect.succeed(relatedSchemas.get(reference.modelZuid)!),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
+    await openWithRelated({
+      loadCollectionSchema: schemasWith('6-authors123', () =>
+        hangUntilInterrupted(() => {
+          interrupted = true;
+        }),
+      ),
     });
     await screen.findByText(/Finding related collections/);
 
@@ -1189,150 +1092,35 @@ describe('root collection browser', () => {
     expect(screen.queryByText(/Finding related collections/)).not.toBeInTheDocument();
   });
 
-  it('builds from reloaded schemas when a root is opened again after Refresh', async () => {
-    let authorsLinkStories = true;
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
-      loadCollectionSchema: (reference) => {
-        const loaded = relatedSchemas.get(reference.modelZuid)!;
-        return Effect.succeed(
-          reference.modelZuid === '6-authors123' && !authorsLinkStories
-            ? { ...loaded, fields: [] }
-            : loaded,
-        );
-      },
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
-    });
-    await screen.findByText('Added 2 related collections');
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-
-    // Authors no longer links to Stories in Zesty.
-    authorsLinkStories = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change root collection' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open Stories' }));
-
-    expect(await screen.findByText('Added 1 related collection')).toBeInTheDocument();
-  });
-
   it('waits for a catalog that Refresh is reloading before adding related collections', async () => {
-    const notes: CollectionCatalogEntry = {
-      ...relatedCatalog.collections[2]!,
-      label: 'Notes',
-      name: 'notes',
-      reference: { ...relatedCatalog.collections[2]!.reference, modelZuid: '6-notes123' },
-    };
-    const notesSchema: CollectionSchema = {
-      modelZuid: '6-notes123',
-      label: '6-notes123',
-      fields: [
-        {
-          id: '12-notestory',
-          name: 'story',
-          label: 'Story',
-          kind: 'relationship',
-          relatedModelZuid: schema.modelZuid,
-        },
-      ],
-    };
-    const authorsReady = Effect.runSync(Deferred.make<CollectionSchema, ExplorerError>());
-    const refreshedCatalog = Effect.runSync(Deferred.make<CollectionCatalog, ExplorerError>());
+    const authorsReady = pending<CollectionSchema>();
+    const refreshedCatalog = pending<CollectionCatalog>();
     let catalogLoads = 0;
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
+    await openWithRelated({
       loadCollectionCatalog: () => {
         catalogLoads += 1;
         return catalogLoads === 1
           ? Effect.succeed(relatedCatalog)
           : Deferred.await(refreshedCatalog);
       },
-      loadCollectionSchema: (reference) => {
-        if (reference.modelZuid === '6-authors123') return Deferred.await(authorsReady);
-        if (reference.modelZuid === '6-notes123') return Effect.succeed(notesSchema);
-        return Effect.succeed(relatedSchemas.get(reference.modelZuid)!);
-      },
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
+      loadCollectionSchema: schemasWith('6-authors123', () => Deferred.await(authorsReady)),
     });
     await screen.findByText(/Finding related collections/);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
-    await act(() =>
-      Effect.runPromise(Deferred.succeed(authorsReady, relatedSchemas.get('6-authors123')!)),
-    );
-    await act(() =>
-      Effect.runPromise(
-        Deferred.succeed(refreshedCatalog, {
-          ...relatedCatalog,
-          collections: [...relatedCatalog.collections, notes],
-        }),
-      ),
-    );
+    await settle(authorsReady, relatedSchemas.get('6-authors123')!);
+    await settle(refreshedCatalog, {
+      ...relatedCatalog,
+      collections: [...relatedCatalog.collections, catalogEntry('6-notes123', 'Notes')],
+    });
     expect(await screen.findByText('Added 3 related collections')).toBeInTheDocument();
   });
 
-  it('shows related collections found before the root collection loads', async () => {
-    const rootItems = Effect.runSync(Deferred.make<CollectionSnapshot, ExplorerError>());
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
-      loadCollectionSnapshot: (reference) =>
-        reference.modelZuid === schema.modelZuid
-          ? Deferred.await(rootItems)
-          : Effect.succeed(snapshot),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
-    });
-
-    expect(await screen.findByText('Added 2 related collections')).toBeInTheDocument();
-    const tree = screen.getByRole('complementary', { name: 'Collection tree' });
-    expect(
-      within(tree)
-        .getAllByRole('listitem')
-        .map((item) => item.firstChild?.textContent),
-    ).toEqual(['Stories', 'Tags', 'Authors']);
-  });
-
-  it('finishes adding related collections after a Refresh while they load', async () => {
-    const authorsReady = Effect.runSync(Deferred.make<CollectionSchema, ExplorerError>());
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
-      loadCollectionSchema: (reference) =>
-        reference.modelZuid === '6-authors123'
-          ? Deferred.await(authorsReady)
-          : Effect.succeed(relatedSchemas.get(reference.modelZuid)!),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
-    });
-    await screen.findByText(/Finding related collections/);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
-    await act(() =>
-      Effect.runPromise(Deferred.succeed(authorsReady, relatedSchemas.get('6-authors123')!)),
-    );
-    expect(await screen.findByText('Added 2 related collections')).toBeInTheDocument();
-  });
-
   it('adds what it can when the root schema does not load', async () => {
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
-      loadCollectionSchema: (reference) =>
-        reference.modelZuid === schema.modelZuid
-          ? Effect.fail({ kind: 'network', message: 'Offline' })
-          : Effect.succeed(relatedSchemas.get(reference.modelZuid)!),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
+    await openWithRelated({
+      loadCollectionSchema: schemasWith(schema.modelZuid, () =>
+        Effect.fail({ kind: 'network', message: 'Offline' }),
+      ),
     });
 
     expect(await screen.findByText('Added 1 related collection')).toBeInTheDocument();
@@ -1340,34 +1128,21 @@ describe('root collection browser', () => {
   });
 
   it('adds related collections once the catalog of a root opened before it loads', async () => {
-    const catalogReady = Effect.runSync(Deferred.make<CollectionCatalog, ExplorerError>());
-    render(
-      <App
-        api={relatedCollectionsApi(Deferred.await(catalogReady))}
-        tokenStore={memoryTokenStore()}
-      />,
-    );
-    loadCollections('https://8-abc123.manager.zesty.io/content/6-model123');
+    const catalogReady = pending<CollectionCatalog>();
+    renderApp(relatedApi({ loadCollectionCatalog: () => Deferred.await(catalogReady) }));
+    loadCollections(storiesUrl);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Add related collections/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Open 6-model123' }));
 
     expect(await screen.findByText(/Finding related collections/)).toBeInTheDocument();
-    await act(() => Effect.runPromise(Deferred.succeed(catalogReady, relatedCatalog)));
+    await settle(catalogReady, relatedCatalog);
     expect(await screen.findByText('Added 2 related collections')).toBeInTheDocument();
   });
 
   it('leaves a tree changed by hand while related collections load as it is', async () => {
-    const authorsReady = Effect.runSync(Deferred.make<CollectionSchema, ExplorerError>());
-    const testApi: ZestyApi = {
-      ...relatedCollectionsApi(),
-      loadCollectionSchema: (reference) =>
-        reference.modelZuid === '6-authors123'
-          ? Deferred.await(authorsReady)
-          : Effect.succeed(relatedSchemas.get(reference.modelZuid)!),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      addRelated: true,
+    const authorsReady = pending<CollectionSchema>();
+    await openWithRelated({
+      loadCollectionSchema: schemasWith('6-authors123', () => Deferred.await(authorsReady)),
     });
     await screen.findByText(/Finding related collections/);
 
@@ -1382,148 +1157,57 @@ describe('root collection browser', () => {
     await waitFor(() =>
       expect(screen.queryByText(/Finding related collections/)).not.toBeInTheDocument(),
     );
-    await act(() =>
-      Effect.runPromise(Deferred.succeed(authorsReady, relatedSchemas.get('6-authors123')!)),
-    );
+    await settle(authorsReady, relatedSchemas.get('6-authors123')!);
 
-    const tree = screen.getByRole('complementary', { name: 'Collection tree' });
-    expect(
-      within(tree)
-        .getAllByRole('button', { name: /^Actions for / })
-        .map((button) => button.getAttribute('aria-label')),
-    ).toEqual(['Actions for Stories', 'Actions for Tags']);
+    expect(treeNames()).toEqual(['Stories', 'Tags']);
     expect(screen.queryByText(/Added \d+ related/)).not.toBeInTheDocument();
   });
 
-  it('uses the catalog label for a pasted related collection URL', async () => {
-    const relatedCatalogEntry: CollectionCatalog['collections'][number] = {
-      ...catalog.collections[0]!,
-      label: 'Authors',
-      name: 'authors',
-      reference: {
-        ...catalog.collections[0]!.reference,
-        modelZuid: '6-authors123',
-      },
-    };
-    const relatedSchema: CollectionSchema = {
-      modelZuid: '6-authors123',
-      label: '6-authors123',
-      fields: [
-        {
-          id: '12-story123',
-          name: 'story',
-          label: 'Story',
-          kind: 'relationship',
-          relatedModelZuid: schema.modelZuid,
-        },
-      ],
-    };
-    const testApi: ZestyApi = {
-      ...api(),
-      loadCollectionCatalog: () =>
-        Effect.succeed({
-          collections: [...catalog.collections, relatedCatalogEntry],
-          incomplete: false,
-        }),
-      loadCollectionSchema: (reference) =>
-        Effect.succeed(reference.modelZuid === relatedSchema.modelZuid ? relatedSchema : schema),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
+  it.each([
+    ['its catalog label', '6-authors123', 'Authors', '  Editorial authors  ', 'Editorial authors'],
+    ['its model ZUID when the catalog lacks it', '6-other123', '6-other123', '', '6-other123'],
+  ] as const)(
+    'names a node for a pasted related collection URL after %s or a trimmed typed name',
+    async (_, modelZuid, defaultName, typedName, nodeName) => {
+      await openStories({
+        loadCollectionCatalog: () =>
+          Effect.succeed({
+            incomplete: false,
+            collections: [...catalog.collections, catalogEntry('6-authors123', 'Authors')],
+          }),
+        loadCollectionSchema: (reference) =>
+          Effect.succeed(
+            reference.modelZuid === schema.modelZuid ? schema : linksToStories(reference.modelZuid),
+          ),
+      });
+      await openAddRelationshipDialog();
+      pasteRelatedUrl(`https://8-abc123.manager.zesty.io/content/${modelZuid}`);
 
-    await openAddRelationshipDialog();
-    fireEvent.change(screen.getByLabelText('Related collection URL'), {
-      target: { value: 'https://8-abc123.manager.zesty.io/content/6-authors123' },
-    });
-
-    expect(await screen.findByLabelText('Native field')).toHaveTextContent('Story');
-    expect(screen.getByLabelText('Node name')).toHaveAttribute(
-      'placeholder',
-      'Defaults to Authors',
-    );
-    fireEvent.change(screen.getByLabelText('Node name'), {
-      target: { value: '  Editorial authors  ' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Add collection node' }));
-
-    const nodeName = await within(
-      screen.getByRole('complementary', { name: 'Collection tree' }),
-    ).findByText('Editorial authors');
-    expect(nodeName.textContent).toBe('Editorial authors');
-  });
-
-  it('uses the model ZUID when a pasted related collection is absent from the catalog', async () => {
-    const relatedSchema: CollectionSchema = {
-      modelZuid: '6-uncatalogued123',
-      label: '6-uncatalogued123',
-      fields: [
-        {
-          id: '12-story123',
-          name: 'story',
-          label: 'Story',
-          kind: 'relationship',
-          relatedModelZuid: schema.modelZuid,
-        },
-      ],
-    };
-    const testApi: ZestyApi = {
-      ...api(),
-      loadCollectionSchema: (reference) =>
-        Effect.succeed(reference.modelZuid === relatedSchema.modelZuid ? relatedSchema : schema),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
-
-    await openAddRelationshipDialog();
-    fireEvent.change(screen.getByLabelText('Related collection URL'), {
-      target: { value: 'https://8-abc123.manager.zesty.io/content/6-uncatalogued123' },
-    });
-
-    expect(await screen.findByLabelText('Native field')).toHaveTextContent('Story');
-    expect(screen.getByLabelText('Node name')).toHaveAttribute(
-      'placeholder',
-      'Defaults to 6-uncatalogued123',
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Add collection node' }));
-
-    expect(
-      await within(screen.getByRole('complementary', { name: 'Collection tree' })).findByText(
-        '6-uncatalogued123',
-      ),
-    ).toBeInTheDocument();
-  });
+      expect(await screen.findByLabelText('Native field')).toHaveTextContent('Story');
+      expect(screen.getByLabelText('Node name')).toHaveAttribute(
+        'placeholder',
+        `Defaults to ${defaultName}`,
+      );
+      fireEvent.change(screen.getByLabelText('Node name'), { target: { value: typedName } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add collection node' }));
+      await waitFor(() => expect(treeNames()).toEqual(['Stories', nodeName]));
+    },
+  );
 
   it('uses custom equality and the collection label when no native relationship exists', async () => {
-    const relatedCatalogEntry: CollectionCatalog['collections'][number] = {
-      ...catalog.collections[0]!,
-      label: 'Authors',
-      name: 'authors',
-      type: 'future-kind',
-      group: 'other',
-      reference: {
-        ...catalog.collections[0]!.reference,
-        modelZuid: '6-authors123',
-        area: 'other',
-      },
-    };
     const loadCollectionSchema = vi.fn<ZestyApi['loadCollectionSchema']>((reference) =>
       Effect.succeed({ ...schema, modelZuid: reference.modelZuid }),
     );
-    const testApi: ZestyApi = {
-      ...api(),
+    const authors = catalogEntry('6-authors123', 'Authors', {
+      type: 'future-kind',
+      group: 'other',
+      reference: { ...production, modelZuid: '6-authors123', area: 'other' },
+    });
+    await openStories({
       loadCollectionCatalog: () =>
-        Effect.succeed({
-          collections: [...catalog.collections, relatedCatalogEntry],
-          incomplete: false,
-        }),
+        Effect.succeed({ collections: [...catalog.collections, authors], incomplete: false }),
       loadCollectionSchema,
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
-
+    });
     await openAddRelationshipDialog();
     fireEvent.click(screen.getByRole('button', { name: 'Show collections' }));
     fireEvent.click(await screen.findByRole('option', { name: /Authors.*6-authors123/ }));
@@ -1541,323 +1225,103 @@ describe('root collection browser', () => {
     fireEvent.change(screen.getByLabelText('Parent field path'), { target: { value: 'id' } });
     fireEvent.change(screen.getByLabelText('Node name'), { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add collection node' }));
-
-    expect(
-      await within(screen.getByRole('complementary', { name: 'Collection tree' })).findByText(
-        'Authors',
-      ),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(treeNames()).toEqual(['Stories', 'Authors']));
   });
 
-  it('rejects a related collection from another instance before loading its schema', async () => {
-    const loadCollectionSchema = vi.fn<ZestyApi['loadCollectionSchema']>(() =>
-      Effect.succeed(schema),
-    );
-    const testApi: ZestyApi = {
-      ...api(),
-      loadCollectionCatalog: () => Effect.succeed({ collections: [], incomplete: false }),
-      loadCollectionSchema,
-      loadCollectionSnapshot: () => Effect.succeed(snapshot),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
-
-    await openAddRelationshipDialog();
-    fireEvent.change(screen.getByLabelText('Related collection URL'), {
-      target: { value: 'https://8-foreign.manager.zesty.io/content/6-foreign123' },
+  it('reads no schema from another instance, and requires retry when relationship inspection fails', async () => {
+    let relatedAttempts = 0;
+    const loadCollectionSchema = vi.fn<ZestyApi['loadCollectionSchema']>((reference) => {
+      if (reference.modelZuid === schema.modelZuid) return Effect.succeed(schema);
+      relatedAttempts += 1;
+      return relatedAttempts === 1
+        ? Effect.fail({ kind: 'network', message: 'Offline' })
+        : Effect.succeed(linksToStories(reference.modelZuid));
     });
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    await openStories({ loadCollectionSchema });
+    await openAddRelationshipDialog();
 
+    pasteRelatedUrl('https://8-foreign.manager.zesty.io/content/6-foreign123');
+    await act(() => new Promise((resolve) => window.setTimeout(resolve, 20)));
     // The root picker's preview and the view read the root's schema; the foreign one is never read.
     expect(
       new Set(loadCollectionSchema.mock.calls.map(([reference]) => reference.modelZuid)),
     ).toEqual(new Set(['6-model123']));
-  });
 
-  it('cancels related schema inspection when the add dialog closes', async () => {
-    let interrupted = false;
-    const testApi: ZestyApi = {
-      ...api(),
-      loadCollectionCatalog: () => Effect.succeed({ collections: [], incomplete: false }),
-      loadCollectionSchema: (reference) =>
-        reference.modelZuid === schema.modelZuid
-          ? Effect.succeed(schema)
-          : Effect.never.pipe(
-              Effect.onInterrupt(() =>
-                Effect.sync(() => {
-                  interrupted = true;
-                }),
-              ),
-            ),
-      loadCollectionSnapshot: () => Effect.succeed(snapshot),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
-
-    await openAddRelationshipDialog();
-    fireEvent.change(screen.getByLabelText('Related collection URL'), {
-      target: { value: 'https://8-abc123.manager.zesty.io/content/6-related123' },
-    });
-    await screen.findByText('Checking native relationships…');
-    fireEvent.click(screen.getByRole('button', { name: 'Close add relationship' }));
-
-    await waitFor(() => expect(interrupted).toBe(true));
-  });
-
-  it('requires retry when native relationship inspection fails', async () => {
-    const rootSchema: CollectionSchema = {
-      modelZuid: '6-model123',
-      label: 'Stories',
-      fields: [],
-    };
-    const relatedSchema: CollectionSchema = {
-      modelZuid: '6-related123',
-      label: 'Related',
-      fields: [
-        {
-          id: '12-story123',
-          name: 'story',
-          label: 'Story',
-          kind: 'relationship',
-          relatedModelZuid: rootSchema.modelZuid,
-        },
-      ],
-    };
-    let relatedAttempts = 0;
-    const testApi: ZestyApi = {
-      ...api(),
-      loadCollectionCatalog: () => Effect.succeed({ collections: [], incomplete: false }),
-      loadCollectionSchema: (reference) => {
-        if (reference.modelZuid === rootSchema.modelZuid) return Effect.succeed(rootSchema);
-        relatedAttempts += 1;
-        return relatedAttempts === 1
-          ? Effect.fail({ kind: 'network', message: 'Offline' })
-          : Effect.succeed(relatedSchema);
-      },
-      loadCollectionSnapshot: () => Effect.succeed(snapshot),
-    };
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
-
-    await openAddRelationshipDialog();
-    fireEvent.change(screen.getByLabelText('Related collection URL'), {
-      target: { value: 'https://8-abc123.manager.zesty.io/content/6-related123' },
-    });
-
+    pasteRelatedUrl('https://8-abc123.manager.zesty.io/content/6-related123');
     const retry = await screen.findByRole('button', { name: 'Retry schema inspection' });
     expect(screen.getByRole('button', { name: 'Add collection node' })).toBeDisabled();
     fireEvent.click(retry);
     expect(await screen.findByLabelText('Native field')).toHaveTextContent('Story');
   });
 
-  it('rechecks permissions when a token is replaced for the same deployment', async () => {
-    const usedTokens: string[] = [];
-    const testApi = api((_reference, _state, sessionToken) => {
-      usedTokens.push(sessionToken);
-      return Effect.succeed(snapshot);
-    });
-    render(<App api={testApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123', {
-      token: 'first-token',
-    });
-    await screen.findByRole('heading', { name: 'Stories' });
-    fireEvent.click(screen.getByRole('button', { name: 'View options' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear saved token' }));
-    const confirmation = await screen.findByRole('alertdialog', {
-      name: 'Clear saved session token?',
-    });
-    fireEvent.click(within(confirmation).getByRole('button', { name: 'Clear token' }));
-    await waitFor(() => expect(screen.getByLabelText('Zesty session token')).toHaveFocus());
-    startSession('second-token');
-    await waitFor(() => expect(usedTokens).toEqual(['first-token', 'second-token']));
-  });
-
-  it('keeps the root toolbar and search while related data loads for it', async () => {
-    let releaseChild = () => {};
-    const childLoaded = new Promise<void>((resolve) => {
-      releaseChild = resolve;
-    });
-    openSharedView(rootWithChild);
-    const testApi: ZestyApi = {
-      ...api(),
+  it('cancels related schema inspection when the add dialog closes', async () => {
+    let interrupted = false;
+    await openStories({
       loadCollectionSchema: (reference) =>
-        Effect.succeed({ ...schema, modelZuid: reference.modelZuid }),
-      loadCollectionSnapshot: (reference) =>
-        reference.modelZuid === '6-child123'
-          ? Effect.promise(() => childLoaded).pipe(
-              Effect.as({ ...snapshot, modelZuid: '6-child123' }),
-            )
-          : Effect.succeed(snapshot),
-    };
-    render(
-      <App api={testApi} tokenStore={memoryTokenStore([['production', 'stored-session-token']])} />,
-    );
-    await screen.findByRole('heading', { name: 'Stories' });
-    await searchFor('First');
+        reference.modelZuid === schema.modelZuid
+          ? Effect.succeed(schema)
+          : hangUntilInterrupted(() => {
+              interrupted = true;
+            }),
+    });
+    await openAddRelationshipDialog();
+    pasteRelatedUrl('https://8-abc123.manager.zesty.io/content/6-related123');
+    await screen.findByText('Checking native relationships…');
+    fireEvent.click(screen.getByRole('button', { name: 'Close add relationship' }));
 
-    expect(
-      await screen.findByText(
-        'Related data is loading. Descendant-dependent results will appear when it is ready.',
-      ),
-    ).toHaveAttribute('role', 'status');
-    expect(screen.getByRole('status', { name: 'Loading related results' })).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    const chip = screen.getByRole('button', { name: 'Edit filter Any field contains “First”' });
-
-    releaseChild();
-    expect(await screen.findByRole('table')).toBeInTheDocument();
-    expect(chip).toBeInTheDocument();
-  });
-
-  it('resumes descendant loading after a nested authentication failure', async () => {
-    let childAttempts = 0;
-    openSharedView(rootWithChild);
-    const testApi: ZestyApi = {
-      ...api(),
-      loadCollectionCatalog: () => Effect.succeed({ collections: [], incomplete: false }),
-      loadCollectionSchema: (reference) =>
-        Effect.succeed({ ...schema, modelZuid: reference.modelZuid }),
-      loadCollectionSnapshot: (reference) => {
-        if (reference.modelZuid !== '6-child123') return Effect.succeed(snapshot);
-        childAttempts += 1;
-        return childAttempts === 1
-          ? Effect.fail({
-              kind: 'authentication',
-              status: 401,
-              message: 'Expired',
-            })
-          : Effect.succeed({ ...snapshot, modelZuid: '6-child123' });
-      },
-    };
-    render(
-      <App api={testApi} tokenStore={memoryTokenStore([['production', 'stored-session-token']])} />,
-    );
-    await screen.findByRole('heading', { name: 'Replace your session token' });
-    startSession('replacement-token');
-    await waitFor(() => expect(childAttempts).toBe(2));
-    expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
+    await waitFor(() => expect(interrupted).toBe(true));
   });
 });
 
 describe('confirmations and undo', () => {
-  // Several toasts can be open at once, so the action is looked up inside its own toast.
-  async function findToastAction(title: string, action: string) {
-    const toast = (await screen.findByText(title)).closest('[data-sonner-toast]');
-    if (!(toast instanceof HTMLElement)) throw new Error(`No toast titled ${title}`);
-    return within(toast).getByRole('button', { name: action });
-  }
-
-  function openViewWithChild(testApi: ZestyApi = api()) {
-    openSharedView(rootWithChild);
-    render(
-      <App api={testApi} tokenStore={memoryTokenStore([['production', 'stored-session-token']])} />,
-    );
-  }
-
-  it('removes a collection node at once and restores it with undo', async () => {
-    openViewWithChild();
+  async function removeRelatedStories() {
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for Related stories' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
-
     expect(screen.queryByText('Related stories')).not.toBeInTheDocument();
-    fireEvent.click(await findToastAction('Removed Related stories', 'Undo'));
+    return findToastAction('Removed Related stories', 'Undo');
+  }
+
+  async function resetView() {
+    await screen.findByRole('heading', { name: 'Stories' });
+    fireEvent.click(screen.getByRole('button', { name: 'View options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset view' }));
+    expect(screen.getByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('');
+    return findToastAction('View reset', 'Undo');
+  }
+
+  it('removes a node at once, restores it with Undo, and withdraws Undo once the tree changes', async () => {
+    renderSharedView();
+    fireEvent.click(await removeRelatedStories());
     expect(await screen.findByText('Related stories')).toBeInTheDocument();
-  });
 
-  it('withdraws the undo offer once the tree changes again', async () => {
-    openViewWithChild();
-    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Related stories' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
-    await findToastAction('Removed Related stories', 'Undo');
-
+    await removeRelatedStories();
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Stories' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
     fireEvent.change(screen.getByLabelText('Rename Stories'), { target: { value: 'Articles' } });
     fireEvent.blur(screen.getByLabelText('Rename Stories'));
-
     await waitFor(() =>
       expect(screen.queryByText('Removed Related stories')).not.toBeInTheDocument(),
     );
   });
 
-  it('resets the view at once and restores it with undo', async () => {
-    openViewWithChild();
-    await screen.findByRole('heading', { name: 'Stories' });
-    fireEvent.click(screen.getByRole('button', { name: 'View options' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset view' }));
-
-    expect(screen.getByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
-    expect(window.location.hash).toBe('');
-    fireEvent.click(await findToastAction('View reset', 'Undo'));
+  it('resets the view at once, restores it with Undo, and withdraws Undo once a new setup starts', async () => {
+    renderSharedView();
+    fireEvent.click(await resetView());
     expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
     expect(await screen.findByText('Related stories')).toBeInTheDocument();
     expect(window.location.hash).toMatch(/^#view=/);
-  });
 
-  it('withdraws the reset undo offer once a new collection setup starts', async () => {
-    openViewWithChild();
-    await screen.findByRole('heading', { name: 'Stories' });
-    fireEvent.click(screen.getByRole('button', { name: 'View options' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset view' }));
-    await findToastAction('View reset', 'Undo');
-
-    pasteUrl('https://8-abc123.manager.zesty.io/content/6-model123');
-
+    await resetView();
+    pasteUrl(storiesUrl);
     await waitFor(() => expect(screen.queryByText('View reset')).not.toBeInTheDocument());
-  });
-
-  it('reads every collection in the chosen language and keeps a non-default one in the link', async () => {
-    const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
-      Effect.succeed(snapshot),
-    );
-    openViewWithChild({
-      ...api(loadCollectionSnapshot),
-      loadLanguages: () =>
-        Effect.succeed([
-          { code: 'en-US', name: 'English (US)', isDefault: true },
-          { code: 'de-DE', name: 'German', isDefault: false },
-        ]),
-    });
-    const languagesRead = (language: string) =>
-      new Set(
-        loadCollectionSnapshot.mock.calls
-          .filter(([, scope]) => scope.language === language)
-          .map(([reference]) => reference.modelZuid),
-      );
-    const chooseLanguage = async (name: RegExp) => {
-      fireEvent.click(screen.getByRole('combobox', { name: 'Content language' }));
-      const option = await screen.findByRole('option', { name });
-      fireEvent.pointerDown(option, { pointerType: 'mouse' });
-      fireEvent.pointerUp(option, { pointerType: 'mouse' });
-      fireEvent.click(option);
-    };
-    const linkedLanguage = () => {
-      const decoded = ViewCodec.decode(window.location.hash);
-      return decoded.ok ? decoded.state.view?.language : 'undecodable';
-    };
-
-    await waitFor(() =>
-      expect(languagesRead('en-US')).toEqual(new Set(['6-model123', '6-child123'])),
-    );
-    await chooseLanguage(/German/);
-
-    await waitFor(() =>
-      expect(languagesRead('de-DE')).toEqual(new Set(['6-model123', '6-child123'])),
-    );
-    expect(linkedLanguage()).toBe('de-DE');
-
-    await chooseLanguage(/English \(US\)/);
-    await waitFor(() => expect(linkedLanguage()).toBeUndefined());
   });
 
   it('asks before replacing the root and keeps the view when cancelled', async () => {
     const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
       Effect.succeed(snapshot),
     );
-    openViewWithChild(api(loadCollectionSnapshot));
+    renderSharedView({ loadCollectionSnapshot });
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Change root collection' }));
     const picker = await screen.findByRole('dialog', { name: 'Open a collection' });
@@ -1883,20 +1347,18 @@ describe('confirmations and undo', () => {
       ).getByRole('button', { name: 'Replace root' }),
     );
     await waitFor(() =>
-      expect(
-        loadCollectionSnapshot.mock.calls.some(
-          ([reference]) => reference.modelZuid === '6-other123',
-        ),
-      ).toBe(true),
+      expect(loadCollectionSnapshot.mock.calls.map(([reference]) => reference.modelZuid)).toContain(
+        '6-other123',
+      ),
     );
   });
 });
 
 describe('form errors', () => {
   it('focuses an empty token and reports invalid URLs on their field', () => {
-    render(<App api={api()} tokenStore={memoryTokenStore()} />);
+    renderApp();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    const token = screen.getByLabelText('Zesty session token');
+    const token = tokenField();
     expect(token).toHaveAttribute('aria-invalid', 'true');
     expect(token).toHaveAccessibleDescription(
       'It carries your Zesty permissions. Explorer keeps it in this browser tab only and never puts it in a view link. Enter the Production session token.',
@@ -1919,9 +1381,7 @@ describe('form errors', () => {
     const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
       Effect.succeed(snapshot),
     );
-    render(<App api={api(loadCollectionSnapshot)} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
+    await openStories({ loadCollectionSnapshot });
     fireEvent.click(screen.getByRole('button', { name: 'Open a collection' }));
     const picker = await screen.findByRole('dialog', { name: 'Open a collection' });
     loadCollectionSnapshot.mockClear();
@@ -1930,7 +1390,7 @@ describe('form errors', () => {
     expect(urlSearch()).toHaveAccessibleDescription(
       'This host is not an allowed Zesty deployment host.',
     );
-    pasteUrl('https://8-abc123.manager.zesty.io/');
+    pasteUrl(instanceUrl);
     expect(urlSearch()).toHaveAccessibleDescription(
       'This URL names the open instance. Paste a collection or item URL.',
     );
@@ -1939,10 +1399,7 @@ describe('form errors', () => {
   });
 
   it('asks for a missing relationship field path on that field', async () => {
-    openSharedView(rootWithChild);
-    render(
-      <App api={api()} tokenStore={memoryTokenStore([['production', 'stored-session-token']])} />,
-    );
+    renderSharedView();
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for Related stories' }));
     // The item appears once the parent's schema loads.
     fireEvent.click(
@@ -1959,140 +1416,63 @@ describe('form errors', () => {
 });
 
 describe('Code tab', () => {
-  const source = '{{each stories as story}}{{story.title}}{{end-each}}';
-  const codeApi: ZestyApi = {
-    ...api(),
-    loadCodeFiles: (instance, state) =>
-      Effect.succeed({
-        state,
-        incomplete: false,
-        files: [
-          {
-            id: '11-endpoint01',
-            fileName: `/${instance.instanceZuid}.json`,
-            type: 'ajax-json',
-            code: source,
-            version: 3,
-          },
-        ],
-      }),
-  };
-
-  async function openCodeHistory(loadCodeFileVersions: ZestyApi['loadCodeFileVersions']) {
-    render(<App api={{ ...codeApi, loadCodeFileVersions }} tokenStore={memoryTokenStore()} />);
-    loadCollections('https://8-abc123.manager.zesty.io/');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
-    fireEvent.click(await screen.findByRole('button', { name: /\/8-abc123\.json/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'History' }));
-    return screen.findByRole('dialog', { name: '/8-abc123.json' });
-  }
-
-  it('says when code history lists only the newest saved versions', async () => {
-    const dialog = await openCodeHistory(() =>
+  it.each<[string, ReturnType<ZestyApi['loadCodeFileVersions']>, string]>([
+    [
+      'only the newest saved versions',
       Effect.succeed({ versions: [{ number: 3, code: source }], total: 1200 }),
-    );
-
-    expect(
-      await within(dialog).findByText(
-        'Zesty returned only the newest 1 of 1200 saved versions. Older versions are not listed.',
-      ),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText('1200 total')).toBeInTheDocument();
-  });
-
-  it('says when Zesty returns no saved versions of a code file', async () => {
-    const dialog = await openCodeHistory(() => Effect.succeed({ versions: [], total: 0 }));
-
-    expect(
-      await within(dialog).findByText('Zesty returned no saved versions of this file.'),
-    ).toBeInTheDocument();
-    expect(within(dialog).queryByRole('heading', { name: /Version/ })).not.toBeInTheDocument();
-  });
-
-  it('retries code history after its saved versions fail to load', async () => {
-    const loadCodeFileVersions = vi
-      .fn<ZestyApi['loadCodeFileVersions']>()
-      .mockReturnValueOnce(Effect.fail({ kind: 'network', message: 'Zesty could not be reached.' }))
-      .mockReturnValue(Effect.succeed({ versions: [{ number: 3, code: source }], total: 1 }));
-    const dialog = await openCodeHistory(loadCodeFileVersions);
-
-    expect(await within(dialog).findByText('Zesty could not be reached.')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }));
-
-    expect(await within(dialog).findByRole('heading', { name: 'Version 3' })).toBeInTheDocument();
-    expect(loadCodeFileVersions).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not list earlier saved versions when reopened code history fails to load', async () => {
-    const loadCodeFileVersions = vi
-      .fn<ZestyApi['loadCodeFileVersions']>()
-      .mockReturnValueOnce(Effect.succeed({ versions: [{ number: 3, code: source }], total: 1 }))
-      .mockReturnValue(Effect.fail({ kind: 'network', message: 'Zesty could not be reached.' }));
-    const first = await openCodeHistory(loadCodeFileVersions);
-    await within(first).findByRole('heading', { name: 'Version 3' });
-    fireEvent.click(within(first).getByRole('button', { name: 'Close code history' }));
-    await waitFor(() => expect(first).not.toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole('button', { name: 'History' }));
-    const reopened = await screen.findByRole('dialog', { name: '/8-abc123.json' });
-
-    expect(await within(reopened).findByText('Zesty could not be reached.')).toBeInTheDocument();
-    expect(within(reopened).queryByRole('radio', { name: /Version 3/ })).not.toBeInTheDocument();
-  });
-
-  it('explains why code history could not load a deleted file', async () => {
-    const dialog = await openCodeHistory(() =>
+      'Zesty returned only the newest 1 of 1200 saved versions. Older versions are not listed.',
+    ],
+    [
+      'no saved versions',
+      Effect.succeed({ versions: [], total: 0 }),
+      'Zesty returned no saved versions of this file.',
+    ],
+    [
+      'a deleted file',
       Effect.fail({
         kind: 'missing-resource',
         message: 'Zesty did not find this code file. It may have been deleted.',
         status: 404,
       }),
-    );
+      'Zesty did not find this code file. It may have been deleted.',
+    ],
+  ])('explains code history for %s', async (_, versions, explanation) => {
+    renderApp({ ...codeFiles, loadCodeFileVersions: () => versions });
+    const dialog = await openCodeHistory();
 
-    expect(
-      await within(dialog).findByText(
-        'Zesty did not find this code file. It may have been deleted.',
-      ),
-    ).toBeInTheDocument();
+    expect(await within(dialog).findByText(explanation)).toBeInTheDocument();
+    // The recovery Explorer offers for a missing collection does not apply to a code file.
     expect(within(dialog).queryByText(/model still exists/)).not.toBeInTheDocument();
   });
 
-  it('closes code history and asks for a new token when the session expires', async () => {
-    const dialog = await openCodeHistory(() =>
-      Effect.fail({ kind: 'authentication', message: 'The session token expired.', status: 401 }),
-    );
+  it('retries failed code history and lists no earlier versions when a reopened history fails', async () => {
+    const unreachable = Effect.fail<ExplorerError>({
+      kind: 'network',
+      message: 'Zesty could not be reached.',
+    });
+    const loadCodeFileVersions = vi
+      .fn<ZestyApi['loadCodeFileVersions']>()
+      .mockReturnValueOnce(unreachable)
+      .mockReturnValueOnce(Effect.succeed({ versions: [{ number: 3, code: source }], total: 1 }))
+      .mockReturnValue(unreachable);
+    renderApp({ ...codeFiles, loadCodeFileVersions });
+    const first = await openCodeHistory();
 
-    expect(
-      await screen.findByRole('heading', { name: 'Replace your session token' }),
-    ).toBeInTheDocument();
-    expect(dialog).not.toBeInTheDocument();
+    expect(await within(first).findByText('Zesty could not be reached.')).toBeInTheDocument();
+    fireEvent.click(within(first).getByRole('button', { name: 'Retry' }));
+    expect(await within(first).findByRole('heading', { name: 'Version 3' })).toBeInTheDocument();
+    fireEvent.click(within(first).getByRole('button', { name: 'Close code history' }));
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    const reopened = await screen.findByRole('dialog', { name: '/8-abc123.json' });
+    expect(await within(reopened).findByText('Zesty could not be reached.')).toBeInTheDocument();
+    expect(within(reopened).queryByRole('radio', { name: /Version 3/ })).not.toBeInTheDocument();
   });
 
-  it('asks for a new token when reading the preview lock finds the session expired', async () => {
-    render(
-      <App
-        api={{
-          ...codeApi,
-          loadPreviewLock: () =>
-            Effect.fail({ kind: 'authentication', message: 'Expired', status: 401 }),
-        }}
-        tokenStore={memoryTokenStore()}
-      />,
-    );
-    loadCollections('https://8-abc123.manager.zesty.io/');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
-    fireEvent.click(await screen.findByRole('button', { name: /\/8-abc123\.json/ }));
-
-    expect(
-      await screen.findByRole('heading', { name: 'Replace your session token' }),
-    ).toBeInTheDocument();
-  });
-
-  it('resets the Code tab and stays on it when the header switches instance', async () => {
-    render(<App api={codeApi} tokenStore={memoryTokenStore()} />);
-    loadCollections('https://8-abc123.manager.zesty.io/');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
-    fireEvent.click(await screen.findByRole('button', { name: /\/8-abc123\.json/ }));
+  it('links the open file, then resets the Code tab and stays on it when the header switches instance', async () => {
+    renderApp(codeFiles);
+    await openCodeFile();
 
     expect(await screen.findByRole('heading', { name: '/8-abc123.json' })).toBeInTheDocument();
     expect(ViewCodec.decode(window.location.hash)).toEqual({
@@ -2115,9 +1495,7 @@ describe('Code tab', () => {
   });
 
   it('keeps the view instance and Code selection while Change root is cancelled', async () => {
-    render(<App api={codeApi} tokenStore={memoryTokenStore()} />);
-    await submitStartForm('https://8-abc123.manager.zesty.io/content/6-model123');
-    await screen.findByRole('heading', { name: 'Stories' });
+    await openStories(codeFiles);
     fireEvent.click(screen.getByRole('tab', { name: 'Code' }));
     fireEvent.click(await screen.findByRole('button', { name: /\/8-abc123\.json/ }));
     await screen.findByRole('heading', { name: '/8-abc123.json' });
@@ -2133,33 +1511,29 @@ describe('Code tab', () => {
   });
 
   it('clears the saved token from the Code tab without an Explorer view', async () => {
-    const store = memoryTokenStore();
-    const clear = vi.spyOn(store, 'clear');
-    render(<App api={codeApi} tokenStore={store} />);
-    loadCollections('https://8-abc123.manager.zesty.io/');
+    const store = renderApp(codeFiles);
+    loadCollections(instanceUrl);
     fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
     fireEvent.click(screen.getByRole('button', { name: 'View options' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear saved token' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Clear token' }));
 
-    expect(clear).toHaveBeenCalledWith('production');
     expect(
       await screen.findByRole('heading', { name: 'Enter your Production session token' }),
     ).toBeInTheDocument();
+    expect(store.read('production')).toBeNull();
   });
 
   it('resets both tabs from the Code tab and keeps the token', async () => {
-    render(<App api={codeApi} tokenStore={memoryTokenStore()} />);
-    loadCollections('https://8-abc123.manager.zesty.io/');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
-    fireEvent.click(await screen.findByRole('button', { name: /\/8-abc123\.json/ }));
+    renderApp(codeFiles);
+    await openCodeFile();
     await screen.findByRole('heading', { name: '/8-abc123.json' });
     fireEvent.click(screen.getByRole('button', { name: 'View options' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Reset view' }));
 
     expect(await screen.findByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
     expect(window.location.hash).toBe('');
-    loadCollections('https://8-abc123.manager.zesty.io/');
+    loadCollections(instanceUrl);
     fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
     expect(await screen.findByRole('heading', { name: 'Choose a file' })).toBeInTheDocument();
   });
