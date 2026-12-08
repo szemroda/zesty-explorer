@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { cors, fulfillPage, modelFields, pasteUrl, rawItem, signIn } from './helpers';
 
 interface BrowserMetrics {
   readonly longTasks: number[];
@@ -60,102 +61,56 @@ async function nextPaintAfterClick(locator: Locator): Promise<number> {
   });
 }
 
+const rootItems = Array.from({ length: 10_000 }, (_, index) => ({
+  ...rawItem(`7-performance-${String(index).padStart(6, '0')}`, {
+    title: `Performance item ${index}`,
+    score: (index * 7_919) % 10_000,
+    childRef: '7-performance-child',
+  }),
+  meta: {
+    ZUID: `7-performance-${String(index).padStart(6, '0')}`,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: `2026-02-${String((index % 28) + 1).padStart(2, '0')}T00:00:00.000Z`,
+    version: 1,
+  },
+}));
+const childItems = [rawItem('7-performance-child', { title: 'Performance child' })];
+const models = ['6-performance-root', '6-performance-child'].map((ZUID) => ({
+  ZUID,
+  label: ZUID,
+  name: ZUID.slice(2),
+  type: 'pageset',
+}));
+const rootFields = modelFields('root', [
+  ['title', 'Title', 'text'],
+  ['score', 'Score', 'number'],
+  ['childRef', 'Child', 'relationship', '6-performance-child'],
+]);
+const childFields = modelFields('child', [['title', 'Title', 'text']]);
+
 async function installPerformanceApi(page: Page) {
   await page.route('https://accounts.api.zesty.io/v1/instances', async (route) => {
-    await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { data: [] } });
+    await route.fulfill({ headers: cors, json: { data: [] } });
   });
-  const rootItems = Array.from({ length: 10_000 }, (_, index) => ({
-    data: {
-      title: `Performance item ${index}`,
-      score: (index * 7_919) % 10_000,
-      childRef: '7-performance-child',
-    },
-    meta: {
-      ZUID: `7-performance-${String(index).padStart(6, '0')}`,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: `2026-02-${String((index % 28) + 1).padStart(2, '0')}T00:00:00.000Z`,
-      version: 1,
-    },
-  }));
   await page.route('https://8-performance.api.zesty.io/**', async (route) => {
-    const request = route.request();
-    const headers = {
-      'access-control-allow-origin': 'http://localhost:5173',
-      'access-control-allow-headers': 'authorization',
-      'access-control-allow-methods': 'GET,OPTIONS',
-    };
-    if (request.method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers });
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
       return;
     }
-    const url = new URL(request.url());
+    const url = new URL(route.request().url());
     if (url.pathname.endsWith('/content/models')) {
-      await route.fulfill({
-        headers,
-        json: {
-          data: [
-            {
-              ZUID: '6-performance-root',
-              label: '6-performance-root',
-              name: 'performance-root',
-              type: 'pageset',
-            },
-            {
-              ZUID: '6-performance-child',
-              label: '6-performance-child',
-              name: 'performance-child',
-              type: 'pageset',
-            },
-          ],
-        },
-      });
+      await route.fulfill({ headers: cors, json: { data: models } });
       return;
     }
     const child = url.pathname.includes('6-performance-child');
     if (url.pathname.endsWith('/fields')) {
-      await route.fulfill({
-        headers,
-        json: {
-          data: child
-            ? [{ ZUID: '12-child-title', name: 'title', label: 'Title', datatype: 'text' }]
-            : [
-                { ZUID: '12-root-title', name: 'title', label: 'Title', datatype: 'text' },
-                { ZUID: '12-root-score', name: 'score', label: 'Score', datatype: 'number' },
-                {
-                  ZUID: '12-root-child',
-                  name: 'childRef',
-                  label: 'Child',
-                  datatype: 'relationship',
-                  relatedModelZUID: '6-performance-child',
-                },
-              ],
-        },
-      });
+      await route.fulfill({ headers: cors, json: { data: child ? childFields : rootFields } });
       return;
     }
-    const data = child
-      ? [
-          {
-            data: { title: 'Performance child' },
-            meta: {
-              ZUID: '7-performance-child',
-              createdAt: '2026-01-01T00:00:00.000Z',
-              updatedAt: '2026-02-01T00:00:00.000Z',
-              version: 1,
-            },
-          },
-        ]
-      : rootItems;
     const limit = Number(url.searchParams.get('limit') ?? 2_500);
     const pageNumber = Number(url.searchParams.get('page') ?? 1);
-    const pageData = data.slice((pageNumber - 1) * limit, pageNumber * limit);
-    await route.fulfill({
-      headers,
-      json: {
-        data: pageData,
-        _meta: { totalResults: pageData.length, start: 0, offset: 0, limit: pageData.length },
-      },
-    });
+    const data = child ? childItems : rootItems;
+    await fulfillPage(route, data.slice((pageNumber - 1) * limit, pageNumber * limit));
   });
 }
 
@@ -168,13 +123,8 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
     }).observe({ type: 'longtask', buffered: true });
   });
   await installPerformanceApi(page);
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill('synthetic-session-token');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page
-    .getByLabel('Or paste a Zesty URL')
-    .fill('https://8-performance.manager.zesty.io/content/6-performance-root');
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
+  await signIn(page);
+  await pasteUrl(page, 'https://8-performance.manager.zesty.io/content/6-performance-root');
   await page.getByRole('button', { name: /^Open (?!a collection$|URL$)/ }).click();
   await expect(page.getByText('10000 items', { exact: true })).toBeVisible();
 

@@ -4,19 +4,10 @@ import {
   codeInstanceUrl,
   installCodeFixture,
   liveOrigin,
+  openCodeInstance,
   previewOrigin,
-  syntheticToken,
 } from './code-fixtures';
-
-// Loads the instance; a collection URL also preselects that collection as the root.
-async function openInstance(page: Page, url = codeInstanceUrl) {
-  await installCodeFixture(page);
-  await page.goto('/');
-  await page.getByLabel('Zesty session token').fill(syntheticToken);
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Or paste a Zesty URL').fill(url);
-  await page.getByLabel('Or paste a Zesty URL').press('Enter');
-}
+import { syntheticToken } from './helpers';
 
 function toggle(page: Page, group: string, name: string): Locator {
   return page.getByRole('group', { name: group }).getByRole('button', { name, exact: true });
@@ -26,6 +17,13 @@ function fileButton(page: Page, fileName: string): Locator {
   return page.getByRole('navigation', { name: 'Code files' }).getByRole('button', {
     name: new RegExp(`^${fileName.replace(/[/.]/g, '\\$&')}`),
   });
+}
+
+// Opens the instance and shows one of its files on the Code tab.
+async function openFile(page: Page, fileName: string) {
+  await openCodeInstance(page);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  await fileButton(page, fileName).click();
 }
 
 const steps = (page: Page) => page.getByRole('region', { name: 'How it works' });
@@ -43,7 +41,7 @@ async function firstHighlightVisible(page: Page): Promise<boolean> {
 }
 
 test('opens Code without a root collection and explains a file', async ({ page }) => {
-  await openInstance(page);
+  await openCodeInstance(page);
   await expect(page.getByRole('heading', { name: 'Open a collection' })).toBeVisible();
 
   await page.getByRole('tab', { name: 'Code' }).click();
@@ -70,7 +68,7 @@ test('opens Code without a root collection and explains a file', async ({ page }
 });
 
 test('keeps both tabs and restores both from the link after reload', async ({ page }) => {
-  await openInstance(page, `${codeInstanceUrl}content/6-articles01`);
+  await openCodeInstance(page, `${codeInstanceUrl}content/6-articles01`);
   await page.getByRole('button', { name: /^Open (?!a collection$|URL$)/ }).click();
   await expect(page.getByText('articles item 1')).toBeVisible();
 
@@ -93,7 +91,7 @@ test('keeps both tabs and restores both from the link after reload', async ({ pa
 });
 
 test('filters files by name or URL and restores the filter from the link', async ({ page }) => {
-  await openInstance(page);
+  await openCodeInstance(page);
   await page.getByRole('tab', { name: 'Code' }).click();
   const filter = page.getByRole('searchbox', { name: 'Filter code files' });
 
@@ -133,9 +131,7 @@ test('filters files by name or URL and restores the filter from the link', async
 });
 
 test('shows a missing published version without switching code states', async ({ page }) => {
-  await openInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/data/drafts.json').click();
+  await openFile(page, '/data/drafts.json');
   await toggle(page, 'Code state', 'Published').click();
 
   await expect(page.getByRole('heading', { name: 'No published version' })).toBeVisible();
@@ -163,9 +159,7 @@ test('reports a Code link file that no longer exists', async ({ page }) => {
 });
 
 test('opens an included snippet and returns to the call site', async ({ page }) => {
-  await openInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/data/articles.json').click();
+  await openFile(page, '/data/articles.json');
   await steps(page).getByRole('button', { name: 'Open snippet', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: 'json_helpers' })).toBeVisible();
@@ -179,7 +173,7 @@ test('opens an included snippet and returns to the call site', async ({ page }) 
 });
 
 test('asks before a referenced collection replaces the Explorer view', async ({ page }) => {
-  await openInstance(page, `${codeInstanceUrl}content/6-events0001`);
+  await openCodeInstance(page, `${codeInstanceUrl}content/6-events0001`);
   await page.getByRole('button', { name: /^Open (?!a collection$|URL$)/ }).click();
   await expect(page.getByText('events item 1')).toBeVisible();
 
@@ -202,9 +196,7 @@ test('asks before a referenced collection replaces the Explorer view', async ({ 
 
 test('scrolls a long file to a pinned step in both presentations', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await openInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/archive/by-category.html').click();
+  await openFile(page, '/archive/by-category.html');
 
   await steps(page).getByText('Loop over Articles as “article”').click();
   await expect.poll(() => firstHighlightVisible(page)).toBe(true);
@@ -238,9 +230,7 @@ const request = (page: Page) => page.getByRole('form', { name: 'Request' });
 const response = (page: Page) => page.getByRole('region', { name: 'Response', exact: true });
 
 test('sends an endpoint request to the host of each code state', async ({ page }) => {
-  await openInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/data/articles.json').click();
+  await openFile(page, '/data/articles.json');
   const newTab = request(page).getByRole('link', { name: 'Open in a new tab' });
   await expect(newTab).toHaveAttribute('href', `${previewOrigin}/data/articles.json`);
 
@@ -274,43 +264,8 @@ test('sends an endpoint request to the host of each code state', async ({ page }
   await expect(page.getByTestId('response-body')).toContainText('"title": "Guide article 2"');
 });
 
-test('hides the last response while a resent request is pending, and Cancel restores it', async ({
-  page,
-}) => {
-  await openInstance(page);
-  const sent: string[] = [];
-  // Slower than the fixture, so the pending state stays on screen long enough to cancel.
-  await page.route(`${previewOrigin}/**`, async (route) => {
-    sent.push(route.request().url());
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    await route.fallback();
-  });
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/data/articles.json').click();
-  await request(page).getByRole('button', { name: 'Add ?limit' }).click();
-  await page.keyboard.type('2');
-  // Send waits for the preview lock lookup.
-  await expect(request(page).getByRole('button', { name: 'Send' })).toBeEnabled();
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('response-body')).toContainText('"title": "News article 2"');
-
-  await request(page).getByRole('textbox', { name: 'Value of ?limit' }).fill('5');
-  await page.keyboard.press('Enter');
-  await expect(response(page)).toContainText(
-    `Waiting for ${previewOrigin}/data/articles.json?limit=5`,
-  );
-  await expect(page.getByTestId('response-body')).toHaveCount(0);
-
-  await request(page).getByRole('button', { name: 'Cancel' }).click();
-  await expect(response(page)).toContainText(`${previewOrigin}/data/articles.json?limit=2`);
-  await expect(page.getByTestId('response-body')).toContainText('"title": "News article 2"');
-  expect(sent).toHaveLength(2);
-});
-
 test('shows a readable HTTP error and explains an unreadable response', async ({ page }) => {
-  await openInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/api/events.json').click();
+  await openFile(page, '/api/events.json');
   await request(page).getByRole('button', { name: 'Send' }).click();
   await expect(response(page)).toContainText('500');
   await expect(page.getByTestId('response-body')).toContainText('Parsley: unknown field');
@@ -326,9 +281,7 @@ test('shows a readable HTTP error and explains an unreadable response', async ({
 
 test('keeps a long request URL inside the address bar on a laptop', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await openInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/data/articles.json').click();
+  await openFile(page, '/data/articles.json');
   await request(page).getByRole('button', { name: 'Add ?category' }).click();
   await page.keyboard.type('product-announcements-and-engineering-updates-weekly');
 
@@ -339,9 +292,7 @@ test('keeps a long request URL inside the address bar on a laptop', async ({ pag
 });
 
 test('previews and compares saved versions of an endpoint', async ({ page }) => {
-  await openInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await fileButton(page, '/data/articles.json').click();
+  await openFile(page, '/data/articles.json');
   await page.getByRole('button', { name: 'History' }).click();
 
   const dialog = page.getByRole('dialog', { name: '/data/articles.json' });

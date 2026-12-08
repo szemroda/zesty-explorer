@@ -1,9 +1,9 @@
 // A fictional instance and a `stores.csv` for the Import check tab. The file has 300 data lines;
 // Zesty would send 288 records and most likely create 260 items.
 import type { Page, Route } from '@playwright/test';
+import { blockExternalRequests, cors, fulfillPage, modelFields } from './helpers';
 
 export const instanceUrl = 'https://8-fixture.manager.zesty.io/content/6-stores00001';
-export const syntheticToken = 'synthetic-session-token';
 
 const models = [
   { ZUID: '6-stores00001', label: 'Store locations', name: 'stores', type: 'pageset' },
@@ -11,75 +11,39 @@ const models = [
   { ZUID: '6-articles001', label: 'Articles', name: 'articles', type: 'pageset' },
 ];
 
-const fields: Readonly<Record<string, readonly Readonly<Record<string, unknown>>[]>> = {
-  '6-stores00001': [
-    { ZUID: '12-st-name01', name: 'name', label: 'Store name', datatype: 'text', required: true },
-    { ZUID: '12-st-city01', name: 'city', label: 'City', datatype: 'text' },
-    { ZUID: '12-st-addr01', name: 'address', label: 'Address', datatype: 'textarea' },
-    { ZUID: '12-st-open01', name: 'opened_on', label: 'Opened on', datatype: 'date' },
-    { ZUID: '12-st-rate01', name: 'rating', label: 'Rating', datatype: 'number' },
-    {
-      ZUID: '12-st-regn01',
-      name: 'region',
-      label: 'Region',
-      datatype: 'one_to_one',
-      relatedModelZUID: '6-regions0001',
-    },
-    {
-      ZUID: '12-st-type01',
-      name: 'store_type',
-      label: 'Store type',
-      datatype: 'dropdown',
-      settings: { options: { flagship: 'Flagship', outlet: 'Outlet', kiosk: 'Kiosk' } },
-    },
-    { ZUID: '12-st-phot01', name: 'photo', label: 'Photo', datatype: 'images' },
-  ],
-  '6-regions0001': [{ ZUID: '12-rg-name01', name: 'title', label: 'Title', datatype: 'text' }],
-  '6-articles001': [{ ZUID: '12-ar-titl01', name: 'title', label: 'Title', datatype: 'text' }],
+const fields: Readonly<Record<string, readonly unknown[]>> = {
+  '6-stores00001': modelFields('st', [
+    ['name', 'Store name', 'text', undefined, { required: true }],
+    ['city', 'City', 'text'],
+    ['address', 'Address', 'textarea'],
+    ['opened_on', 'Opened on', 'date'],
+    ['rating', 'Rating', 'number'],
+    ['region', 'Region', 'one_to_one', '6-regions0001'],
+    [
+      'store_type',
+      'Store type',
+      'dropdown',
+      undefined,
+      { settings: { options: { flagship: 'Flagship', outlet: 'Outlet', kiosk: 'Kiosk' } } },
+    ],
+    ['photo', 'Photo', 'images'],
+  ]),
+  '6-regions0001': modelFields('rg', [['title', 'Title', 'text']]),
+  '6-articles001': modelFields('ar', [['title', 'Title', 'text']]),
 };
 
 const regions = ['north', 'south', 'east', 'west', 'central', 'coast', 'alps', 'rhine'].map(
   (name) => ({ zuid: `7-region-${name}`, title: name[0].toUpperCase() + name.slice(1) }),
 );
 
-const cities = [
-  'Berlin',
-  'Hamburg',
-  'Munich',
-  'Cologne',
-  'Frankfurt',
-  'Stuttgart',
-  'Düsseldorf',
-  'Leipzig',
-  'Dresden',
-  'Hanover',
-  'Nuremberg',
-  'Bremen',
-  'Essen',
-  'Dortmund',
-  'Bonn',
-  'Mannheim',
-  'Karlsruhe',
-  'Augsburg',
-];
-const branches = [
-  'Central',
-  'North',
-  'South',
-  'East',
-  'West',
-  'Old Town',
-  'Station',
-  'Harbour',
-  'Airport',
-  'Mall',
-  'Market',
-  'Riverside',
-  'University',
-  'Park',
-  'Gate',
-  'Square',
-];
+const cities = (
+  'Berlin,Hamburg,Munich,Cologne,Frankfurt,Stuttgart,Düsseldorf,Leipzig,Dresden,Hanover,' +
+  'Nuremberg,Bremen,Essen,Dortmund,Bonn,Mannheim,Karlsruhe,Augsburg'
+).split(',');
+const branches = (
+  'Central,North,South,East,West,Old Town,Station,Harbour,Airport,Mall,Market,Riverside,' +
+  'University,Park,Gate,Square'
+).split(',');
 const types = ['flagship', 'outlet', 'kiosk'];
 const streets = ['Hauptstraße', 'Bahnhofstraße', 'Marktplatz', 'Lindenallee', 'Gartenweg'];
 
@@ -92,18 +56,19 @@ const slugOf = (value: string) =>
     .replaceAll('ß', 'ss')
     .replace(/[^a-z0-9]+/g, '-');
 
-interface StoreRow {
-  name: string;
-  slug: string;
-  city: string;
-  address: string;
-  opened_on: string;
-  rating: string;
-  region: string;
-  store_type: string;
-  photo: string;
-  internal_notes: string;
-}
+const header = [
+  'name',
+  'slug',
+  'city',
+  'address',
+  'opened_on',
+  'rating',
+  'region',
+  'store_type',
+  'photo',
+  'internal_notes',
+] as const;
+type StoreRow = Record<(typeof header)[number], string>;
 
 // Record indices (0-based among the 288 records) that carry each problem.
 const alreadyImported = [3, 17, 29, 44, 58, 71, 90, 104, 120, 133];
@@ -171,19 +136,6 @@ function storeRows(): StoreRow[] {
   return rows;
 }
 
-const header: readonly (keyof StoreRow)[] = [
-  'name',
-  'slug',
-  'city',
-  'address',
-  'opened_on',
-  'rating',
-  'region',
-  'store_type',
-  'photo',
-  'internal_notes',
-];
-
 const quote = (value: string) =>
   /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 
@@ -195,12 +147,6 @@ export function storesCsv(): string {
   });
   return `${lines.join('\r\n')}\r\n`;
 }
-
-const cors = {
-  'access-control-allow-origin': 'http://localhost:5173',
-  'access-control-allow-headers': 'authorization,content-type',
-  'access-control-allow-methods': 'GET,OPTIONS',
-};
 
 const meta = (zuid: string) => ({
   ZUID: zuid,
@@ -241,12 +187,7 @@ async function fulfill(route: Route): Promise<void> {
     return;
   }
   if (url.pathname.endsWith('/items')) {
-    const page = Number(url.searchParams.get('page') ?? '1');
-    const data = page === 1 ? items(model) : [];
-    await route.fulfill({
-      headers: cors,
-      json: { data, _meta: { totalResults: data.length, start: 0, offset: 0, limit: data.length } },
-    });
+    await fulfillPage(route, url.searchParams.get('page') === '1' ? items(model) : []);
     return;
   }
   await route.fulfill({ headers: cors, json: { data: [] } });
@@ -258,11 +199,7 @@ async function fulfill(route: Route): Promise<void> {
  */
 export async function installImportFixture(page: Page): Promise<readonly string[]> {
   const requests: string[] = [];
-  await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.hostname === 'localhost') await route.continue();
-    else await route.abort('blockedbyclient');
-  });
+  await blockExternalRequests(page);
   await page.route('https://accounts.api.zesty.io/v1/instances', async (route) => {
     await route.fulfill({ headers: cors, json: { data: [] } });
   });
