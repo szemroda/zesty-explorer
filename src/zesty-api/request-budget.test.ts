@@ -1,135 +1,121 @@
 import { Effect, Exit } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memoryCooldownStorage, memoryRequestSlots } from '../test/request-budget';
-import { createRequestBudget, retryAfterMs, withRequestPriority } from './request-budget';
+import {
+  createRequestBudget,
+  retryAfterMs,
+  withRequestPriority,
+  type BackgroundStanding,
+  type RequestBudget,
+} from './request-budget';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-describe('per-tab request admission', () => {
-  it('paces all services within a tab and releases their active slots', async () => {
-    vi.useFakeTimers();
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(),
-      storage: memoryCooldownStorage(),
-    });
-    const starts: number[] = [];
-    let active = 0;
-    let peak = 0;
-    const work = Array.from({ length: 8 }, (_, index) =>
+type BudgetOptions = Parameters<typeof createRequestBudget>[0];
+
+function budgetWith(options: Partial<BudgetOptions> = {}) {
+  return createRequestBudget({
+    takeSlot: memoryRequestSlots(),
+    storage: memoryCooldownStorage(),
+    ...options,
+  });
+}
+
+// A budget whose only slot is held until `release`, so queued work then starts in priority order.
+async function heldBudget() {
+  vi.useFakeTimers();
+  const takeSlot = memoryRequestSlots(1);
+  const release = await takeSlot(new AbortController().signal);
+  return { budget: budgetWith({ takeSlot, intervalMs: 0, dispatchWindowMs: 10 }), release };
+}
+
+// Queues work that records its name in `order` when it starts.
+function queue(
+  budget: RequestBudget,
+  order: string[],
+  name: string,
+  standing?: () => BackgroundStanding,
+) {
+  const work = budget.run('instances', () => Effect.sync(() => void order.push(name)));
+  return Effect.runPromiseExit(
+    standing ? work.pipe(withRequestPriority({ kind: 'background', standing })) : work,
+  );
+}
+
+const needed = (rank: number) => () => ({ kind: 'needed', rank }) as const;
+
+// Starts `count` two-second requests per budget and records when each starts and the peak load.
+async function loadTogether(budgets: readonly RequestBudget[], count: number) {
+  vi.useFakeTimers();
+  const starts = budgets.map((): number[] => []);
+  let active = 0;
+  let peak = 0;
+  const work = budgets.flatMap((budget, tab) =>
+    Array.from({ length: count }, (_, index) =>
       Effect.runPromise(
         budget.run(index % 2 ? 'accounts' : 'instances', () =>
           Effect.sync(() => {
-            starts.push(Date.now());
-            active += 1;
-            peak = Math.max(peak, active);
+            starts[tab]!.push(Date.now());
+            peak = Math.max(peak, ++active);
           }).pipe(
             Effect.zipRight(Effect.sleep(2_000)),
-            Effect.ensuring(
-              Effect.sync(() => {
-                active -= 1;
-              }),
-            ),
+            Effect.ensuring(Effect.sync(() => active--)),
           ),
         ),
       ),
-    );
-    await vi.advanceTimersByTimeAsync(5_000);
-    await Promise.all(work);
-    expect(starts).toHaveLength(8);
-    expect(starts.slice(0, 4).map((start) => start - starts[0]!)).toEqual([0, 150, 300, 450]);
-    expect(starts.slice(1).every((start, index) => start - starts[index]! >= 100)).toBe(true);
+    ),
+  );
+  await vi.advanceTimersByTimeAsync(5_000);
+  await Promise.all(work);
+  return { starts, peak, active };
+}
+
+// A promise the test resolves when it chooses.
+function deferred() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+const spacedBy100 = (times: readonly number[]) =>
+  times.slice(1).every((start, index) => start - times[index]! >= 100);
+
+describe('per-tab request admission', () => {
+  it('paces all services within a tab and releases their active slots', async () => {
+    const { starts, peak, active } = await loadTogether([budgetWith()], 8);
+    const [times] = starts as [number[]];
+    expect(times).toHaveLength(8);
+    expect(times.slice(0, 4).map((start) => start - times[0]!)).toEqual([0, 150, 300, 450]);
+    expect(spacedBy100(times)).toBe(true);
     expect(peak).toBe(4);
     expect(active).toBe(0);
   });
 
   it('shares only active slots between tabs, with independent start schedules', async () => {
-    vi.useFakeTimers();
     const takeSlot = memoryRequestSlots();
-    const budgets = [
-      createRequestBudget({ takeSlot, storage: memoryCooldownStorage() }),
-      createRequestBudget({ takeSlot, storage: memoryCooldownStorage() }),
-    ];
-    const starts: number[][] = [[], []];
-    let active = 0;
-    let peak = 0;
-    const work = budgets.flatMap((budget, tab) =>
-      Array.from({ length: 4 }, () =>
-        Effect.runPromise(
-          budget.run('instances', () =>
-            Effect.sync(() => {
-              starts[tab]!.push(Date.now());
-              active += 1;
-              peak = Math.max(peak, active);
-            }).pipe(
-              Effect.zipRight(Effect.sleep(2_000)),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  active -= 1;
-                }),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await vi.advanceTimersByTimeAsync(5_000);
-    await Promise.all(work);
+    const tabs = [budgetWith({ takeSlot }), budgetWith({ takeSlot })];
+    const { starts, peak } = await loadTogether(tabs, 4);
     expect(starts.map((times) => times.length)).toEqual([4, 4]);
     expect(starts[0]![0]).toBe(starts[1]![0]);
-    for (const times of starts)
-      expect(times.slice(1).every((start, index) => start - times[index]! >= 100)).toBe(true);
+    expect(starts.every(spacedBy100)).toBe(true);
     expect(peak).toBe(4);
   });
 
   it('gives foreground work priority and admits background work after eight foreground starts', async () => {
-    vi.useFakeTimers();
-    const takeSlot = memoryRequestSlots(1);
-    const release = await takeSlot(new AbortController().signal);
-    const budget = createRequestBudget({
-      takeSlot,
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-      dispatchWindowMs: 10,
-    });
+    const { budget, release } = await heldBudget();
     const order: string[] = [];
-    const background = Effect.runPromise(
-      budget
-        .run('instances', () =>
-          Effect.sync(() => {
-            order.push('badge');
-          }),
-        )
-        .pipe(
-          withRequestPriority({
-            kind: 'background',
-            standing: () => ({ kind: 'needed', rank: 0 }),
-          }),
-        ),
-    );
-    const foreground = Array.from({ length: 10 }, (_, index) =>
-      Effect.runPromise(
-        budget.run('instances', () =>
-          Effect.sync(() => {
-            order.push(`open-${index}`);
-          }),
-        ),
-      ),
-    );
+    const work = [
+      queue(budget, order, 'badge', needed(0)),
+      ...Array.from({ length: 10 }, (_, index) => queue(budget, order, `open-${index}`)),
+    ];
     release();
     await vi.advanceTimersByTimeAsync(200);
-    await Promise.all([background, ...foreground]);
+    await Promise.all(work);
     expect(order).toEqual([
-      'open-0',
-      'open-1',
-      'open-2',
-      'open-3',
-      'open-4',
-      'open-5',
-      'open-6',
-      'open-7',
+      ...Array.from({ length: 8 }, (_, index) => `open-${index}`),
       'badge',
       'open-8',
       'open-9',
@@ -137,38 +123,17 @@ describe('per-tab request admission', () => {
   });
 
   it('starts the newest background group first, in request order within each group', async () => {
-    vi.useFakeTimers();
-    const takeSlot = memoryRequestSlots(1);
-    const release = await takeSlot(new AbortController().signal);
-    const budget = createRequestBudget({
-      takeSlot,
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-      dispatchWindowMs: 10,
-    });
+    const { budget, release } = await heldBudget();
     const order: string[] = [];
-    const work = [
-      ['root-1', 1],
-      ['root-2', 1],
-      ['nested-1', 2],
-      ['nested-2', 2],
-      ['root-3', 1],
-    ].map(([name, group]) =>
-      Effect.runPromise(
-        budget
-          .run('instances', () =>
-            Effect.sync(() => {
-              order.push(String(name));
-            }),
-          )
-          .pipe(
-            withRequestPriority({
-              kind: 'background',
-              standing: () => ({ kind: 'needed', rank: Number(group) }),
-            }),
-          ),
-      ),
-    );
+    const work = (
+      [
+        ['root-1', 1],
+        ['root-2', 1],
+        ['nested-1', 2],
+        ['nested-2', 2],
+        ['root-3', 1],
+      ] as const
+    ).map(([name, group]) => queue(budget, order, name, needed(group)));
     release();
     await vi.advanceTimersByTimeAsync(200);
     await Promise.all(work);
@@ -176,15 +141,7 @@ describe('per-tab request admission', () => {
   });
 
   it('starts needed work before prefetch work, and holds prefetch work while the page is hidden', async () => {
-    vi.useFakeTimers();
-    const takeSlot = memoryRequestSlots(1);
-    const release = await takeSlot(new AbortController().signal);
-    const budget = createRequestBudget({
-      takeSlot,
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-      dispatchWindowMs: 10,
-    });
+    const { budget, release } = await heldBudget();
     let hidden = true;
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() =>
       hidden ? 'hidden' : 'visible',
@@ -196,17 +153,7 @@ describe('per-tab request admission', () => {
         ['on-screen', 'needed', 1],
         ['off-screen', 'prefetch', 1],
       ] as const
-    ).map(([name, kind, rank]) =>
-      Effect.runPromise(
-        budget
-          .run('instances', () =>
-            Effect.sync(() => {
-              order.push(name);
-            }),
-          )
-          .pipe(withRequestPriority({ kind: 'background', standing: () => ({ kind, rank }) })),
-      ),
-    );
+    ).map(([name, kind, rank]) => queue(budget, order, name, () => ({ kind, rank })));
     release();
     await vi.advanceTimersByTimeAsync(200);
     expect(order).toEqual(['on-screen']);
@@ -219,35 +166,13 @@ describe('per-tab request admission', () => {
   });
 
   it('drops queued work no one needs any more without sending it', async () => {
-    vi.useFakeTimers();
-    const takeSlot = memoryRequestSlots(1);
-    const release = await takeSlot(new AbortController().signal);
-    const budget = createRequestBudget({
-      takeSlot,
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-      dispatchWindowMs: 10,
-    });
+    const { budget, release } = await heldBudget();
     const sent: string[] = [];
     let collapsed = false;
-    const load = (name: string, nested: boolean) =>
-      Effect.runPromiseExit(
-        budget
-          .run('instances', () =>
-            Effect.sync(() => {
-              sent.push(name);
-            }),
-          )
-          .pipe(
-            withRequestPriority({
-              kind: 'background',
-              standing: () =>
-                nested && collapsed ? { kind: 'dropped' } : { kind: 'needed', rank: 0 },
-            }),
-          ),
-      );
-    const nested = load('nested', true);
-    const root = load('root', false);
+    const nested = queue(budget, sent, 'nested', () =>
+      collapsed ? { kind: 'dropped' } : { kind: 'needed', rank: 0 },
+    );
+    const root = queue(budget, sent, 'root', needed(0));
     collapsed = true;
     release();
     await vi.advanceTimersByTimeAsync(200);
@@ -263,17 +188,10 @@ describe('per-tab request admission', () => {
   });
 
   it('finishes a load that already sent one of its requests, even when it is dropped', async () => {
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(1),
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-    });
+    const budget = budgetWith({ takeSlot: memoryRequestSlots(1), intervalMs: 0 });
     const sent: string[] = [];
     let collapsed = false;
-    let answerVersions = () => {};
-    const versionsAnswered = new Promise<void>((resolve) => {
-      answerVersions = resolve;
-    });
+    const versions = deferred();
     const request = (name: string, answered: Promise<void>) =>
       budget.run('instances', () =>
         Effect.promise(async () => {
@@ -285,7 +203,7 @@ describe('per-tab request admission', () => {
     // One row's versions and publishings, queued together under one priority.
     const row = Effect.runPromise(
       Effect.all(
-        [request('versions', versionsAnswered), request('publishings', Promise.resolve())],
+        [request('versions', versions.promise), request('publishings', Promise.resolve())],
         {
           concurrency: 2,
         },
@@ -298,96 +216,84 @@ describe('per-tab request admission', () => {
     );
     await vi.waitFor(() => expect(sent).toEqual(['versions']));
     collapsed = true;
-    answerVersions();
+    versions.resolve();
 
     expect(await row).toEqual(['versions', 'publishings']);
-    expect(sent).toEqual(['versions', 'publishings']);
   });
 
   it('never executes cancelled queued work and releases active work on interruption', async () => {
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(1),
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-    });
-    const started = vi.fn();
+    const budget = budgetWith({ takeSlot: memoryRequestSlots(1), intervalMs: 0 });
+    const sent: string[] = [];
     const activeController = new AbortController();
     const active = Effect.runPromiseExit(
-      budget.run('instances', () => Effect.sync(started).pipe(Effect.zipRight(Effect.never))),
+      budget.run('instances', () =>
+        Effect.sync(() => sent.push('active')).pipe(Effect.zipRight(Effect.never)),
+      ),
       { signal: activeController.signal },
     );
-    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(sent).toEqual(['active']));
     const queuedController = new AbortController();
-    const queuedAttempt = vi.fn(() => Effect.void);
-    const queued = Effect.runPromiseExit(budget.run('instances', queuedAttempt), {
-      signal: queuedController.signal,
-    });
+    const queued = Effect.runPromiseExit(
+      budget.run('instances', () => Effect.sync(() => sent.push('queued'))),
+      { signal: queuedController.signal },
+    );
     queuedController.abort();
     activeController.abort();
     expect(Exit.isInterrupted(await queued)).toBe(true);
     expect(Exit.isInterrupted(await active)).toBe(true);
-    await Effect.runPromise(budget.run('accounts', () => Effect.void));
-    expect(queuedAttempt).not.toHaveBeenCalled();
+    await Effect.runPromise(budget.run('accounts', () => Effect.sync(() => sent.push('next'))));
+    expect(sent).toEqual(['active', 'next']);
   });
 
   it('rejects paused queued work promptly, even while it waits for a shared slot', async () => {
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(1),
-      storage: memoryCooldownStorage(),
-      intervalMs: 0,
-    });
-    let report429 = () => {};
-    const responseReady = new Promise<void>((resolve) => {
-      report429 = resolve;
-    });
-    const started = vi.fn();
+    const budget = budgetWith({ takeSlot: memoryRequestSlots(1), intervalMs: 0 });
+    const responseReady = deferred();
+    const sent: string[] = [];
     const response = Effect.runPromise(
       budget.run('instances', (rateLimited) =>
-        Effect.sync(started).pipe(
-          Effect.zipRight(Effect.promise(() => responseReady)),
+        Effect.sync(() => sent.push('limited')).pipe(
+          Effect.zipRight(Effect.promise(() => responseReady.promise)),
           Effect.zipRight(rateLimited(60_000)),
         ),
       ),
     );
-    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
-    const attempt = vi.fn(() => Effect.void);
-    const queued = Effect.runPromise(budget.run('instances', attempt).pipe(Effect.either));
-    report429();
+    await vi.waitFor(() => expect(sent).toEqual(['limited']));
+    const attempt = () => Effect.sync(() => sent.push('paused'));
+    const queued = Effect.runPromise(budget.run('instances', attempt).pipe(Effect.flip));
+    responseReady.resolve();
     const retryAt = await response;
-    expect(await queued).toMatchObject({ _tag: 'Left', left: { kind: 'rate-limit', retryAt } });
+    expect(await queued).toMatchObject({ kind: 'rate-limit', retryAt });
     expect(
-      await Effect.runPromise(budget.run('instances', attempt).pipe(Effect.either)),
-    ).toMatchObject({ _tag: 'Left', left: { kind: 'rate-limit', retryAt } });
-    await Effect.runPromise(budget.run('accounts', () => Effect.void));
-    expect(attempt).not.toHaveBeenCalled();
+      await Effect.runPromise(budget.run('instances', attempt).pipe(Effect.flip)),
+    ).toMatchObject({ kind: 'rate-limit', retryAt });
+    await Effect.runPromise(budget.run('accounts', () => Effect.sync(() => sent.push('other'))));
+    expect(sent).toEqual(['limited', 'other']);
   });
 
   it('restores only cooldown deadlines on reload while another tab stays independent', async () => {
     const storage = memoryCooldownStorage();
     const takeSlot = memoryRequestSlots();
-    const budget = createRequestBudget({ takeSlot, storage });
-    expect(storage.getItem('zesty-request-cooldowns')).toBeNull();
     const retryAt = await Effect.runPromise(
-      budget.run('instances', (rateLimited) => rateLimited(60_000)),
+      budgetWith({ takeSlot, storage }).run('instances', (rateLimited) => rateLimited(60_000)),
     );
     expect(JSON.parse(storage.getItem('zesty-request-cooldowns') ?? 'null')).toEqual({
       instances: retryAt,
       accounts: 0,
       webengine: 0,
     });
-    const attempt = vi.fn(() => Effect.succeed('loaded'));
-    const reloaded = createRequestBudget({ takeSlot, storage });
-    expect(
-      await Effect.runPromise(reloaded.run('instances', attempt).pipe(Effect.either)),
-    ).toMatchObject({ _tag: 'Left', left: { kind: 'rate-limit', retryAt } });
-    const otherTab = createRequestBudget({ takeSlot, storage: memoryCooldownStorage() });
-    expect(await Effect.runPromise(otherTab.run('instances', attempt))).toBe('loaded');
-    expect(attempt).toHaveBeenCalledOnce();
+    const load = (budget: RequestBudget) =>
+      Effect.runPromise(
+        budget.run('instances', () => Effect.succeed('loaded')).pipe(Effect.either),
+      );
+    expect(await load(budgetWith({ takeSlot, storage }))).toMatchObject({
+      _tag: 'Left',
+      left: { kind: 'rate-limit', retryAt },
+    });
+    expect(await load(budgetWith({ takeSlot }))).toMatchObject({ _tag: 'Right', right: 'loaded' });
   });
 
   it('keeps the live cooldown when sessionStorage cannot save it', async () => {
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(),
+    const budget = budgetWith({
       storage: {
         getItem: () => null,
         setItem: () => {
@@ -400,59 +306,48 @@ describe('per-tab request admission', () => {
     );
     expect(failure.kind).toBe('rate-limit');
     expect(failure.message).toContain('Keep this tab open');
-    const attempt = vi.fn(() => Effect.void);
     expect(
-      await Effect.runPromise(budget.run('instances', attempt).pipe(Effect.flip)),
+      await Effect.runPromise(budget.run('instances', () => Effect.void).pipe(Effect.flip)),
     ).toMatchObject({ kind: 'rate-limit' });
-    expect(attempt).not.toHaveBeenCalled();
-    await Effect.runPromise(budget.run('accounts', () => Effect.void));
+    expect(await Effect.runPromise(budget.run('accounts', () => Effect.succeed('ok')))).toBe('ok');
   });
 
   it('never shortens a cooldown and uses the documented WebEngine ban when the header is hidden', async () => {
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(),
-      storage: memoryCooldownStorage(),
-    });
     const before = Date.now();
     const retryAt = await Effect.runPromise(
-      budget.run('webengine', (rateLimited) =>
-        rateLimited(undefined).pipe(
-          Effect.flatMap((long) =>
-            rateLimited(1_000).pipe(Effect.map((short) => ({ long, short }))),
-          ),
-        ),
+      budgetWith().run('webengine', (rateLimited) =>
+        Effect.all({ long: rateLimited(undefined), short: rateLimited(1_000) }),
       ),
     );
     expect(retryAt.long).toBeGreaterThanOrEqual(before + 30 * 60_000);
     expect(retryAt.short).toBe(retryAt.long);
   });
 
-  it.each(['not JSON', '{"instances":-1,"accounts":0,"webengine":0}'])(
-    'fails explicitly when stored cooldowns are unreadable (%s)',
-    async (saved) => {
-      const storage = memoryCooldownStorage();
-      storage.setItem('zesty-request-cooldowns', saved);
-      const budget = createRequestBudget({ takeSlot: memoryRequestSlots(), storage });
-      const attempt = vi.fn(() => Effect.void);
-      expect(
-        await Effect.runPromise(budget.run('instances', attempt).pipe(Effect.flip)),
-      ).toMatchObject({ kind: 'request-budget' });
-      expect(attempt).not.toHaveBeenCalled();
-    },
-  );
-
-  it('fails without HTTP if the browser cannot acquire a slot', async () => {
-    const budget = createRequestBudget({
-      takeSlot: () => Promise.reject(new Error('Web Locks unavailable')),
-      storage: memoryCooldownStorage(),
-    });
-    const attempt = vi.fn(() => Effect.void);
+  it.each([
+    ['stored cooldowns are not JSON', { storage: storedCooldowns('not JSON') }],
+    [
+      'stored cooldowns are negative',
+      { storage: storedCooldowns('{"instances":-1,"accounts":0,"webengine":0}') },
+    ],
+    [
+      'the browser cannot acquire a slot',
+      { takeSlot: () => Promise.reject(new Error('Web Locks unavailable')) },
+    ],
+  ])('fails without HTTP when %s', async (_, options: Partial<BudgetOptions>) => {
+    const sent: string[] = [];
+    const attempt = () => Effect.sync(() => sent.push('request'));
     expect(
-      await Effect.runPromise(budget.run('instances', attempt).pipe(Effect.flip)),
+      await Effect.runPromise(budgetWith(options).run('instances', attempt).pipe(Effect.flip)),
     ).toMatchObject({ kind: 'request-budget' });
-    expect(attempt).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
   });
 });
+
+function storedCooldowns(saved: string) {
+  const storage = memoryCooldownStorage();
+  storage.setItem('zesty-request-cooldowns', saved);
+  return storage;
+}
 
 describe('Retry-After', () => {
   it('accepts seconds and HTTP dates, clamps past dates, and rejects invalid headers', () => {

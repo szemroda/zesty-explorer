@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { generateRelationshipGraph, type CollectionField, type CollectionSchema } from '../domain';
+import {
+  generateRelationshipGraph,
+  type CollectionField,
+  type RelationshipDefinition,
+  type CollectionSchema,
+  type ContentItem,
+  type ModelZuid,
+} from '../domain';
 import { collectionNode as node } from '../test/fixtures';
 import {
   addCollectionNode,
@@ -18,166 +25,111 @@ import {
 } from './index';
 
 const graph = generateRelationshipGraph(200);
+const [parent0, parent1] = graph.parents.items as [ContentItem, ContentItem];
+const [child0, child1] = graph.children.items as [ContentItem, ContentItem];
+const custom = { kind: 'custom', parentField: ['childKey'], childField: ['parentKey'] } as const;
+const native = (fieldSide: 'parent' | 'child', field: string) =>
+  ({
+    kind: 'native',
+    fieldSide,
+    field: [field],
+    relatedModelZuid: fieldSide === 'parent' ? '6-fixture-children' : '6-fixture-parents',
+  }) as const;
+
+// The IDs of the child items related to each parent item, in parent order.
+function join(
+  parents: readonly ContentItem[],
+  children: readonly ContentItem[],
+  relationship: RelationshipDefinition,
+) {
+  const index = buildRelationshipIndex({ ...graph.children, items: children }, relationship);
+  const joined = joinRelatedItems({ ...graph.parents, items: parents }, index, relationship);
+  return parents.map((parent) => joined.get(parent.id));
+}
 
 describe('relationship indexes', () => {
   it('indexes custom scalar paths once and preserves all matches', () => {
-    const relationship = {
-      kind: 'custom',
-      parentField: ['childKey'],
-      childField: ['parentKey'],
-    } as const;
-    const index = buildRelationshipIndex(graph.children, relationship);
-    const joined = joinRelatedItems(graph.parents, index, relationship);
-
-    expect(joined.get(graph.parents.items[0]!.id)).toHaveLength(2);
-    expect(joined.get(graph.parents.items[100]!.id)).toEqual(
-      joined.get(graph.parents.items[0]!.id),
+    const joined = joinRelatedItems(
+      graph.parents,
+      buildRelationshipIndex(graph.children, custom),
+      custom,
     );
+    expect(joined.get(parent0.id)).toHaveLength(2);
+    expect(joined.get(graph.parents.items[100]!.id)).toEqual(joined.get(parent0.id));
   });
 
   it('joins a parent to more children than a function call can take as arguments', () => {
-    const childCount = 150_000;
-    const parent = graph.parents.items[0]!;
-    const items = Array.from({ length: childCount }, (_, index) => ({
-      ...graph.children.items[0]!,
+    const children = Array.from({ length: 150_000 }, (_, index) => ({
+      ...child0,
       id: `7-fanout-${index}` as const,
       fields: { parentKey: 'shared' },
     }));
-    const relationship = {
-      kind: 'custom',
-      parentField: ['childKey'],
-      childField: ['parentKey'],
-    } as const;
-
-    const joined = joinRelatedItems(
-      { ...graph.parents, items: [{ ...parent, fields: { childKey: 'shared' } }] },
-      buildRelationshipIndex({ ...graph.children, items }, relationship),
-      relationship,
-    );
-
-    expect(joined.get(parent.id)).toHaveLength(childCount);
+    const [related] = join([{ ...parent0, fields: { childKey: 'shared' } }], children, custom);
+    expect(related).toHaveLength(150_000);
   });
 
   it('uses strict typed equality and retains unmatched parents', () => {
-    const child = {
-      ...graph.children,
-      items: [
-        { ...graph.children.items[0]!, fields: { parentKey: 7 } },
-        { ...graph.children.items[1]!, fields: { parentKey: '7' } },
-      ],
-    };
-    const parent = {
-      ...graph.parents,
-      items: [
-        { ...graph.parents.items[0]!, fields: { childKey: 7 } },
-        { ...graph.parents.items[1]!, fields: { childKey: 'missing' } },
-      ],
-    };
-    const relationship = {
-      kind: 'custom',
-      parentField: ['childKey'],
-      childField: ['parentKey'],
-    } as const;
-    const joined = joinRelatedItems(
-      parent,
-      buildRelationshipIndex(child, relationship),
-      relationship,
-    );
-
-    expect(joined.get(parent.items[0]!.id)).toEqual([child.items[0]!.id]);
-    expect(joined.get(parent.items[1]!.id)).toEqual([]);
+    expect(
+      join(
+        [
+          { ...parent0, fields: { childKey: 7 } },
+          { ...parent1, fields: { childKey: 'missing' } },
+        ],
+        [
+          { ...child0, fields: { parentKey: 7 } },
+          { ...child1, fields: { parentKey: '7' } },
+        ],
+        custom,
+      ),
+    ).toEqual([[child0.id], []]);
   });
 
-  it('resolves native item references and proposes every matching field', () => {
-    const fields: CollectionField[] = [
-      {
-        id: '12-author123',
-        name: 'author',
-        label: 'Author',
-        kind: 'relationship',
-        relatedModelZuid: '6-people123',
-      },
-      {
-        id: '12-review123',
-        name: 'reviewer',
-        label: 'Reviewer',
-        kind: 'relationship',
-        relatedModelZuid: '6-people123',
-      },
-    ];
-    const schema: CollectionSchema = { modelZuid: '6-stories12', label: 'Stories', fields };
-    expect(findNativeRelationships(schema, '6-people123').map((field) => field.name)).toEqual([
+  it.each([
+    ['an item reference list', [child0.id, child1.id]],
+    ['a one_to_many value stored as comma-separated ZUIDs', `${child0.id},${child1.id}`],
+  ])('resolves a native relationship field holding %s', (_, value) => {
+    const parent = { ...parent0, fields: { links: value } };
+    expect(join([parent], graph.children.items, native('parent', 'links'))).toEqual([
+      ['7-child-000000', '7-child-000001'],
+    ]);
+  });
+
+  it('joins child items through a native relationship field declared by the child', () => {
+    const child = { ...child0, fields: { article: { zuid: parent0.id } } };
+    expect(join([parent0], [child], native('child', 'article'))).toEqual([[child0.id]]);
+  });
+
+  it('proposes every native relationship field, on either collection', () => {
+    const link = (name: string, relatedModelZuid: ModelZuid): CollectionField => ({
+      id: `12-${name}123`,
+      name,
+      label: name,
+      kind: 'relationship',
+      relatedModelZuid,
+    });
+    const stories: CollectionSchema = {
+      modelZuid: '6-stories12',
+      label: 'Stories',
+      fields: [link('author', '6-people123'), link('reviewer', '6-people123')],
+    };
+    expect(findNativeRelationships(stories, '6-people123').map((field) => field.name)).toEqual([
       'author',
       'reviewer',
     ]);
 
-    const parent = {
-      ...graph.parents,
-      items: [
-        {
-          ...graph.parents.items[0]!,
-          fields: {
-            author: { zuid: graph.children.items[0]!.id },
-            reviewers: [graph.children.items[0]!.id, graph.children.items[1]!.id],
-          },
-        },
-      ],
-    };
-    const nativeRelationship = {
-      kind: 'native',
-      fieldSide: 'parent',
-      field: ['reviewers'],
-      relatedModelZuid: '6-fixture-children',
-    } as const;
-    const nativeIndex = buildRelationshipIndex(graph.children, nativeRelationship);
-    expect(
-      joinRelatedItems(parent, nativeIndex, nativeRelationship).get(parent.items[0]!.id),
-    ).toEqual([graph.children.items[0]!.id, graph.children.items[1]!.id]);
-  });
-
-  it('splits a one_to_many value stored as comma-separated ZUIDs', () => {
-    const [first, second] = graph.children.items;
-    const parent = {
-      ...graph.parents,
-      items: [{ ...graph.parents.items[0]!, fields: { highlights: `${first!.id},${second!.id}` } }],
-    };
-    const relationship = {
-      kind: 'native',
-      fieldSide: 'parent',
-      field: ['highlights'],
-      relatedModelZuid: '6-fixture-children',
-    } as const;
-
-    const index = buildRelationshipIndex(graph.children, relationship);
-    expect(joinRelatedItems(parent, index, relationship).get(parent.items[0]!.id)).toEqual([
-      '7-child-000000',
-      '7-child-000001',
-    ]);
-  });
-
-  it('proposes a native relationship declared by the child collection', () => {
-    const parentSchema: CollectionSchema = {
-      modelZuid: '6-articles123',
-      label: 'Articles',
-      fields: [{ id: '12-title123', name: 'title', label: 'Title', kind: 'text' }],
-    };
-    const childSchema: CollectionSchema = {
+    const comments: CollectionSchema = {
       modelZuid: '6-comments123',
       label: 'Comments',
-      fields: [
-        {
-          id: '12-article123',
-          name: 'article',
-          label: 'Article',
-          kind: 'relationship',
-          relatedModelZuid: '6-articles123',
-        },
-      ],
+      fields: [link('article', '6-articles123')],
     };
-
-    expect(findNativeRelationshipCandidates(parentSchema, childSchema)).toEqual([
+    const articles: CollectionSchema = {
+      modelZuid: '6-articles123',
+      label: 'Articles',
+      fields: [],
+    };
+    expect(findNativeRelationshipCandidates(articles, comments)).toEqual([
       {
-        field: childSchema.fields[0],
+        field: comments.fields[0],
         relationship: {
           kind: 'native',
           fieldSide: 'child',
@@ -188,86 +140,32 @@ describe('relationship indexes', () => {
     ]);
   });
 
-  it('joins child items through a native relationship field declared by the child', () => {
-    const parent = {
-      ...graph.parents,
-      items: [graph.parents.items[0]!],
-    };
-    const child = {
-      ...graph.children,
-      items: [
-        {
-          ...graph.children.items[0]!,
-          fields: { article: { zuid: graph.parents.items[0]!.id } },
-        },
-      ],
-    };
-    const relationship = {
-      kind: 'native' as const,
-      fieldSide: 'child' as const,
-      field: ['article'],
-      relatedModelZuid: '6-fixture-parents' as const,
-    };
-
-    const index = buildRelationshipIndex(child, relationship);
-    expect(joinRelatedItems(parent, index, relationship).get(parent.items[0]!.id)).toEqual([
-      child.items[0]!.id,
-    ]);
-  });
-
-  it('marks stale relationship paths without discarding the definition', () => {
-    const validation = validateRelationshipPaths(
-      { kind: 'custom', parentField: ['legacy'], childField: ['parentKey'] },
-      ['title', 'childKey'],
-      ['title', 'parentKey'],
-    );
-    expect(validation).toEqual({ valid: false, invalidPaths: ['parent.legacy'] });
-  });
-
-  it('validates the child field used by an inverse native relationship', () => {
-    const validation = validateRelationshipPaths(
-      {
-        kind: 'native',
-        fieldSide: 'child',
-        field: ['legacyArticle'],
-        relatedModelZuid: '6-articles123',
-      },
-      ['id', 'title'],
-      ['id', 'article'],
-    );
-
-    expect(validation).toEqual({ valid: false, invalidPaths: ['child.legacyArticle'] });
+  it.each<[RelationshipDefinition, string]>([
+    [{ kind: 'custom', parentField: ['legacy'], childField: ['parentKey'] }, 'parent.legacy'],
+    [{ ...native('child', 'legacyArticle') }, 'child.legacyArticle'],
+  ])('marks a stale relationship path without discarding it: %j', (relationship, invalid) => {
+    expect(
+      validateRelationshipPaths(relationship, ['id', 'childKey'], ['id', 'parentKey']),
+    ).toEqual({ valid: false, invalidPaths: [invalid] });
   });
 
   it('discovers and validates complete nested scalar paths', () => {
-    const parent = {
-      ...graph.parents,
-      items: [
-        {
-          ...graph.parents.items[0]!,
-          fields: { profile: { owner: { zuid: '7-owner-000001' } } },
-        },
-      ],
-    };
     const paths = scalarFieldPaths(
       {
         modelZuid: '6-fixture-parents',
         label: 'Parents',
         fields: [{ id: '12-profile0', name: 'profile', label: 'Profile', kind: 'structured' }],
       },
-      parent,
+      {
+        ...graph.parents,
+        items: [{ ...parent0, fields: { profile: { owner: { zuid: '7-owner-000001' } } } }],
+      },
     );
     expect(paths).toContain('profile.owner.zuid');
     expect(
-      validateRelationshipPaths(
-        {
-          kind: 'custom',
-          parentField: ['profile', 'owner', 'zuid'],
-          childField: ['parentKey'],
-        },
-        paths,
-        ['parentKey'],
-      ),
+      validateRelationshipPaths({ ...custom, parentField: ['profile', 'owner', 'zuid'] }, paths, [
+        'parentKey',
+      ]),
     ).toEqual({ valid: true, invalidPaths: [] });
   });
 });
@@ -276,12 +174,13 @@ describe('collection tree operations', () => {
   it('allows duplicate collection roles while keeping node IDs unique', () => {
     const root = node('node-root', '6-root');
     const first = addCollectionNode(root, 'node-root', node('node-author', '6-people'));
-    expect(first.ok).toBe(true);
-    if (!first.ok) return;
-    const second = addCollectionNode(first.root, 'node-root', node('node-reviewer', '6-people'));
-    expect(second.ok).toBe(true);
-    if (!second.ok) return;
-    expect(second.root.children.map((child) => child.id)).toEqual(['node-author', 'node-reviewer']);
+    const second = first.ok
+      ? addCollectionNode(first.root, 'node-root', node('node-reviewer', '6-people'))
+      : first;
+    expect(second.ok && second.root.children.map((child) => child.id)).toEqual([
+      'node-author',
+      'node-reviewer',
+    ]);
   });
 
   it('rejects cross-instance nodes, cycles, depth over five, and more than 20 nodes', () => {

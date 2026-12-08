@@ -1,31 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import type { CollectionReference } from '../domain';
+import { collectionNode, latestScope as latest } from '../test/fixtures';
 import { snapshotQueryKey } from './snapshot-state';
 
-const reference = {
-  instanceZuid: '8-instance',
-  modelZuid: '6-model',
-  deployment: 'production',
-  area: 'content',
-  apiBaseUrl: 'https://8-instance.api.zesty.io/v1',
-  managerBaseUrl: 'https://8-instance.manager.zesty.io',
-} satisfies CollectionReference;
+describe('snapshotQueryKey', () => {
+  it('separates deployment, content state and language, but not items of one collection', () => {
+    const { reference } = collectionNode('node-root', '6-model');
+    const key = snapshotQueryKey(reference, latest);
 
-describe('snapshot state identity', () => {
-  it('separates content state, language and deployment without item identity', () => {
-    const itemReference: CollectionReference = {
-      ...reference,
-      deployment: 'stage',
-      itemZuid: '7-ignored',
-    };
-    expect(snapshotQueryKey(reference, { state: 'latest', language: 'en-US' })).toBe(
-      '8-instance:production:6-model:latest:en-US',
-    );
-    expect(snapshotQueryKey(reference, { state: 'published', language: 'en-US' })).not.toBe(
-      snapshotQueryKey(reference, { state: 'latest', language: 'en-US' }),
-    );
-    expect(snapshotQueryKey(itemReference, { state: 'latest', language: 'de-DE' })).toBe(
-      '8-instance:stage:6-model:latest:de-DE',
-    );
+    const itemReference = { ...reference, itemZuid: '7-ignored' };
+    expect(snapshotQueryKey(itemReference, latest)).toBe(key);
+    const variants = [
+      snapshotQueryKey({ ...reference, deployment: 'stage' }, latest),
+      snapshotQueryKey(reference, { ...latest, state: 'published' }),
+      snapshotQueryKey(reference, { ...latest, language: 'de-DE' }),
+    ];
+    expect(new Set([key, ...variants]).size).toBe(4);
   });
 });

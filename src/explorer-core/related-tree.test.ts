@@ -64,20 +64,16 @@ const schemas = new Map(
 );
 const collections = indexRelatedCollections(schemas.values(), new Map());
 
-function build(rootModel: string): CollectionNode {
+function build(rootModel: string, index = collections): CollectionNode {
   let next = 0;
-  return buildRelatedTree(
-    collectionNode('node-root', model(rootModel)),
-    collections,
-    (related, name) => {
-      next += 1;
-      return {
-        ...collectionNode(`node-${next}`, related.modelZuid),
-        name,
-        relationship: related.relationship,
-      };
-    },
-  );
+  return buildRelatedTree(collectionNode('node-root', model(rootModel)), index, (related, name) => {
+    next += 1;
+    return {
+      ...collectionNode(`node-${next}`, related.modelZuid),
+      name,
+      relationship: related.relationship,
+    };
+  });
 }
 
 function outline(node: CollectionNode, depth = 0): string[] {
@@ -143,14 +139,7 @@ describe('related tree', () => {
       ],
       new Map(),
     );
-    const tree = buildRelatedTree(
-      collectionNode('node-root', model('teams')),
-      twoWay,
-      (related) => ({
-        ...collectionNode('node-people', related.modelZuid),
-        relationship: related.relationship,
-      }),
-    );
+    const tree = build('teams', twoWay);
 
     // People.team may pair other items than Teams.members, so it stays one click away.
     expect(
@@ -177,13 +166,8 @@ describe('related tree', () => {
       ),
       new Map(),
     );
-    let next = 0;
-    const tree = buildRelatedTree(collectionNode('node-root', model('one')), chain, (related) => {
-      next += 1;
-      return { ...collectionNode(`node-${next}`, related.modelZuid), name: related.modelZuid };
-    });
 
-    expect(outline(tree)).toEqual(['node-root', '  6-two', '    6-three', '      6-four']);
+    expect(outline(build('one', chain))).toEqual(['node-root', '  two', '    three', '      four']);
   });
 
   it('suggests unused links that do not lead back up the path', () => {

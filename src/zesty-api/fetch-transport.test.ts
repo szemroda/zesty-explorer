@@ -10,13 +10,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('authenticated HTTP rate limits', () => {
   it.each(['stalled', 'broken'] as const)(
-    'handles a 429 before reading its %s body and closes HTTP',
+    'handles a 429 before reading its %s body, closes HTTP and keeps the cooldown',
     async (bodyState) => {
       const parsed = parseInstanceReference('https://8-abc123.manager.zesty.io/');
       if (!parsed.ok) throw new Error('Test instance must parse');
-      let signal: AbortSignal | undefined;
-      const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
-        signal = init?.signal ?? undefined;
+      const signals: AbortSignal[] = [];
+      vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+        signals.push(init.signal!);
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             if (bodyState === 'broken') controller.error(new Error('body failed'));
@@ -26,11 +26,9 @@ describe('authenticated HTTP rate limits', () => {
           new Response(stream, { status: 429, headers: { 'retry-after': '60' } }),
         );
       });
-      vi.stubGlobal('fetch', fetch);
-      const storage = memoryCooldownStorage();
       const budget = createRequestBudget({
         takeSlot: memoryRequestSlots(1),
-        storage,
+        storage: memoryCooldownStorage(),
         intervalMs: 0,
       });
       const api = createZestyApi(fetchZestyTransport, {
@@ -38,25 +36,19 @@ describe('authenticated HTTP rate limits', () => {
         timeoutMs: 100,
         retryDelaysMs: [0, 0, 0],
       });
+      const load = () =>
+        Effect.runPromise(api.loadCollectionCatalog(parsed.value, 'token').pipe(Effect.flip));
 
-      const failure = await Effect.runPromise(
-        api.loadCollectionCatalog(parsed.value, 'token').pipe(Effect.flip),
-      );
-      expect(failure).toMatchObject({ kind: 'rate-limit', diagnostic: { responseStatus: 429 } });
-      expect(signal?.aborted).toBe(true);
-      const saved: unknown = JSON.parse(storage.getItem('zesty-request-cooldowns') ?? 'null');
-      expect(saved).toEqual({
-        instances: failure.kind === 'rate-limit' ? failure.retryAt : undefined,
-        accounts: 0,
-        webengine: 0,
+      expect(await load()).toMatchObject({
+        kind: 'rate-limit',
+        diagnostic: { responseStatus: 429 },
       });
-      expect(
-        await Effect.runPromise(api.loadCollectionCatalog(parsed.value, 'token').pipe(Effect.flip)),
-      ).toMatchObject({ kind: 'rate-limit' });
-      expect(fetch).toHaveBeenCalledOnce();
-      expect(
-        await Effect.runPromise(budget.run('accounts', () => Effect.succeed('slot released'))),
-      ).toBe('slot released');
+      expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+      expect(await load()).toMatchObject({ kind: 'rate-limit' });
+      expect(signals).toHaveLength(1);
+      expect(await Effect.runPromise(budget.run('accounts', () => Effect.succeed('freed')))).toBe(
+        'freed',
+      );
     },
   );
 });

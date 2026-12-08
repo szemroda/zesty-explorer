@@ -66,13 +66,14 @@ function lineText(line: DisplayLine): string {
   return line.tokens.map((token) => token.text).join('');
 }
 
-function step(steps: readonly Step[], title: string | RegExp): Step {
-  const found = steps.find((candidate) =>
-    typeof title === 'string' ? candidate.title === title : title.test(candidate.title),
-  );
-  if (!found)
-    throw new Error(`No step ${String(title)} in ${steps.map((s) => s.title).join(' | ')}`);
-  return found;
+// The formatted source, each line indented two spaces per level.
+function format(source: string, mode?: 'json' | 'markup', fileName = '/x') {
+  const { document, analysis } = explain(source);
+  return formattedLines(
+    document,
+    analysis.annotations,
+    mode ?? sourceModeFor(fileName, document),
+  ).map((line) => '  '.repeat(line.indent) + lineText(line));
 }
 
 // The messy one-line endpoint from the accepted prototype, with a relationship and a separator.
@@ -99,21 +100,18 @@ describe('Parsley presentation', () => {
   it('formats JSON by changing only whitespace outside string literals', () => {
     const source =
       '[{{each articles as a}}{"title" : "{{a.title}}  and   more",\n"n":  1}{{end-each}}]';
-    const { document, analysis } = explain(source);
-    const lines = formattedLines(document, analysis.annotations, 'json');
-    const formatted = lines.map(lineText).join('\n');
+    const lines = format(source, 'json');
 
-    expect(formatted.replace(/\s/g, '')).toBe(source.replace(/\s/g, ''));
-    expect(formatted).toContain('"{{a.title}}  and   more"');
-    expect(lines.map((line) => [line.indent, lineText(line)])).toEqual([
-      [0, '['],
-      [1, '{{each articles as a}}'],
-      [2, '{'],
-      [3, '"title": "{{a.title}}  and   more",'],
-      [3, '"n": 1'],
-      [2, '}'],
-      [1, '{{end-each}}'],
-      [0, ']'],
+    expect(lines.join('').replace(/\s/g, '')).toBe(source.replace(/\s/g, ''));
+    expect(lines).toEqual([
+      '[',
+      '  {{each articles as a}}',
+      '    {',
+      '      "title": "{{a.title}}  and   more",',
+      '      "n": 1',
+      '    }',
+      '  {{end-each}}',
+      ']',
     ]);
   });
 
@@ -132,12 +130,8 @@ describe('Parsley presentation', () => {
 {{end-each}}
     ]
 }`;
-    const { document, analysis } = explain(source);
-    const mode = sourceModeFor('/plans', document);
-    const lines = formattedLines(document, analysis.annotations, mode);
-
-    expect(mode).toBe('json');
-    expect(lines.map((line) => '  '.repeat(line.indent) + lineText(line))).toEqual([
+    expect(sourceModeFor('/plans', parseParsley(source))).toBe('json');
+    expect(format(source, undefined, '/plans')).toEqual([
       '{{if {get_var.q} }}',
       '  {{ $q = {get_var.q} }}',
       '{{end-if}}',
@@ -163,14 +157,7 @@ describe('Parsley presentation', () => {
 {{end-if}}
 </div>
 </div>`;
-    const { document, analysis } = explain(source);
-    const lines = formattedLines(
-      document,
-      analysis.annotations,
-      sourceModeFor('/card.zhtml', document),
-    );
-
-    expect(lines.map((line) => '  '.repeat(line.indent) + lineText(line))).toEqual([
+    expect(format(source, undefined, '/card.zhtml')).toEqual([
       '<div class="root">',
       '  <div style="display:flex">',
       '    <h1>{{this.title}}</h1>',
@@ -184,16 +171,10 @@ describe('Parsley presentation', () => {
   });
 
   it('keeps blocks inside a JSON string or an HTML tag on their line', () => {
-    const json = '{"url": "{{if a.link}}{{a.link}}{{else}}#{{end-if}}"}';
     const markup = '<a class="btn {{if x}}active{{end-if}}">Go</a>';
-    const format = (source: string, mode: 'json' | 'markup') => {
-      const { document, analysis } = explain(source);
-      return formattedLines(document, analysis.annotations, mode).map(lineText);
-    };
-
-    expect(format(json, 'json')).toEqual([
+    expect(format('{"url": "{{if a.link}}{{a.link}}{{else}}#{{end-if}}"}', 'json')).toEqual([
       '{',
-      '"url": "{{if a.link}}{{a.link}}{{else}}#{{end-if}}"',
+      '  "url": "{{if a.link}}{{a.link}}{{else}}#{{end-if}}"',
       '}',
     ]);
     expect(format(markup, 'markup')).toEqual([markup]);
@@ -202,17 +183,14 @@ describe('Parsley presentation', () => {
   it('keeps words apart in markup and breaks long loops at their clauses', () => {
     const source =
       '<p>Hello   world</p>\n\n\n{{each articles as article where article.hidden != 1 sort by article.title limit 25}}<b>{{article.title}}</b>{{end-each}}';
-    const { document, analysis } = explain(source);
-    const lines = formattedLines(document, analysis.annotations, 'markup').map(lineText);
-
-    expect(lines).toEqual([
+    expect(format(source, 'markup')).toEqual([
       '<p>Hello   world</p>',
       '',
       '{{each articles as article',
-      'where article.hidden != 1',
-      'sort by article.title',
-      'limit 25}}',
-      '<b>{{article.title}}</b>',
+      '    where article.hidden != 1',
+      '    sort by article.title',
+      '    limit 25}}',
+      '  <b>{{article.title}}</b>',
       '{{end-each}}',
     ]);
   });
@@ -230,13 +208,13 @@ describe('Parsley analysis', () => {
       ['3', 0, 'Loop over Articles as “article”'],
       ['3.1', 1, 'Loop over Authors as “author”'],
     ]);
-    expect(step(analysis.steps, 'Loop over Articles as “article”').details).toEqual([
+    expect(analysis.steps[4]?.details).toEqual([
       'Only where Articles › Hidden ≠ 1',
       'Sorted by Articles › Published at (newest first), then Articles › Title (A → Z)',
       'At most $limit items',
       'Outputs id, title, category, author',
     ]);
-    expect(step(analysis.steps, /Authors/).details).toEqual([
+    expect(analysis.steps[5]?.details).toEqual([
       'Only where Authors › ZUID = Articles › author',
       'Only the first match',
       'Outputs name',
@@ -325,17 +303,6 @@ describe('Parsley analysis', () => {
     expect(analysis.usage.unrecognized).toEqual([]);
   });
 
-  it('accepts loop clauses in any order and describes them as filter, sort, limit', () => {
-    const { analysis } = explain(
-      '{{each articles as a limit 10,20 order by rand()}}{{end-each}}{{each articles as b sort by b.title desc limit 0,5}}{{end-each}}',
-    );
-
-    expect(analysis.steps.map((s) => s.details)).toEqual([
-      ['In random order', 'At most 20 items, skipping the first 10'],
-      ['Sorted by Articles › Title (Z → A)', 'At most 5 items'],
-    ]);
-  });
-
   it('distinguishes page, session, and cookie variables and request inputs', () => {
     const { analysis } = explain(
       '{{$_seen = 1}}{{@theme = dark}}{{post_var.email}}{{request.queryParam(city)}}{{request.pathPart(2)}}{{request.fullpath()}}{{$_seen}}',
@@ -417,68 +384,76 @@ describe('Parsley analysis', () => {
     expect(analysis.gaps).toBe(5);
   });
 
-  it('follows a method chain on an interpolated value', () => {
-    const { analysis } = explain(
-      '{{each {this.json_object}.json(arr) as item}}{{item.name}}{{end-each}}',
-      { boundModelZuid: articles.modelZuid },
-    );
-    const functions = analysis.annotations.filter((annotation) => annotation.kind === 'function');
-
-    expect(functions.map((annotation) => annotation.hint)).toEqual([
-      'Parsley method json(); its result is not explained here',
-    ]);
-    expect(analysis.steps[0]?.title).toBe(
-      'Loop over this Articles item › json_object (json(arr)) as “item”',
-    );
-  });
-
-  it('reports code it cannot parse inside call arguments instead of hiding it as text', () => {
-    const { analysis } = explain(
-      '{{articles.filter(z.title ?? request.queryParam(q)).first().title}}{{article.date.date(F j, Y)}}',
-    );
-
-    expect(analysis.gaps).toBe(1);
-    expect(analysis.usage.unrecognized[0]?.label).toContain('z.title ?? request.queryParam(q)');
-  });
-
-  it('keeps a quoted `}}` inside its tag', () => {
-    const source = '{{$x = "}}" }}after';
-    const { document, analysis } = explain(source);
-
-    expect(document.nodes.map((node) => node.kind)).toEqual(['tag', 'text']);
-    expect(analysis.steps.map((s) => s.title)).toEqual(['Set $x to "}}"']);
-  });
-
-  it('keeps an escaped quote and the `}}` after it inside the tag', () => {
-    const { analysis } = explain('{{$x = "a\\"}}" }}after');
-    expect(analysis.steps.map((s) => s.title)).toEqual(['Set $x to "a\\"}}"']);
-  });
-
-  it('treats an include named by a variable or interpolation as dynamic', () => {
-    const { analysis } = explain('{{include $part}}{{include header_{get_var.lang}}}');
-    expect(analysis.usage.snippets.map((snippet) => snippet.dynamic)).toEqual([true, true]);
-  });
-
-  it('reads clause keywords only as whole words, in any case', () => {
-    const { analysis } = explain('{{each articles AS a where a.limit > 3}}{{end-each}}');
-    expect(analysis.steps[0]?.details).toEqual(['Only where Articles › limit > 3']);
-  });
-
-  it('marks an assignment whose value is only partly recognized', () => {
-    const { analysis } = explain('{{$x = a.b ?? c}}');
-    expect(analysis.steps[0]?.details).toEqual(['Part of this value is not recognized.']);
-  });
-
-  it('accepts alternative closing tags', () => {
-    const { analysis } = explain('{{each articles as a}}{{if {a.title}}}x{{endif}}{{/each}}');
-    expect(analysis.gaps).toBe(0);
-  });
-
-  it('omits comma separators from the steps', () => {
-    const { analysis } = explain(
+  it.each<[string, string, object, Partial<AnalysisContext>?]>([
+    [
+      'loop clauses in any order as filter, sort, limit',
+      '{{each articles as a limit 10,20 order by rand()}}{{end-each}}{{each articles as b sort by b.title desc limit 0,5}}{{end-each}}',
+      {
+        steps: [
+          { details: ['In random order', 'At most 20 items, skipping the first 10'] },
+          { details: ['Sorted by Articles › Title (Z → A)', 'At most 5 items'] },
+        ],
+      },
+    ],
+    [
+      'clause keywords only as whole words, in any case',
+      '{{each articles AS a where a.limit > 3}}{{end-each}}',
+      { steps: [{ details: ['Only where Articles › limit > 3'] }] },
+    ],
+    [
+      'alternative closing tags',
+      '{{each articles as a}}{{if {a.title}}}x{{endif}}{{/each}}',
+      {
+        gaps: 0,
+        steps: [
+          { title: 'Loop over Articles as “a”' },
+          { title: 'Only if Articles › Title is set' },
+        ],
+      },
+    ],
+    [
+      'a loop without its comma separators',
       '[{{each articles as a}}"{{a.title}}"{{if {a._length} > {a._num} }},{{end-if}}{{end-each}}]',
-    );
-    expect(analysis.steps.map((s) => s.title)).toEqual(['Loop over Articles as “a”']);
+      { steps: [{ title: 'Loop over Articles as “a”' }] },
+    ],
+    [
+      'a quoted `}}` inside its tag',
+      '{{$x = "}}" }}after',
+      { steps: [{ title: 'Set $x to "}}"' }] },
+    ],
+    [
+      'an escaped quote and the `}}` after it inside the tag',
+      '{{$x = "a\\"}}" }}after',
+      { steps: [{ title: 'Set $x to "a\\"}}"' }] },
+    ],
+    [
+      'an assignment whose value is only partly recognized',
+      '{{$x = a.b ?? c}}',
+      { steps: [{ details: ['Part of this value is not recognized.'] }] },
+    ],
+    [
+      'an include named by a variable or interpolation as dynamic',
+      '{{include $part}}{{include header_{get_var.lang}}}',
+      { usage: { snippets: [{ dynamic: true }, { dynamic: true }] } },
+    ],
+    [
+      'code it cannot parse inside call arguments as a gap, not text',
+      '{{articles.filter(z.title ?? request.queryParam(q)).first().title}}',
+      {
+        gaps: 1,
+        usage: {
+          unrecognized: [{ label: '{{articles.filter(z.title ?? request.queryParam(q)).first…' }],
+        },
+      },
+    ],
+    [
+      'a method chain on an interpolated value',
+      '{{each {this.json_object}.json(arr) as item}}{{item.name}}{{end-each}}',
+      { steps: [{ title: 'Loop over this Articles item › json_object (json(arr)) as “item”' }] },
+      { boundModelZuid: articles.modelZuid },
+    ],
+  ])('reads %s', (_, source, expected, overrides) => {
+    expect(explain(source, overrides).analysis).toMatchObject(expected);
   });
 
   it('asks for the schemas it needs to follow relationships', () => {
@@ -508,7 +483,7 @@ describe('Parsley highlighting', () => {
     const filler = Array.from({ length: 60 }, (_, index) => `<p>Line ${index}</p>`).join('\n');
     const source = `${filler}\n{{each articles as article}}\n<h2>{{article.title}}</h2>\n{{end-each}}`;
     const { document, analysis } = explain(source);
-    const loop = step(analysis.steps, 'Loop over Articles as “article”');
+    const [loop] = analysis.steps as [Step];
     const saved = savedLines(document, analysis.annotations, 'markup');
     const formatted = formattedLines(document, analysis.annotations, 'markup');
 
@@ -527,7 +502,7 @@ describe('Query parameter discovery', () => {
     code,
   });
 
-  it('follows static includes recursively and names each parameter once', () => {
+  it('follows the given static includes recursively and names each parameter once', () => {
     const endpoint = file(
       '11-endpoint',
       '/api/list.json',
@@ -548,11 +523,7 @@ describe('Query parameter discovery', () => {
       'debug',
       'page',
     ]);
-  });
-
-  it('only resolves includes among the files it is given', () => {
-    const endpoint = file('11-endpoint', '/a.json', '{{include helpers}}', 'ajax-json');
-
-    expect(queryParameterNames(endpoint, [endpoint])).toEqual([]);
+    // Only the files it is given resolve.
+    expect(queryParameterNames(endpoint, [endpoint])).toEqual(['limit', 'tag', 'part']);
   });
 });

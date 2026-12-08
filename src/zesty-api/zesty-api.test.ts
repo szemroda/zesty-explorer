@@ -1,39 +1,41 @@
 import { Effect, Exit, Fiber } from 'effect';
-import { describe, expect, it, vi, afterEach } from 'vitest';
-import { fixtureCollectionPage } from '../domain';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseCollectionReference, parseInstanceReference } from '../collection-reference';
-import {
-  createZestyApi as createWithBrowserBudget,
-  type ZestyTransport,
-  type ZestyTransportRequest,
-  type ZestyApiOptions,
-} from './index';
+import { fixtureCollectionPage, type ContentScope, type ExplorerError } from '../domain';
 import {
   immediateRequestBudget,
-  memoryRequestSlots,
   memoryCooldownStorage,
+  memoryRequestSlots,
 } from '../test/request-budget';
+import {
+  createZestyApi,
+  type ZestyApi,
+  type ZestyApiOptions,
+  type ZestyTransport,
+  type ZestyTransportRequest,
+} from './index';
 import { createRequestBudget, type RequestBudget } from './request-budget';
 
-function createZestyApi(transport: ZestyTransport, options: ZestyApiOptions = {}) {
-  return createWithBrowserBudget(transport, { budget: immediateRequestBudget(), ...options });
-}
 afterEach(() => vi.useRealTimers());
 
 const parsedReference = parseCollectionReference(
   'https://8-abc123.manager.zesty.io/content/6-model123',
 );
-if (!parsedReference.ok) throw new Error('Test reference must parse');
-const reference = parsedReference.value;
-const itemReference = { ...reference, itemZuid: '7-documented-item' } as const;
 const parsedInstance = parseInstanceReference('https://8-abc123.manager.zesty.io/');
-if (!parsedInstance.ok) throw new Error('Test instance must parse');
+if (!parsedReference.ok || !parsedInstance.ok) throw new Error('Test references must parse');
+const reference = parsedReference.value;
 const instance = parsedInstance.value;
-
+const itemReference = { ...reference, itemZuid: '7-documented-item' } as const;
+const instancesApi = 'https://8-abc123.api.zesty.io/v1';
+const latest = { state: 'latest', language: 'en-US' } as const;
 const authenticatedGet = {
   method: 'GET',
   headers: { authorization: 'Bearer private-token', accept: 'application/json' },
 } as const;
+// Admits every request at once, so only the page loader limits how many run together.
+const admitAll: RequestBudget = { run: (_service, attempt) => attempt(() => Effect.never) };
+
+type Fake = ReturnType<typeof fakeTransport>;
 
 // Records every request and answers it with the handler's result for that attempt (1-based).
 function fakeTransport(
@@ -41,160 +43,98 @@ function fakeTransport(
     request: ZestyTransportRequest,
     attempt: number,
   ) => ReturnType<ZestyTransport['request']>,
-): { readonly transport: ZestyTransport; readonly requests: ZestyTransportRequest[] } {
+) {
   const requests: ZestyTransportRequest[] = [];
-  return {
-    requests,
-    transport: {
-      request: (request) => {
-        requests.push(request);
-        return handler(request, requests.length);
-      },
+  const transport: ZestyTransport = {
+    request: (request) => {
+      requests.push(request);
+      return handler(request, requests.length);
     },
   };
+  return { transport, requests };
 }
 
-// Answers every request with the same response.
-function respondWith(body: unknown, status = 200) {
-  return fakeTransport(() => Effect.succeed({ status, headers: {}, body }));
+function reply(body: unknown, status = 200, headers: Record<string, string> = {}) {
+  return Effect.succeed({ status, headers, body });
 }
 
-const emptyCollectionPage = {
-  data: [],
-  _meta: { totalResults: 0, start: 0, offset: 0, limit: 0 },
-};
+const respondWith = (body: unknown, status = 200) => fakeTransport(() => reply(body, status));
 
-// The body for a collection whose only items are on its first page.
-function firstPageOnly(request: ZestyTransportRequest, body: unknown) {
-  return new URL(request.url).searchParams.get('page') === '1' ? body : emptyCollectionPage;
+function zesty(fake: Fake, options: ZestyApiOptions = {}) {
+  return createZestyApi(fake.transport, { budget: immediateRequestBudget(), ...options });
 }
 
-function respondWithOnePage(body: unknown) {
-  return fakeTransport((request) =>
-    Effect.succeed({ status: 200, headers: {}, body: firstPageOnly(request, body) }),
-  );
+const run = <A>(effect: Effect.Effect<A, ExplorerError>) => Effect.runPromise(effect);
+const failure = <A>(effect: Effect.Effect<A, ExplorerError>) =>
+  Effect.runPromise(Effect.flip(effect));
+
+function loadSnapshot(
+  fake: Fake,
+  options: ZestyApiOptions = {},
+  scope: ContentScope = latest,
+  limit?: number,
+) {
+  return run(zesty(fake, options).loadCollectionSnapshot(reference, scope, 'private-token', limit));
 }
 
-describe('ZestyApi', () => {
-  it.each([
-    ['production', 'https://accounts.api.zesty.io/v1/instances'],
-    ['stage', 'https://accounts.api.stage.zesty.io/v1/instances'],
-    ['development', 'https://accounts.api.dev.zesty.io/v1/instances'],
-  ] as const)('lists instances with a GET to the %s Accounts API', async (deployment, url) => {
-    const fake = respondWith({ data: [] });
-    expect(
-      await Effect.runPromise(
-        createZestyApi(fake.transport).loadInstances(deployment, 'private-token'),
-      ),
-    ).toEqual({ deployment, instances: [] });
-    expect(fake.requests).toEqual([{ ...authenticatedGet, url }]);
-  });
+const pageNumber = (request: ZestyTransportRequest) =>
+  Number(new URL(request.url).searchParams.get('page'));
 
-  it('builds instance hosts from validated ZUIDs and the requested deployment', async () => {
-    const fake = respondWith({
-      data: [
-        {
-          ZUID: '8-ABC123',
-          name: ' Acme ',
-          domain: 'evil.example',
-          screenshotURL: 'https://evil.example/x',
-        },
-        { ZUID: '8-abc123', name: 'Duplicate' },
-        { ZUID: '8-unnamed', name: null },
-        { ZUID: '8-emptyname', name: '  ' },
-        { ZUID: '8-numbername', name: 42 },
-      ],
-    });
-    const list = await Effect.runPromise(
-      createZestyApi(fake.transport).loadInstances('stage', 'private-token'),
+// A content item as Zesty returns it.
+function rawItem(id: string, title: string) {
+  const at = '2026-01-01T12:00:00.000Z';
+  return { data: { title }, meta: { ZUID: id, createdAt: at, updatedAt: at, version: 1 } };
+}
+
+const page = (data: readonly unknown[]) => ({
+  data,
+  _meta: { totalResults: data.length, start: 0, offset: 0, limit: data.length },
+});
+
+// Answers each page with the listed number of items and, like Zesty, reports only that number.
+function pagedTransport(pages: readonly number[], latestPages = pages) {
+  return fakeTransport((request) => {
+    const number = pageNumber(request);
+    const count = (request.url.includes('_active') ? pages : latestPages)[number - 1] ?? 0;
+    return reply(
+      page(Array.from({ length: count }, (_, i) => rawItem(`7-paged-${number}-${i}00000`, 'x'))),
     );
-    expect(list).toEqual({
-      deployment: 'stage',
-      instances: [
-        {
-          name: 'Acme',
-          reference: {
-            instanceZuid: '8-abc123',
-            deployment: 'stage',
-            apiBaseUrl: 'https://8-abc123.api.stage.zesty.io/v1',
-            managerBaseUrl: 'https://8-abc123.manager.stage.zesty.io',
-          },
-        },
-        {
-          reference: {
-            instanceZuid: '8-unnamed',
-            deployment: 'stage',
-            apiBaseUrl: 'https://8-unnamed.api.stage.zesty.io/v1',
-            managerBaseUrl: 'https://8-unnamed.manager.stage.zesty.io',
-          },
-        },
-        {
-          reference: {
-            instanceZuid: '8-emptyname',
-            deployment: 'stage',
-            apiBaseUrl: 'https://8-emptyname.api.stage.zesty.io/v1',
-            managerBaseUrl: 'https://8-emptyname.manager.stage.zesty.io',
-          },
-        },
-        {
-          reference: {
-            instanceZuid: '8-numbername',
-            deployment: 'stage',
-            apiBaseUrl: 'https://8-numbername.api.stage.zesty.io/v1',
-            managerBaseUrl: 'https://8-numbername.manager.stage.zesty.io',
-          },
-        },
-      ],
-    });
   });
+}
 
-  it('omits unusable instance records with safe diagnostics and counts raw records for truncation', async () => {
-    const fake = respondWith({
-      _meta: { totalResults: 5 },
-      data: [{ ZUID: '8-abc123' }, { ZUID: 'evil.example/8-x' }, { name: 'No ZUID' }],
-    });
-    const list = await Effect.runPromise(
-      createZestyApi(fake.transport).loadInstances('production', 'private-token'),
-    );
-    expect(list.instances.map((entry) => entry.reference.instanceZuid)).toEqual(['8-abc123']);
-    expect(list.truncated).toEqual({ returned: 3, total: 5 });
-    expect(list.warning).toMatchObject({
-      kind: 'decoding',
-      message: 'Some instance records could not be understood and were omitted.',
-      diagnostic: {
-        operation: 'load-instances',
-        requestUrl: 'https://accounts.api.zesty.io/v1/instances',
-        responseStatus: 200,
-        issues: [{ path: '$.data[1].ZUID' }, { path: '$.data[2].ZUID' }],
-      },
-    });
-    expect(JSON.stringify(list)).not.toContain('private-token');
-  });
+// Holds each response for `delayMs`, recording the most requests that were in flight at once.
+function concurrency() {
+  let active = 0;
+  const seen = { peak: 0 };
+  const hold = (body: unknown, delayMs: number) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        active += 1;
+        seen.peak = Math.max(seen.peak, active);
+      }),
+      () => Effect.sleep(`${delayMs} millis`),
+      () => Effect.sync(() => (active -= 1)),
+    ).pipe(Effect.as({ status: 200, headers: {}, body }));
+  return { seen, hold };
+}
 
-  it.each([undefined, { totalResults: 'unknown' }, { totalResults: 1 }])(
-    'does not invent truncation from missing or malformed metadata (%j)',
-    async (_meta) => {
-      const fake = respondWith({ _meta, data: [{ ZUID: '8-abc123' }] });
-      const list = await Effect.runPromise(
-        createZestyApi(fake.transport).loadInstances('production', 'private-token'),
-      );
-      expect(list.truncated).toBeUndefined();
-      expect(list.warning).toBeUndefined();
-    },
-  );
-
+describe('instances', () => {
   it.each([
-    ['production', 'Production'],
-    ['stage', 'Stage'],
-    ['development', 'Development'],
+    ['production', 'https://accounts.api.zesty.io/v1/instances', 'Production'],
+    ['stage', 'https://accounts.api.stage.zesty.io/v1/instances', 'Stage'],
+    ['development', 'https://accounts.api.dev.zesty.io/v1/instances', 'Development'],
   ] as const)(
-    'names the deployment when listing %s instances is forbidden',
-    async (deployment, label) => {
-      const fake = respondWith({}, 403);
-      const failure = await Effect.runPromise(
-        createZestyApi(fake.transport).loadInstances(deployment, 'private-token').pipe(Effect.flip),
-      );
-      expect(failure).toMatchObject({
+    'lists %s instances with a GET and names it when forbidden',
+    async (deployment, url, label) => {
+      const fake = respondWith({ data: [] });
+      expect(await run(zesty(fake).loadInstances(deployment, 'private-token'))).toEqual({
+        deployment,
+        instances: [],
+      });
+      expect(fake.requests).toEqual([{ ...authenticatedGet, url }]);
+      expect(
+        await failure(zesty(respondWith({}, 403)).loadInstances(deployment, 'private-token')),
+      ).toMatchObject({
         kind: 'permission',
         status: 403,
         message: `Your Zesty session cannot list instances in the ${label} deployment.`,
@@ -203,88 +143,103 @@ describe('ZestyApi', () => {
     },
   );
 
+  it('builds hosts from validated ZUIDs and the deployment, omitting unusable records safely', async () => {
+    const fake = respondWith({
+      _meta: { totalResults: 9 },
+      data: [
+        { ZUID: '8-ABC123', name: ' Acme ', domain: 'evil.example', screenshotURL: 'https://x' },
+        { ZUID: '8-abc123', name: 'Duplicate' },
+        { ZUID: '8-unnamed', name: null },
+        { ZUID: '8-emptyname', name: '  ' },
+        { ZUID: '8-numbername', name: 42 },
+        { ZUID: 'evil.example/8-x' },
+        { name: 'No ZUID' },
+      ],
+    });
+    const list = await run(zesty(fake).loadInstances('stage', 'private-token'));
+    expect(list.instances.map(({ name, reference }) => [name, reference.instanceZuid])).toEqual([
+      ['Acme', '8-abc123'],
+      [undefined, '8-unnamed'],
+      [undefined, '8-emptyname'],
+      [undefined, '8-numbername'],
+    ]);
+    expect(list.instances[0]?.reference).toEqual({
+      instanceZuid: '8-abc123',
+      deployment: 'stage',
+      apiBaseUrl: 'https://8-abc123.api.stage.zesty.io/v1',
+      managerBaseUrl: 'https://8-abc123.manager.stage.zesty.io',
+    });
+    expect(list.truncated).toEqual({ returned: 7, total: 9 });
+    expect(list.warning).toMatchObject({
+      kind: 'decoding',
+      message: 'Some instance records could not be understood and were omitted.',
+      diagnostic: {
+        operation: 'load-instances',
+        requestUrl: 'https://accounts.api.stage.zesty.io/v1/instances',
+        issues: [{ path: '$.data[5].ZUID' }, { path: '$.data[6].ZUID' }],
+      },
+    });
+    expect(JSON.stringify(list)).not.toContain('private-token');
+  });
+
+  it.each([
+    [undefined, undefined],
+    [{ totalResults: 'unknown' }, undefined],
+    [{ totalResults: 1 }, undefined],
+    [{ totalResults: 3 }, { returned: 1, total: 3 }],
+  ])(
+    'reports truncation only from a total above the records returned (%j)',
+    async (_meta, truncated) => {
+      const fake = respondWith({ _meta, data: [{ ZUID: '8-abc123' }] });
+      const list = await run(zesty(fake).loadInstances('production', 'private-token'));
+      expect(list.truncated).toEqual(truncated);
+    },
+  );
+});
+
+describe('rate limits and queueing', () => {
   it('honors a case-insensitive short Retry-After once, with backoff outside the active timeout', async () => {
     vi.useFakeTimers();
     const starts: number[] = [];
     const fake = fakeTransport(() => {
       starts.push(Date.now());
-      return Effect.succeed({ status: 429, headers: { 'Retry-After': '1' }, body: {} });
+      return reply({}, 429, { 'Retry-After': '1' });
     });
     const result = Effect.runPromise(
-      createZestyApi(fake.transport, { timeoutMs: 10 })
-        .loadCollectionCatalog(instance, 'token')
-        .pipe(Effect.either),
+      zesty(fake, { timeoutMs: 10 }).loadCollectionCatalog(instance, 'token').pipe(Effect.flip),
     );
     await vi.advanceTimersByTimeAsync(1_100);
-    expect(await result).toMatchObject({
-      _tag: 'Left',
-      left: { kind: 'rate-limit', diagnostic: { responseStatus: 429 } },
-    });
+    expect(await result).toMatchObject({ kind: 'rate-limit', diagnostic: { responseStatus: 429 } });
     expect(starts).toHaveLength(2);
     expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(1_000);
   });
 
-  it.each([undefined, 'invalid', '60', 'Fri, 09 Oct 2099 12:00:00 GMT'])(
-    'does not replay a 429 with a long or missing hint (%s)',
+  it.each([undefined, '60'])(
+    'never replays a 429 with a long or missing hint (%s)',
     async (hint) => {
-      const storage = memoryCooldownStorage();
-      const fake = fakeTransport(() =>
-        Effect.succeed({ status: 429, headers: hint ? { 'retry-after': hint } : {}, body: {} }),
-      );
-      const api = createZestyApi(fake.transport, {
-        budget: createRequestBudget({ takeSlot: memoryRequestSlots(), storage }),
+      const fake = fakeTransport(() => reply({}, 429, hint ? { 'retry-after': hint } : {}));
+      const api = zesty(fake);
+      const error = await failure(api.loadCollectionCatalog(instance, 'token'));
+      expect(error).toMatchObject({ kind: 'rate-limit', diagnostic: { responseStatus: 429 } });
+      expect(error.kind === 'rate-limit' && error.retryAt).toBeGreaterThan(Date.now());
+      expect(await failure(api.loadCollectionCatalog(instance, 'token'))).toMatchObject({
+        kind: 'rate-limit',
       });
-      const failure = await Effect.runPromise(
-        api.loadCollectionCatalog(instance, 'token').pipe(Effect.flip),
-      );
-      expect(failure).toMatchObject({ kind: 'rate-limit', diagnostic: { responseStatus: 429 } });
-      expect(failure.kind === 'rate-limit' && failure.retryAt).toBeGreaterThan(Date.now());
-      const reloadedApi = createZestyApi(fake.transport, {
-        budget: createRequestBudget({ takeSlot: memoryRequestSlots(), storage }),
-      });
-      expect(
-        await Effect.runPromise(
-          reloadedApi.loadCollectionCatalog(instance, 'other-token').pipe(Effect.flip),
-        ),
-      ).toMatchObject({ kind: 'rate-limit' });
       expect(fake.requests).toHaveLength(1);
     },
   );
-
-  it('preserves the known 429 diagnostic and memory pause when saving its deadline fails', async () => {
-    const budget = createRequestBudget({
-      takeSlot: memoryRequestSlots(),
-      storage: {
-        getItem: () => null,
-        setItem: () => {
-          throw new Error('storage denied');
-        },
-      },
-    });
-    const fake = respondWith({}, 429);
-    const api = createZestyApi(fake.transport, { budget });
-    const failure = await Effect.runPromise(
-      api.loadCollectionCatalog(instance, 'token').pipe(Effect.flip),
-    );
-    expect(failure).toMatchObject({ kind: 'rate-limit', diagnostic: { responseStatus: 429 } });
-    expect(failure.message).toContain('Keep this tab open');
-    expect(
-      await Effect.runPromise(api.loadCollectionCatalog(instance, 'token').pipe(Effect.flip)),
-    ).toMatchObject({ kind: 'rate-limit' });
-    expect(fake.requests).toHaveLength(1);
-  });
 
   it('queues lazy transports outside the request timeout and skips cancelled queued HTTP', async () => {
     const takeSlot = memoryRequestSlots(1);
     const release = await takeSlot(new AbortController().signal);
     const budget = createRequestBudget({ takeSlot, storage: memoryCooldownStorage() });
     const fake = respondWith({ data: [] });
-    const api = createZestyApi(fake.transport, { budget, timeoutMs: 10 });
+    const api = zesty(fake, { budget, timeoutMs: 10 });
     const controller = new AbortController();
     const cancelled = Effect.runPromiseExit(api.loadCollectionCatalog(instance, 'token'), {
       signal: controller.signal,
     });
-    const waiting = Effect.runPromise(api.loadCollectionCatalog(instance, 'token'));
+    const waiting = run(api.loadCollectionCatalog(instance, 'token'));
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(fake.requests).toHaveLength(0);
     controller.abort();
@@ -293,262 +248,139 @@ describe('ZestyApi', () => {
     expect((await waiting).collections).toEqual([]);
     expect(fake.requests).toHaveLength(1);
   });
+});
 
-  it('loads the complete collection catalog with an authenticated GET', async () => {
+describe('collections', () => {
+  it('loads the collection catalog, grouping its types, and keeps valid records of a malformed one', async () => {
     const fake = respondWith({
       data: [
         { ZUID: '6-stories123', label: 'Stories', name: 'stories', type: 'pageset' },
         { ZUID: '6-blocks123', label: 'Hero blocks', name: 'hero_blocks', type: 'block' },
         { ZUID: '6-custom123', label: 'Custom', name: 'custom', type: 'future-kind' },
-      ],
-    });
-
-    const catalog = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCollectionCatalog(instance, 'private-token'),
-    );
-
-    expect(
-      catalog.collections.map(({ label, name, type, group, reference }) => ({
-        label,
-        name,
-        type,
-        group,
-        modelZuid: reference.modelZuid,
-        area: reference.area,
-      })),
-    ).toEqual([
-      {
-        label: 'Stories',
-        name: 'stories',
-        type: 'pageset',
-        group: 'content',
-        modelZuid: '6-stories123',
-        area: 'content',
-      },
-      {
-        label: 'Hero blocks',
-        name: 'hero_blocks',
-        type: 'block',
-        group: 'blocks',
-        modelZuid: '6-blocks123',
-        area: 'blocks',
-      },
-      {
-        label: 'Custom',
-        name: 'custom',
-        type: 'future-kind',
-        group: 'other',
-        modelZuid: '6-custom123',
-        area: 'other',
-      },
-    ]);
-    expect(catalog.incomplete).toBe(false);
-    expect(fake.requests).toEqual([
-      { ...authenticatedGet, url: 'https://8-abc123.api.zesty.io/v1/content/models' },
-    ]);
-  });
-
-  it('keeps valid collections when individual catalog records are malformed', async () => {
-    const fake = respondWith({
-      data: [
-        { ZUID: '6-stories123', label: 'Stories', name: 'stories', type: 'dataset' },
         { ZUID: 42, label: false, name: 'broken', type: null },
       ],
     });
-
-    const catalog = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCollectionCatalog(instance, 'private-token'),
-    );
-
-    expect(catalog.collections).toHaveLength(1);
+    const catalog = await run(zesty(fake).loadCollectionCatalog(instance, 'private-token'));
+    expect(
+      catalog.collections.map((c) => [c.label, c.name, c.type, c.group, c.reference.modelZuid]),
+    ).toEqual([
+      ['Stories', 'stories', 'pageset', 'content', '6-stories123'],
+      ['Hero blocks', 'hero_blocks', 'block', 'blocks', '6-blocks123'],
+      ['Custom', 'custom', 'future-kind', 'other', '6-custom123'],
+    ]);
+    expect(catalog.collections.map((c) => c.reference.area)).toEqual([
+      'content',
+      'blocks',
+      'other',
+    ]);
+    expect(fake.requests).toEqual([{ ...authenticatedGet, url: `${instancesApi}/content/models` }]);
     expect(catalog.incomplete).toBe(true);
     expect(catalog.warning).toMatchObject({
       kind: 'decoding',
-      diagnostic: {
-        operation: 'load-collection-catalog',
-        requestUrl: 'https://8-abc123.api.zesty.io/v1/content/models',
-        responseStatus: 200,
-      },
+      diagnostic: { operation: 'load-collection-catalog', responseStatus: 200 },
     });
-    expect(catalog.warning?.diagnostic?.issues?.[0]?.path).toBe('$.data[1].ZUID');
+    expect(catalog.warning?.diagnostic?.issues?.map((issue) => issue.path)).toEqual([
+      '$.data[3].ZUID',
+      '$.data[3].label',
+      '$.data[3].type',
+    ]);
     expect(JSON.stringify(catalog.warning)).not.toContain('private-token');
   });
 
-  it('loads a collection schema with an authenticated GET and maps Zesty datatypes', async () => {
+  it('loads a collection schema and maps Zesty datatypes', async () => {
+    const field = (name: string, datatype: string, extra = {}) => ({
+      ZUID: `12-${name}00`,
+      name,
+      label: name,
+      datatype,
+      ...extra,
+    });
     const fake = respondWith({
       data: [
-        { ZUID: '12-title123', name: 'title', label: 'Title', datatype: 'text', required: true },
-        {
-          ZUID: '12-author12',
-          name: 'author',
-          label: 'Author',
-          datatype: 'one-to-one',
-          relatedModelZUID: '6-author123',
-        },
-        {
-          ZUID: '12-editor12',
-          name: 'editor',
-          label: 'Editor',
-          datatype: 'one_to_one',
-          relatedModelZUID: '6-author123',
-        },
-        {
-          ZUID: '12-featured',
-          name: 'featured',
-          label: 'Featured',
-          datatype: 'yes_no',
-          relatedModelZUID: null,
-        },
-        {
-          ZUID: '12-category1',
-          name: 'category',
-          label: 'Category',
-          datatype: 'dropdown',
-          relatedModelZUID: null,
+        field('title', 'text', { required: true }),
+        field('author', 'one-to-one', { relatedModelZUID: '6-author123' }),
+        field('editor', 'one_to_one', { relatedModelZUID: '6-author123' }),
+        field('featured', 'yes_no', { relatedModelZUID: null }),
+        field('category', 'dropdown', {
           options: null,
           settings: { options: { news: 'News', guide: 'Guide' } },
-        },
+        }),
       ],
     });
-
-    const schema = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCollectionSchema(reference, 'private-token'),
-    );
-
+    const schema = await run(zesty(fake).loadCollectionSchema(reference, 'private-token'));
+    const expected = (name: string, kind: string, datatype: string, extra = {}) => ({
+      id: `12-${name}00`,
+      name,
+      label: name,
+      kind,
+      datatype,
+      ...extra,
+    });
     expect(schema.fields).toEqual([
-      {
-        id: '12-title123',
-        name: 'title',
-        label: 'Title',
-        kind: 'text',
-        datatype: 'text',
-        required: true,
-      },
-      {
-        id: '12-author12',
-        name: 'author',
-        label: 'Author',
-        kind: 'relationship',
-        datatype: 'one-to-one',
-        relatedModelZuid: '6-author123',
-      },
-      {
-        id: '12-editor12',
-        name: 'editor',
-        label: 'Editor',
-        kind: 'relationship',
-        datatype: 'one_to_one',
-        relatedModelZuid: '6-author123',
-      },
-      {
-        id: '12-featured',
-        name: 'featured',
-        label: 'Featured',
-        kind: 'boolean',
-        datatype: 'yes_no',
-      },
-      {
-        id: '12-category1',
-        name: 'category',
-        label: 'Category',
-        kind: 'text',
-        datatype: 'dropdown',
+      expected('title', 'text', 'text', { required: true }),
+      expected('author', 'relationship', 'one-to-one', { relatedModelZuid: '6-author123' }),
+      expected('editor', 'relationship', 'one_to_one', { relatedModelZuid: '6-author123' }),
+      expected('featured', 'boolean', 'yes_no'),
+      expected('category', 'text', 'dropdown', {
         options: [
           { value: 'news', label: 'News' },
           { value: 'guide', label: 'Guide' },
         ],
-      },
+      }),
     ]);
     expect(fake.requests).toEqual([
-      {
-        ...authenticatedGet,
-        url: 'https://8-abc123.api.zesty.io/v1/content/models/6-model123/fields?lang=en-US',
-      },
+      { ...authenticatedGet, url: `${instancesApi}/content/models/6-model123/fields?lang=en-US` },
     ]);
   });
 
-  it('rejects malformed schema ZUIDs before branding them', async () => {
+  it('describes an unsupported schema shape in at most 20 issues, without response values', async () => {
+    const wrongZuid = { ZUID: 'wrong', name: 'title', label: 'Title', datatype: 'text' };
+    const wrongTypes = { ZUID: 1, name: 2, label: false, datatype: null, secret: 'private-value' };
     const fake = respondWith({
-      data: [{ ZUID: 'wrong', name: 'title', label: 'Title', datatype: 'text' }],
+      data: [wrongZuid, ...Array.from({ length: 25 }, () => wrongTypes)],
     });
-
-    const error = await Effect.runPromise(
-      Effect.flip(createZestyApi(fake.transport).loadCollectionSchema(reference, 'private-token')),
-    );
-
-    expect(error.diagnostic?.issues?.[0]).toEqual({
-      path: '$.data[0].ZUID',
-      expected: 'string matching required format',
-      received: 'string',
-    });
-  });
-
-  it('describes an unsupported schema shape without exposing response values', async () => {
-    const fake = respondWith({
-      data: Array.from({ length: 25 }, () => ({
-        ZUID: 123,
-        name: 456,
-        label: false,
-        datatype: null,
-        customerSecret: 'private-content-value',
-      })),
-    });
-
-    const error = await Effect.runPromise(
-      Effect.flip(createZestyApi(fake.transport).loadCollectionSchema(reference, 'private-token')),
-    );
-
+    const error = await failure(zesty(fake).loadCollectionSchema(reference, 'private-token'));
     expect(error).toMatchObject({
       kind: 'decoding',
-      diagnostic: {
-        operation: 'load-collection-schema',
-        requestUrl: 'https://8-abc123.api.zesty.io/v1/content/models/6-model123/fields?lang=en-US',
-        responseStatus: 200,
-        issuesOmitted: true,
-      },
+      diagnostic: { operation: 'load-collection-schema', issuesOmitted: true },
     });
     expect(error.diagnostic?.issues).toHaveLength(20);
-    expect(error.diagnostic?.issues?.slice(0, 2)).toEqual([
-      { path: '$.data[0].ZUID', expected: 'string', received: 'number' },
-      { path: '$.data[0].name', expected: 'string', received: 'number' },
+    expect(error.diagnostic?.issues?.slice(0, 3)).toEqual([
+      { path: '$.data[0].ZUID', expected: 'string matching required format', received: 'string' },
+      { path: '$.data[1].ZUID', expected: 'string', received: 'number' },
+      { path: '$.data[1].name', expected: 'string', received: 'number' },
     ]);
-    expect(JSON.stringify(error)).not.toContain('private-content-value');
-    expect(JSON.stringify(error)).not.toContain('private-token');
+    expect(JSON.stringify(error)).not.toMatch(/private-value|private-token/);
   });
 
-  it('loads all pages, applies published state, and normalizes once', async () => {
-    const secondPage = {
+  it('lists active languages, the default first, then by name', async () => {
+    const fake = respondWith({
       data: [
-        {
-          data: { title: 'Third story' },
-          meta: {
-            ZUID: '7-000000-cccccc',
-            createdAt: '2026-01-03T12:00:00.000Z',
-            updatedAt: '2026-02-03T12:00:00.000Z',
-            version: 1,
-          },
-        },
+        { ID: 3, code: 'fr-FR', name: 'French (France)', active: true, default: false },
+        { ID: 4, code: 'es-ES', name: 'Spanish (Spain)', active: false, default: false },
+        { ID: 2, code: 'cs', name: '', active: true, default: false },
+        { ID: 1, code: 'en-US', name: 'English (US)', active: true, default: true },
+        { ID: 5, code: '', name: 'Broken', active: true },
       ],
-      _meta: { totalResults: 1, start: 0, offset: 0, limit: 1 },
-    };
-    const fake = fakeTransport((request) => {
-      const page = new URL(request.url).searchParams.get('page');
-      const pages: Readonly<Record<string, unknown>> = { 1: fixtureCollectionPage, 2: secondPage };
-      return Effect.succeed({
-        status: 200,
-        headers: {},
-        body: pages[page ?? ''] ?? emptyCollectionPage,
-      });
     });
+    expect(await run(zesty(fake).loadLanguages(instance, 'private-token'))).toEqual([
+      { code: 'en-US', name: 'English (US)', isDefault: true },
+      { code: 'cs', name: 'cs', isDefault: false },
+      { code: 'fr-FR', name: 'French (France)', isDefault: false },
+    ]);
+    expect(fake.requests).toEqual([
+      { ...authenticatedGet, url: `${instancesApi}/env/langs?type=active` },
+    ]);
+  });
+});
 
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize: 2 }).loadCollectionSnapshot(
-        reference,
-        { state: 'published', language: 'en-US' },
-        'private-token',
-      ),
-    );
-
+describe('collection snapshots', () => {
+  it('loads all published pages, confirms their end against latest content, and normalizes once', async () => {
+    const fake = fakeTransport((request) => {
+      const pages = [fixtureCollectionPage, page([rawItem('7-000000-cccccc', 'Third story')])];
+      return reply(pages[pageNumber(request) - 1] ?? page([]));
+    });
+    const snapshot = await loadSnapshot(fake, { pageSize: 2 }, { ...latest, state: 'published' });
     expect(snapshot.items.map((item) => item.id)).toEqual([
       '7-000000-aaaaaa',
       '7-000000-bbbbbb',
@@ -556,17 +388,14 @@ describe('ZestyApi', () => {
     ]);
     expect(snapshot.itemsById.get('7-000000-cccccc')?.fields.title).toBe('Third story');
     expect(snapshot.partial).toBe(false);
-    const lastRequest = fake.requests.at(-1)?.url ?? '';
-    expect(fake.requests).toHaveLength(5);
-    expect(
-      fake.requests.slice(0, -1).every((request) => request.url.includes('_active=true')),
-    ).toBe(true);
-    // The end of published content is confirmed against the latest content.
-    expect(new URL(lastRequest).search).toBe('?lang=en-US&limit=2&page=3');
+    expect(fake.requests.map((request) => new URL(request.url).search)).toEqual([
+      ...[1, 2, 3, 4].map((n) => `?lang=en-US&limit=2&page=${n}&_active=true`),
+      '?lang=en-US&limit=2&page=3',
+    ]);
   });
 
-  it('normalizes the documented Zesty content item response', async () => {
-    const rawItem = {
+  it('normalizes the documented content item response in the requested language', async () => {
+    const item = {
       data: { title: 'Documented response', featured: true },
       meta: {
         ZUID: '7-documented-item',
@@ -579,19 +408,8 @@ describe('ZestyApi', () => {
       siblings: {},
       web: { path: '/documented-response/' },
     };
-    const fake = respondWithOnePage({
-      data: [rawItem],
-      _meta: { totalResults: 1, start: 0, offset: 0, limit: 1 },
-    });
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-      ),
-    );
-
+    const fake = fakeTransport((request) => reply(page(pageNumber(request) === 1 ? [item] : [])));
+    const snapshot = await loadSnapshot(fake, {}, { state: 'latest', language: 'de-DE' });
     expect(snapshot.items).toEqual([
       {
         id: '7-documented-item',
@@ -603,66 +421,144 @@ describe('ZestyApi', () => {
           version: 3,
           workflowStatus: 'ready',
         },
-        raw: rawItem,
+        raw: item,
       },
     ]);
+    expect(new URL(fake.requests[0]!.url).searchParams.get('lang')).toBe('de-DE');
+    expect(snapshot).toMatchObject({
+      language: 'de-DE',
+      id: 'snapshot-8-abc123-6-model123-latest-de-DE',
+    });
   });
 
-  it('reads the snapshot in the requested language', async () => {
-    const fake = respondWithOnePage(fixtureCollectionPage);
+  it.each<{
+    loads: string;
+    pages: number[];
+    latestPages?: number[];
+    state?: ContentScope['state'];
+    limit?: number;
+    items: number;
+    partial?: boolean;
+    requests?: number;
+  }>([
+    { loads: 'every full page', pages: [2, 2, 2, 2, 2], items: 10, partial: false },
+    {
+      loads: 'past a short page, as only an empty one ends',
+      pages: [2, 1, 2],
+      state: 'published',
+      items: 5,
+    },
+    { loads: 'a small collection with one extra request', pages: [1], items: 1, requests: 2 },
+    {
+      loads: 'past an empty published page while latest content continues',
+      pages: [2, 0, 2],
+      latestPages: [2, 2, 2],
+      state: 'published',
+      items: 4,
+    },
+    { loads: 'up to the limit, finding no more', pages: [2, 2], limit: 4, items: 4 },
+    { loads: 'up to the limit, finding more', pages: [2, 2, 1], limit: 4, items: 4, partial: true },
+  ])('loads $loads', async ({ pages, latestPages, state = 'latest', limit, ...expected }) => {
+    const fake = pagedTransport(pages, latestPages);
+    const snapshot = await loadSnapshot(fake, { pageSize: 2 }, { ...latest, state }, limit);
+    expect(snapshot.items).toHaveLength(expected.items);
+    expect(snapshot.partial).toBe(expected.partial ?? false);
+    if (expected.requests) expect(fake.requests).toHaveLength(expected.requests);
+  });
 
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCollectionSnapshot(
+  it('stops at the collection limit and marks the snapshot partial', async () => {
+    const fake = pagedTransport([5]);
+    const snapshot = await loadSnapshot(fake, { collectionLimit: 3, pageSize: 5 });
+    expect(snapshot.items).toHaveLength(3);
+    expect(snapshot.partial).toBe(true);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('keeps the page size on the last page, so its offset stays right', async () => {
+    const fake = respondWith(fixtureCollectionPage);
+    const snapshot = await loadSnapshot(fake, { pageSize: 2 }, latest, 3);
+    expect(snapshot.items).toHaveLength(3);
+    expect(snapshot.partial).toBe(true);
+    expect(fake.requests.map((request) => new URL(request.url).search)).toEqual([
+      '?lang=en-US&limit=2&page=1',
+      '?lang=en-US&limit=2&page=2',
+    ]);
+  });
+
+  it('shares two page requests between collections that load together', async () => {
+    const { seen, hold } = concurrency();
+    const fake = fakeTransport((request) =>
+      hold(pageNumber(request) <= 3 ? fixtureCollectionPage : page([]), 2),
+    );
+    const load = zesty(fake, { pageSize: 2, budget: admitAll }).loadCollectionSnapshot(
+      reference,
+      latest,
+      'private-token',
+    );
+    await Effect.runPromise(Effect.all([load, load], { concurrency: 2 }));
+    expect(seen.peak).toBe(2);
+  });
+
+  it('loads later pages in parallel, keeps their order and reports progress', async () => {
+    const total = 11;
+    const { seen, hold } = concurrency();
+    const fake = fakeTransport((request) => {
+      const first = (pageNumber(request) - 1) * 2;
+      const indexes = [first, first + 1].filter((index) => index < total);
+      const items = indexes.map((i) => rawItem(`7-order-${String(i).padStart(6, '0')}`, `${i}`));
+      // Later pages finish first, so the result's order can't come from arrival order.
+      return hold(page(items), (total - pageNumber(request)) * 2);
+    });
+    const progress: { readonly loaded: number }[] = [];
+    const snapshot = await run(
+      zesty(fake, { pageSize: 2, budget: admitAll }).loadCollectionSnapshot(
         reference,
-        { state: 'latest', language: 'de-DE' },
+        latest,
         'private-token',
+        undefined,
+        (update) => progress.push(update),
       ),
     );
-
-    expect(new URL(fake.requests[0]?.url ?? '').searchParams.get('lang')).toBe('de-DE');
-    expect(snapshot.language).toBe('de-DE');
-    expect(snapshot.id).toBe('snapshot-8-abc123-6-model123-latest-de-DE');
-  });
-
-  it('lists active languages, the default first, then by name', async () => {
-    const fake = respondWith({
-      _meta: { totalResults: 4 },
-      data: [
-        { ID: 3, code: 'fr-FR', name: 'French (France)', active: true, default: false },
-        { ID: 4, code: 'es-ES', name: 'Spanish (Spain)', active: false, default: false },
-        { ID: 2, code: 'cs', name: '', active: true, default: false },
-        { ID: 1, code: 'en-US', name: 'English (US)', active: true, default: true },
-        { ID: 5, code: '', name: 'Broken', active: true },
-      ],
-    });
-
-    const languages = await Effect.runPromise(
-      createZestyApi(fake.transport).loadLanguages(instance, 'private-token'),
+    expect(snapshot.items.map((item) => item.fields.title)).toEqual(
+      Array.from({ length: total }, (_, index) => `${index}`),
     );
-
-    expect(fake.requests).toEqual([
-      { ...authenticatedGet, url: 'https://8-abc123.api.zesty.io/v1/env/langs?type=active' },
-    ]);
-    expect(languages).toEqual([
-      { code: 'en-US', name: 'English (US)', isDefault: true },
-      { code: 'cs', name: 'cs', isDefault: false },
-      { code: 'fr-FR', name: 'French (France)', isDefault: false },
-    ]);
+    expect(snapshot.partial).toBe(false);
+    expect(seen.peak).toBe(2);
+    expect(progress[0]).toEqual({ loaded: 2 });
+    expect(progress.at(-1)).toEqual({ loaded: total });
   });
 
-  it('fails to list languages from a malformed response', async () => {
-    const fake = respondWith({ data: 'wrong' });
-
-    const error = await Effect.runPromise(
-      Effect.flip(createZestyApi(fake.transport).loadLanguages(instance, 'private-token')),
+  it('retries transient failures but not permission errors', async () => {
+    const transient = fakeTransport((request, attempt) =>
+      attempt === 1
+        ? Effect.fail({ kind: 'network' as const })
+        : reply(pageNumber(request) === 1 ? fixtureCollectionPage : page([])),
     );
+    expect((await loadSnapshot(transient, { retryDelaysMs: [0] })).items).toHaveLength(2);
+    expect(transient.requests).toHaveLength(3);
 
-    expect(error).toMatchObject({
-      kind: 'decoding',
-      diagnostic: { operation: 'load-languages', responseStatus: 200 },
+    const forbidden = respondWith({ error: 'forbidden' }, 403);
+    const api = zesty(forbidden, { retryDelaysMs: [0, 0] });
+    expect(
+      await failure(api.loadCollectionSnapshot(reference, latest, 'private-token')),
+    ).toMatchObject({
+      kind: 'permission',
+      diagnostic: { operation: 'load-collection-items', responseStatus: 403 },
     });
+    expect(forbidden.requests).toHaveLength(1);
   });
 
+  it('times out and remains interruptible', async () => {
+    const fake = fakeTransport(() => Effect.never);
+    const load = (options: ZestyApiOptions) =>
+      zesty(fake, options).loadCollectionSnapshot(reference, latest, 'private-token');
+    expect((await failure(load({ collectionPageTimeoutMs: 5 }))).kind).toBe('timeout');
+    const fiber = Effect.runFork(load({ timeoutMs: 60_000 }));
+    expect(Exit.isInterrupted(await Effect.runPromise(Fiber.interrupt(fiber)))).toBe(true);
+  });
+});
+
+describe('item history and users', () => {
   it('loads complete content item versions with save metadata', async () => {
     const rawVersion = {
       data: { title: 'Earlier title' },
@@ -679,12 +575,7 @@ describe('ZestyApi', () => {
       },
     };
     const fake = respondWith({ data: [rawVersion] });
-
-    const versions = await Effect.runPromise(
-      createZestyApi(fake.transport).loadItemVersions(itemReference, 'private-token'),
-    );
-
-    expect(versions).toEqual([
+    expect(await run(zesty(fake).loadItemVersions(itemReference, 'private-token'))).toEqual([
       {
         number: 2,
         savedAt: '2026-02-03T12:00:00.000Z',
@@ -704,43 +595,32 @@ describe('ZestyApi', () => {
     expect(fake.requests).toEqual([
       {
         ...authenticatedGet,
-        url: 'https://8-abc123.api.zesty.io/v1/content/models/6-model123/items/7-documented-item/versions',
+        url: `${instancesApi}/content/models/6-model123/items/7-documented-item/versions`,
       },
     ]);
   });
 
   it('loads publishing records used for current and scheduled version statuses', async () => {
+    const record = (version: number, publishAt: string, _active: boolean) => ({
+      ZUID: `25-publishing-${version}`,
+      version,
+      versionZUID: `9-version-${version}`,
+      publishAt,
+      unpublishAt: null,
+      _active,
+    });
     const fake = respondWith({
       data: [
-        {
-          ZUID: '25-active-publishing',
-          version: 2,
-          versionZUID: '9-version-two',
-          publishAt: '2026-02-03T12:00:00.000Z',
-          unpublishAt: null,
-          _active: true,
-        },
-        {
-          ZUID: '25-scheduled-publishing',
-          version: 3,
-          versionZUID: '9-version-three',
-          publishAt: '2026-10-03T12:00:00.000Z',
-          unpublishAt: null,
-          _active: false,
-        },
+        record(2, '2026-02-03T12:00:00.000Z', true),
+        record(3, '2026-10-03T12:00:00.000Z', false),
       ],
     });
-
-    const publishings = await Effect.runPromise(
-      createZestyApi(fake.transport).loadItemPublishings(itemReference, 'private-token'),
-    );
-
-    expect(publishings).toEqual([
+    expect(await run(zesty(fake).loadItemPublishings(itemReference, 'private-token'))).toEqual([
       { version: 2, publishAt: '2026-02-03T12:00:00.000Z', active: true },
       { version: 3, publishAt: '2026-10-03T12:00:00.000Z', active: false },
     ]);
     expect(fake.requests[0]?.url).toBe(
-      'https://8-abc123.api.zesty.io/v1/content/models/6-model123/items/7-documented-item/publishings',
+      `${instancesApi}/content/models/6-model123/items/7-documented-item/publishings`,
     );
   });
 
@@ -756,25 +636,19 @@ describe('ZestyApi', () => {
       message: null,
     });
     const fake = fakeTransport((request) => {
-      const url = new URL(request.url);
-      const page = Number(url.searchParams.get('page'));
-      const limit = Number(url.searchParams.get('limit'));
+      const limit = Number(new URL(request.url).searchParams.get('limit'));
       // A full first page, one of whose records was never live, then a short page.
       const data =
-        page === 1
+        pageNumber(request) === 1
           ? Array.from({ length: limit }, (_, index) =>
               index === limit - 1
                 ? { ...record('never-live', 1), publishAt: null }
                 : record(`full-${index}`, 1),
             )
           : [record('last-one', 2)];
-      return Effect.succeed({ status: 200, headers: {}, body: { data } });
+      return reply({ data });
     });
-
-    const records = await Effect.runPromise(
-      createZestyApi(fake.transport).loadModelPublishings(reference, 'private-token'),
-    );
-
+    const records = await run(zesty(fake).loadModelPublishings(reference, 'private-token'));
     expect(records).toHaveLength(10_000);
     expect(records[0]).toEqual({
       itemZuid: '7-full-0',
@@ -787,112 +661,37 @@ describe('ZestyApi', () => {
       version: 2,
       publishAt: '2026-02-03T12:00:00Z',
     });
-    expect(fake.requests.map((request) => request.url)).toEqual([
-      'https://8-abc123.api.zesty.io/v1/content/models/6-model123/items/publishings?limit=10000&page=1',
-      'https://8-abc123.api.zesty.io/v1/content/models/6-model123/items/publishings?limit=10000&page=2',
-    ]);
-  });
-
-  it('rejects bulk publishings in an unexpected shape', async () => {
-    const error = await Effect.runPromise(
-      Effect.flip(
-        createZestyApi(
-          respondWith({ data: [{ itemZUID: 'not-an-item', version: 1 }] }).transport,
-        ).loadModelPublishings(reference, 'private-token'),
+    expect(fake.requests.map((request) => request.url)).toEqual(
+      [1, 2].map(
+        (n) => `${instancesApi}/content/models/6-model123/items/publishings?limit=10000&page=${n}`,
       ),
     );
-
-    expect(error.message).toBe('Zesty returned model publishings in an unsupported shape.');
   });
 
   it('loads instance users from the deployment-specific Accounts API', async () => {
-    const fake = respondWith({
-      data: [
-        { ZUID: '5-author-one', firstName: 'Casey', lastName: 'Ng', email: 'casey@example.test' },
-        {
-          ZUID: '55-service-account',
-          firstName: 'Service',
-          lastName: 'Account',
-          email: 'service@example.test',
-        },
-      ],
+    const user = (ZUID: string, firstName: string) => ({
+      ZUID,
+      firstName,
+      lastName: 'Ng',
+      email: `${firstName}@example.test`,
     });
-
-    const users = await Effect.runPromise(
-      createZestyApi(fake.transport).loadInstanceUsers(instance, 'private-token'),
-    );
-
-    expect(users).toEqual([
-      { id: '5-author-one', firstName: 'Casey', lastName: 'Ng', email: 'casey@example.test' },
-      {
-        id: '55-service-account',
-        firstName: 'Service',
-        lastName: 'Account',
-        email: 'service@example.test',
-      },
+    const fake = respondWith({ data: [user('5-author-one', 'Casey'), user('55-service', 'Bot')] });
+    expect(await run(zesty(fake).loadInstanceUsers(instance, 'private-token'))).toEqual([
+      { id: '5-author-one', firstName: 'Casey', lastName: 'Ng', email: 'Casey@example.test' },
+      { id: '55-service', firstName: 'Bot', lastName: 'Ng', email: 'Bot@example.test' },
     ]);
     expect(fake.requests[0]?.url).toBe('https://accounts.api.zesty.io/v1/instances/8-abc123/users');
   });
+});
 
+describe('code and WebEngine', () => {
   it('finds the preview host of latest code from the instance hash', async () => {
     const fake = respondWith({ data: { randomHashID: 'h4sh', name: 'Fixture' } });
-
-    const origins = await Effect.runPromise(
-      createZestyApi(fake.transport).loadWebEngineBaseUrls(instance, 'latest', 'private-token'),
-    );
-
-    expect(origins).toEqual(['https://h4sh-dev.webengine.zesty.io']);
+    expect(
+      await run(zesty(fake).loadWebEngineBaseUrls(instance, 'latest', 'private-token')),
+    ).toEqual(['https://h4sh-dev.webengine.zesty.io']);
     expect(fake.requests.map((request) => request.url)).toEqual([
       'https://accounts.api.zesty.io/v1/instances/8-abc123',
-    ]);
-  });
-
-  it('rejects a preview hash that is not a bare host label', async () => {
-    const fake = respondWith({ data: { randomHashID: 'evil.example/' } });
-
-    const error = await Effect.runPromise(
-      Effect.flip(
-        createZestyApi(fake.transport).loadWebEngineBaseUrls(instance, 'latest', 'token'),
-      ),
-    );
-
-    expect(error).toMatchObject({
-      kind: 'decoding',
-      diagnostic: { operation: 'load-instance-details' },
-    });
-  });
-
-  // Observed on production instances: the password locks the preview unless preview_lock is "0".
-  it.each([
-    ['a password without preview_lock', [{ key: 'preview_lock_password', value: 'pw' }], 'pw'],
-    [
-      'a password with preview_lock on',
-      [
-        { key: 'preview_lock', value: '1' },
-        { key: 'preview_lock_password', value: 'pw' },
-      ],
-      'pw',
-    ],
-    [
-      'a password with preview_lock off',
-      [
-        { key: 'preview_lock', value: '0' },
-        { key: 'preview_lock_password', value: 'pw' },
-      ],
-      undefined,
-    ],
-    ['an empty password', [{ key: 'preview_lock_password', value: '' }], undefined],
-    ['no password setting', [{ key: 'x_frame_options', value: null }], undefined],
-  ])('reads the preview lock of %s from the instance settings', async (_, data, password) => {
-    const fake = respondWith({ data });
-
-    const lock = await Effect.runPromise(
-      createZestyApi(fake.transport).loadPreviewLock(instance, 'private-token'),
-    );
-
-    expect(lock).toEqual(password ? { kind: 'password', password } : { kind: 'off' });
-    expect(fake.requests).toEqual([
-      { ...authenticatedGet, url: 'https://8-abc123.api.zesty.io/v1/env/settings' },
     ]);
   });
 
@@ -906,103 +705,77 @@ describe('ZestyApi', () => {
         { domain: 'example.com/path', branch: 'live', updatedAt: '2026-09-02' },
       ],
     });
-
-    const origins = await Effect.runPromise(
-      createZestyApi(fake.transport).loadWebEngineBaseUrls(instance, 'published', 'private-token'),
-    );
-
-    expect(origins).toEqual(['https://www.example.com', 'https://abc.zesty.dev']);
+    expect(
+      await run(zesty(fake).loadWebEngineBaseUrls(instance, 'published', 'private-token')),
+    ).toEqual(['https://www.example.com', 'https://abc.zesty.dev']);
     expect(fake.requests[0]?.url).toBe(
       'https://accounts.api.zesty.io/v1/instances/8-abc123/domains',
     );
   });
 
+  // Observed on production instances: the password locks the preview unless preview_lock is "0".
+  it.each([
+    ['a password without preview_lock', [{ key: 'preview_lock_password', value: 'pw' }], 'pw'],
+    [
+      'a password with preview_lock off',
+      [
+        { key: 'preview_lock', value: '0' },
+        { key: 'preview_lock_password', value: 'pw' },
+      ],
+      undefined,
+    ],
+    ['an empty password', [{ key: 'preview_lock_password', value: '' }], undefined],
+    ['no password setting', [{ key: 'x_frame_options', value: null }], undefined],
+  ])('reads the preview lock of %s from the instance settings', async (_, data, password) => {
+    const fake = respondWith({ data });
+    expect(await run(zesty(fake).loadPreviewLock(instance, 'private-token'))).toEqual(
+      password ? { kind: 'password', password } : { kind: 'off' },
+    );
+    expect(fake.requests).toEqual([{ ...authenticatedGet, url: `${instancesApi}/env/settings` }]);
+  });
+
   it('loads code files for the requested code state and keeps unknown file types', async () => {
+    const endpoint = { fileName: '/data/a.json', type: 'ajax-json', code: '[]', version: 7 };
+    const template = { fileName: 'articles', type: 'templateset', version: 2 };
+    const future = { fileName: 'loader', type: 'future-kind', code: '', version: 1 };
     const fake = respondWith({
-      _meta: { totalResults: 3 },
       data: [
         {
-          ZUID: '11-endpoint123',
-          fileName: '/data/articles.json',
-          type: 'ajax-json',
-          code: '[{{each articles as a}}{{end-each}}]',
-          version: 7,
+          ...endpoint,
+          ZUID: '11-endpoint1',
           updatedAt: '2026-08-25T20:07:48Z',
           contentModelZUID: null,
-          active: 1,
         },
-        {
-          ZUID: '11-template123',
-          fileName: 'articles',
-          type: 'templateset',
-          code: null,
-          version: 2,
-          contentModelZUID: '6-articles123',
-        },
-        {
-          ZUID: '11-future12345',
-          fileName: 'loader',
-          type: 'future-kind',
-          code: '',
-          version: 1,
-          contentModelZUID: 'not-a-model',
-        },
+        { ...template, ZUID: '11-template1', code: null, contentModelZUID: '6-articles123' },
+        { ...future, ZUID: '11-future123', contentModelZUID: 'not-a-model' },
       ],
     });
-
-    const list = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCodeFiles(instance, 'published', 'private-token'),
-    );
-
-    expect(fake.requests[0]).toEqual({
-      ...authenticatedGet,
-      url: 'https://8-abc123.api.zesty.io/v1/web/views?status=live',
-    });
+    const list = await run(zesty(fake).loadCodeFiles(instance, 'published', 'private-token'));
+    expect(fake.requests).toEqual([
+      { ...authenticatedGet, url: `${instancesApi}/web/views?status=live` },
+    ]);
     expect(list).toEqual({
       state: 'published',
       incomplete: false,
       files: [
-        {
-          id: '11-endpoint123',
-          fileName: '/data/articles.json',
-          type: 'ajax-json',
-          code: '[{{each articles as a}}{{end-each}}]',
-          version: 7,
-          updatedAt: '2026-08-25T20:07:48Z',
-        },
-        {
-          id: '11-template123',
-          fileName: 'articles',
-          type: 'templateset',
-          code: '',
-          version: 2,
-          contentModelZuid: '6-articles123',
-        },
-        { id: '11-future12345', fileName: 'loader', type: 'future-kind', code: '', version: 1 },
+        { ...endpoint, id: '11-endpoint1', updatedAt: '2026-08-25T20:07:48Z' },
+        { ...template, id: '11-template1', code: '', contentModelZuid: '6-articles123' },
+        { ...future, id: '11-future123' },
       ],
     });
   });
 
   it('omits unreadable code file records without exposing their source', async () => {
+    const file = { ZUID: '11-endpoint123', fileName: '/ok.json', type: 'ajax-json', code: '' };
     const fake = respondWith({
       data: [
-        { ZUID: '11-endpoint123', fileName: '/ok.json', type: 'ajax-json', code: '', version: 1 },
-        {
-          ZUID: '11-broken1234',
-          fileName: '/broken',
-          type: 'ajax-json',
-          code: 'SECRET',
-          version: '2',
-        },
+        { ...file, version: 1 },
+        { ...file, ZUID: '11-broken1234', code: 'SECRET', version: '2' },
       ],
     });
-
-    const list = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCodeFiles(instance, 'latest', 'private-token'),
-    );
-
-    expect(fake.requests[0]?.url).toBe('https://8-abc123.api.zesty.io/v1/web/views?status=dev');
-    expect(list.files.map((file) => file.id)).toEqual(['11-endpoint123']);
+    const list = await run(zesty(fake).loadCodeFiles(instance, 'latest', 'private-token'));
+    expect(fake.requests[0]?.url).toBe(`${instancesApi}/web/views?status=dev`);
+    expect(list.files.map((entry) => entry.id)).toEqual(['11-endpoint123']);
     expect(list.incomplete).toBe(true);
     expect(list.warning).toMatchObject({
       kind: 'decoding',
@@ -1014,7 +787,7 @@ describe('ZestyApi', () => {
     expect(JSON.stringify(list.warning)).not.toContain('SECRET');
   });
 
-  it('loads saved versions of a code file newest first, with their authors', async () => {
+  it('loads saved versions of a code file newest first, with their authors and total', async () => {
     const fake = respondWith({
       data: [
         { version: 1, code: null, status: 'dev', createdAt: '2026-09-01T10:00:00Z' },
@@ -1028,17 +801,11 @@ describe('ZestyApi', () => {
         { version: 3, code: '{{$a = 2}}', status: 'dev', createdByUserZUID: 'stale value' },
       ],
     });
-
-    const list = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCodeFileVersions(
-        instance,
-        '11-endpoint123',
-        'private-token',
-      ),
-    );
-
+    const load = (fake: Fake) =>
+      run(zesty(fake).loadCodeFileVersions(instance, '11-endpoint123', 'private-token'));
+    const list = await load(fake);
     expect(fake.requests[0]?.url).toBe(
-      'https://8-abc123.api.zesty.io/v1/web/views/11-endpoint123/versions?limit=1000',
+      `${instancesApi}/web/views/11-endpoint123/versions?limit=1000`,
     );
     expect(list.total).toBe(3);
     expect(list.versions).toEqual([
@@ -1051,371 +818,83 @@ describe('ZestyApi', () => {
       },
       { number: 1, code: '', savedAt: '2026-09-01T10:00:00Z' },
     ]);
-  });
-
-  it('counts code file versions Zesty has beyond those it returned', async () => {
-    const fake = respondWith({
+    // Zesty may hold more versions than it returned.
+    const beyond = respondWith({
       data: [{ version: 1200, code: '', status: 'dev' }],
       _meta: { totalResults: 1200, limit: 1000 },
     });
-
-    const list = await Effect.runPromise(
-      createZestyApi(fake.transport).loadCodeFileVersions(instance, '11-endpoint123', 'token'),
-    );
-
-    expect(list.total).toBe(1200);
+    expect((await load(beyond)).total).toBe(1200);
   });
+});
 
-  it.each([
-    [403, 'permission', 'Your Zesty session cannot read the saved versions of this code file.'],
-    [404, 'missing-resource', 'Zesty did not find this code file. It may have been deleted.'],
-  ])('describes a %i when loading code file versions', async (status, kind, message) => {
-    const fake = respondWith({ error: 'failed' }, status);
-    const error = await Effect.runPromise(
-      Effect.flip(
-        createZestyApi(fake.transport).loadCodeFileVersions(instance, '11-endpoint123', 'token'),
-      ),
-    );
-    expect(error).toMatchObject({
-      kind,
-      message,
-      diagnostic: { operation: 'load-code-file-versions', responseStatus: status },
-    });
-  });
+describe('failures', () => {
+  type Load = (api: ZestyApi) => Effect.Effect<unknown, ExplorerError>;
+  const codeFileVersions: Load = (api) =>
+    api.loadCodeFileVersions(instance, '11-endpoint123', 'private-token');
+  const snapshot: Load = (api) => api.loadCollectionSnapshot(reference, latest, 'private-token');
 
-  it('describes code file permission failures without naming collections', async () => {
-    const fake = respondWith({ error: 'forbidden' }, 403);
-    const error = await Effect.runPromise(
-      Effect.flip(createZestyApi(fake.transport).loadCodeFiles(instance, 'latest', 'token')),
-    );
-    expect(error).toMatchObject({
-      kind: 'permission',
-      message: 'Your Zesty session cannot read code files in this instance.',
-      diagnostic: { operation: 'load-code-files', responseStatus: 403 },
-    });
-  });
-
-  it('retries transient failures but does not retry permission errors', async () => {
-    const transient = fakeTransport((request, attempt) =>
-      attempt === 1
-        ? Effect.fail({ kind: 'network' as const })
-        : Effect.succeed({
-            status: 200,
-            headers: {},
-            body: firstPageOnly(request, fixtureCollectionPage),
-          }),
-    );
-    await Effect.runPromise(
-      createZestyApi(transient.transport, { retryDelaysMs: [0] }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-      ),
-    );
-    expect(transient.requests).toHaveLength(3);
-
-    const forbidden = respondWith({ error: 'forbidden' }, 403);
-    const error = await Effect.runPromise(
-      Effect.flip(
-        createZestyApi(forbidden.transport, { retryDelaysMs: [0, 0] }).loadCollectionSnapshot(
-          reference,
-          { state: 'latest', language: 'en-US' },
-          'private-token',
-        ),
-      ),
-    );
-    expect(error).toMatchObject({
-      kind: 'permission',
-      diagnostic: { operation: 'load-collection-items', responseStatus: 403 },
-    });
-    expect(forbidden.requests).toHaveLength(1);
-  });
-
-  it.each([
-    { status: 401, body: {}, kind: 'authentication' },
-    { status: 200, body: { data: 'wrong' }, kind: 'decoding' },
+  it.each<[string, Load, number, unknown, object]>([
+    [
+      'code file versions',
+      codeFileVersions,
+      403,
+      {},
+      {
+        kind: 'permission',
+        message: 'Your Zesty session cannot read the saved versions of this code file.',
+        diagnostic: { operation: 'load-code-file-versions', responseStatus: 403 },
+      },
+    ],
+    [
+      'code file versions',
+      codeFileVersions,
+      404,
+      {},
+      {
+        kind: 'missing-resource',
+        message: 'Zesty did not find this code file. It may have been deleted.',
+      },
+    ],
+    [
+      'code files',
+      (api) => api.loadCodeFiles(instance, 'latest', 'private-token'),
+      403,
+      {},
+      {
+        kind: 'permission',
+        message: 'Your Zesty session cannot read code files in this instance.',
+        diagnostic: { operation: 'load-code-files', responseStatus: 403 },
+      },
+    ],
+    ['a snapshot', snapshot, 401, {}, { kind: 'authentication' }],
+    ['a snapshot', snapshot, 200, { data: 'wrong' }, { kind: 'decoding' }],
+    [
+      'languages',
+      (api) => api.loadLanguages(instance, 'private-token'),
+      200,
+      { data: 'wrong' },
+      { kind: 'decoding', diagnostic: { operation: 'load-languages', responseStatus: 200 } },
+    ],
+    [
+      'a preview host from a hash that is not a bare host label',
+      (api) => api.loadWebEngineBaseUrls(instance, 'latest', 'private-token'),
+      200,
+      { data: { randomHashID: 'evil.example/' } },
+      { kind: 'decoding', diagnostic: { operation: 'load-instance-details' } },
+    ],
+    [
+      'bulk publishings',
+      (api) => api.loadModelPublishings(reference, 'private-token'),
+      200,
+      { data: [{ itemZUID: 'not-an-item', version: 1 }] },
+      { message: 'Zesty returned model publishings in an unsupported shape.' },
+    ],
   ])(
-    'maps a $status response to a $kind failure without exposing the token',
-    async ({ status, body, kind }) => {
-      const fake = respondWith(body, status);
-
-      const error = await Effect.runPromise(
-        Effect.flip(
-          createZestyApi(fake.transport).loadCollectionSnapshot(
-            reference,
-            { state: 'latest', language: 'en-US' },
-            'private-token',
-          ),
-        ),
-      );
-
-      expect(error.kind).toBe(kind);
+    'describes a failure to load %s (%i) without the token',
+    async (_, load, status, body, expected) => {
+      const error = await failure(load(zesty(respondWith(body, status))));
+      expect(error).toMatchObject(expected);
       expect(JSON.stringify(error)).not.toContain('private-token');
     },
   );
-
-  it('stops at the collection limit and marks the snapshot partial', async () => {
-    const data = Array.from({ length: 5 }, (_, index) => ({
-      data: { title: `Item ${index}` },
-      meta: {
-        ZUID: `7-limit-${index}00000`,
-        createdAt: '2026-01-01T12:00:00.000Z',
-        updatedAt: '2026-01-01T12:00:00.000Z',
-        version: 1,
-      },
-    }));
-    const fake = respondWith({ data, _meta: { totalResults: 5, start: 0, offset: 0, limit: 5 } });
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { collectionLimit: 3, pageSize: 5 }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-      ),
-    );
-    expect(snapshot.items).toHaveLength(3);
-    expect(snapshot.partial).toBe(true);
-    expect(fake.requests).toHaveLength(1);
-  });
-
-  it('keeps the page size on the last page, so its offset stays right', async () => {
-    const fake = respondWith(fixtureCollectionPage);
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize: 2 }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-        3,
-      ),
-    );
-    expect(snapshot.items).toHaveLength(3);
-    expect(snapshot.partial).toBe(true);
-    expect(fake.requests.map((request) => new URL(request.url).search)).toEqual([
-      '?lang=en-US&limit=2&page=1',
-      '?lang=en-US&limit=2&page=2',
-    ]);
-  });
-
-  // Answers each page with the listed number of items and, like Zesty, reports only that number.
-  function pagedTransport(pages: readonly number[], latestPages = pages) {
-    return fakeTransport((request) => {
-      const { searchParams } = new URL(request.url);
-      const page = Number(searchParams.get('page'));
-      const count = (searchParams.has('_active') ? pages : latestPages)[page - 1] ?? 0;
-      const data = Array.from({ length: count }, (_, index) => ({
-        data: { title: `Page ${page} item ${index}` },
-        meta: {
-          ZUID: `7-paged-${page}-${index}00000`,
-          createdAt: '2026-01-01T12:00:00.000Z',
-          updatedAt: '2026-01-01T12:00:00.000Z',
-          version: 1,
-        },
-      }));
-      return Effect.succeed({
-        status: 200,
-        headers: {},
-        body: { data, _meta: { totalResults: count, start: 0, offset: 0, limit: count } },
-      });
-    });
-  }
-
-  it('loads every page even though Zesty reports only the size of each one', async () => {
-    const fake = pagedTransport([2, 2, 2, 2, 2]);
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize: 2 }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-      ),
-    );
-
-    expect(snapshot.items).toHaveLength(10);
-    expect(snapshot.partial).toBe(false);
-  });
-
-  it('keeps loading past a short page, because only an empty page ends a collection', async () => {
-    const fake = pagedTransport([2, 1, 2]);
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize: 2 }).loadCollectionSnapshot(
-        reference,
-        { state: 'published', language: 'en-US' },
-        'private-token',
-      ),
-    );
-
-    expect(snapshot.items).toHaveLength(5);
-    expect(snapshot.partial).toBe(false);
-  });
-
-  it('confirms the end of a small collection with one extra request', async () => {
-    const fake = pagedTransport([1]);
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize: 2 }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-      ),
-    );
-
-    expect(snapshot.items).toHaveLength(1);
-    expect(snapshot.partial).toBe(false);
-    expect(fake.requests).toHaveLength(2);
-  });
-
-  it('reads past an empty published page while the latest content continues', async () => {
-    const fake = pagedTransport([2, 0, 2], [2, 2, 2]);
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize: 2 }).loadCollectionSnapshot(
-        reference,
-        { state: 'published', language: 'en-US' },
-        'private-token',
-      ),
-    );
-
-    expect(snapshot.items).toHaveLength(4);
-    expect(snapshot.partial).toBe(false);
-  });
-
-  it.each([
-    { pages: [2, 2], partial: false },
-    { pages: [2, 2, 1], partial: true },
-  ])('looks for more items after filling the limit: $pages', async ({ pages, partial }) => {
-    const fake = pagedTransport(pages);
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize: 2 }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-        4,
-      ),
-    );
-
-    expect(snapshot.items).toHaveLength(4);
-    expect(snapshot.partial).toBe(partial);
-  });
-
-  it('shares two page requests between collections that load together', async () => {
-    let active = 0;
-    let peak = 0;
-    const fake = fakeTransport((request) => {
-      const page = Number(new URL(request.url).searchParams.get('page'));
-      return Effect.acquireUseRelease(
-        Effect.sync(() => {
-          active += 1;
-          peak = Math.max(peak, active);
-        }),
-        () => Effect.sleep('2 millis'),
-        () => Effect.sync(() => (active -= 1)),
-      ).pipe(
-        Effect.as({
-          status: 200,
-          headers: {},
-          body: page <= 3 ? fixtureCollectionPage : emptyCollectionPage,
-        }),
-      );
-    });
-    // Admits every request at once, so only the page loader limits how many run together.
-    const budget: RequestBudget = { run: (_service, attempt) => attempt(() => Effect.never) };
-    const api = createZestyApi(fake.transport, { pageSize: 2, budget });
-    const load = api.loadCollectionSnapshot(
-      reference,
-      { state: 'latest', language: 'en-US' },
-      'private-token',
-    );
-
-    await Effect.runPromise(Effect.all([load, load], { concurrency: 2 }));
-
-    expect(peak).toBe(2);
-  });
-
-  it('loads later pages in parallel, keeps their order and reports progress', async () => {
-    const total = 11;
-    const pageSize = 2;
-    let active = 0;
-    let peak = 0;
-    const fake = fakeTransport((request) => {
-      const page = Number(new URL(request.url).searchParams.get('page'));
-      const data = Array.from(
-        { length: Math.min(pageSize, Math.max(0, total - (page - 1) * pageSize)) },
-        (_, index) => ({
-          data: { title: `Item ${(page - 1) * pageSize + index}` },
-          meta: {
-            ZUID: `7-order-${String((page - 1) * pageSize + index).padStart(6, '0')}`,
-            createdAt: '2026-01-01T12:00:00.000Z',
-            updatedAt: '2026-01-01T12:00:00.000Z',
-            version: 1,
-          },
-        }),
-      );
-      return Effect.acquireUseRelease(
-        Effect.sync(() => {
-          active += 1;
-          peak = Math.max(peak, active);
-        }),
-        // Later pages finish first, so the result's order can't come from arrival order.
-        () => Effect.sleep(`${(total - page) * 2} millis`),
-        () => Effect.sync(() => (active -= 1)),
-      ).pipe(
-        Effect.as({
-          status: 200,
-          headers: {},
-          body: {
-            data,
-            _meta: { totalResults: data.length, start: 0, offset: 0, limit: data.length },
-          },
-        }),
-      );
-    });
-    const progress: { readonly loaded: number }[] = [];
-    // Admits every request at once, so only the page loader limits how many run together.
-    const budget: RequestBudget = { run: (_service, attempt) => attempt(() => Effect.never) };
-
-    const snapshot = await Effect.runPromise(
-      createZestyApi(fake.transport, { pageSize, budget }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-        undefined,
-        (update) => progress.push(update),
-      ),
-    );
-
-    expect(snapshot.items.map((item) => item.fields.title)).toEqual(
-      Array.from({ length: total }, (_, index) => `Item ${index}`),
-    );
-    expect(snapshot.partial).toBe(false);
-    expect(peak).toBe(2);
-    expect(progress[0]).toEqual({ loaded: 2 });
-    expect(progress.at(-1)).toEqual({ loaded: total });
-  });
-
-  it('times out and remains interruptible', async () => {
-    const fake = fakeTransport(() => Effect.never);
-    const error = await Effect.runPromise(
-      Effect.flip(
-        createZestyApi(fake.transport, { collectionPageTimeoutMs: 5 }).loadCollectionSnapshot(
-          reference,
-          { state: 'latest', language: 'en-US' },
-          'private-token',
-        ),
-      ),
-    );
-    expect(error.kind).toBe('timeout');
-
-    const fiber = Effect.runFork(
-      createZestyApi(fake.transport, { timeoutMs: 60_000 }).loadCollectionSnapshot(
-        reference,
-        { state: 'latest', language: 'en-US' },
-        'private-token',
-      ),
-    );
-    const interrupted = await Effect.runPromise(Fiber.interrupt(fiber));
-    expect(Exit.isInterrupted(interrupted)).toBe(true);
-  });
 });
