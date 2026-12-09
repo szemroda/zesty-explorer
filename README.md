@@ -32,7 +32,7 @@ On Windows, PowerShell may refuse to run `npx` with "running scripts is disabled
 
 ## Develop
 
-Development also requires Git and pnpm 11.18 or a compatible pnpm 11 release.
+Development also requires Git and pnpm 12.28 or a compatible pnpm 12 release.
 
 ```powershell
 git clone https://github.com/szemroda/zesty-explorer.git

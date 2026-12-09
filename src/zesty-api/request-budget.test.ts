@@ -1,4 +1,4 @@
-import { Effect, Exit } from 'effect';
+import { Cause, Effect, Exit } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memoryCooldownStorage, memoryRequestSlots } from '../test/request-budget';
 import {
@@ -61,7 +61,7 @@ async function loadTogether(budgets: readonly RequestBudget[], count: number) {
             starts[tab]!.push(Date.now());
             peak = Math.max(peak, ++active);
           }).pipe(
-            Effect.zipRight(Effect.sleep(2_000)),
+            Effect.andThen(Effect.sleep(2_000)),
             Effect.ensuring(Effect.sync(() => active--)),
           ),
         ),
@@ -227,7 +227,7 @@ describe('per-tab request admission', () => {
     const activeController = new AbortController();
     const active = Effect.runPromiseExit(
       budget.run('instances', () =>
-        Effect.sync(() => sent.push('active')).pipe(Effect.zipRight(Effect.never)),
+        Effect.sync(() => sent.push('active')).pipe(Effect.andThen(Effect.never)),
       ),
       { signal: activeController.signal },
     );
@@ -239,8 +239,9 @@ describe('per-tab request admission', () => {
     );
     queuedController.abort();
     activeController.abort();
-    expect(Exit.isInterrupted(await queued)).toBe(true);
-    expect(Exit.isInterrupted(await active)).toBe(true);
+    for (const exit of [await queued, await active]) {
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    }
     await Effect.runPromise(budget.run('accounts', () => Effect.sync(() => sent.push('next'))));
     expect(sent).toEqual(['active', 'next']);
   });
@@ -252,8 +253,8 @@ describe('per-tab request admission', () => {
     const response = Effect.runPromise(
       budget.run('instances', (rateLimited) =>
         Effect.sync(() => sent.push('limited')).pipe(
-          Effect.zipRight(Effect.promise(() => responseReady.promise)),
-          Effect.zipRight(rateLimited(60_000)),
+          Effect.andThen(Effect.promise(() => responseReady.promise)),
+          Effect.andThen(rateLimited(60_000)),
         ),
       ),
     );
@@ -283,13 +284,16 @@ describe('per-tab request admission', () => {
     });
     const load = (budget: RequestBudget) =>
       Effect.runPromise(
-        budget.run('instances', () => Effect.succeed('loaded')).pipe(Effect.either),
+        budget.run('instances', () => Effect.succeed('loaded')).pipe(Effect.result),
       );
     expect(await load(budgetWith({ takeSlot, storage }))).toMatchObject({
-      _tag: 'Left',
-      left: { kind: 'rate-limit', retryAt },
+      _tag: 'Failure',
+      failure: { kind: 'rate-limit', retryAt },
     });
-    expect(await load(budgetWith({ takeSlot }))).toMatchObject({ _tag: 'Right', right: 'loaded' });
+    expect(await load(budgetWith({ takeSlot }))).toMatchObject({
+      _tag: 'Success',
+      success: 'loaded',
+    });
   });
 
   it('keeps the live cooldown when sessionStorage cannot save it', async () => {

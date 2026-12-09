@@ -19,10 +19,9 @@ export type BackgroundStanding =
 export type RequestPriority =
   | { readonly kind: 'interactive' }
   | { readonly kind: 'background'; readonly standing: () => BackgroundStanding };
-class CurrentRequestPriority extends Context.Reference<CurrentRequestPriority>()(
-  'zesty/RequestPriority',
-  { defaultValue: (): RequestPriority => ({ kind: 'interactive' }) },
-) {}
+const CurrentRequestPriority = Context.Reference<RequestPriority>('zesty/RequestPriority', {
+  defaultValue: () => ({ kind: 'interactive' }),
+});
 
 export type RequestBudgetFailure =
   | { readonly kind: 'request-budget'; readonly message: string }
@@ -49,15 +48,15 @@ export interface RequestBudgetOptions {
   readonly storage?: Pick<Storage, 'getItem' | 'setItem'>;
 }
 
-const timestamp = Schema.Number.pipe(Schema.finite(), Schema.nonNegative());
-const cooldownsSchema = Schema.parseJson(
+const timestamp = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const cooldownsSchema = Schema.fromJsonString(
   Schema.Struct({
     instances: timestamp,
     accounts: timestamp,
     webengine: timestamp,
   }),
 );
-type Cooldowns = Schema.Schema.Type<typeof cooldownsSchema>;
+type Cooldowns = typeof cooldownsSchema.Type;
 const cooldownStorageKey = 'zesty-request-cooldowns';
 
 export function withRequestPriority(priority: RequestPriority) {
@@ -238,7 +237,7 @@ export function createRequestBudget({
       });
   };
   const acquire = (service: RequestService, priority: RequestPriority) =>
-    Effect.async<Admission, RequestBudgetFailure>((resume) => {
+    Effect.callback<Admission, RequestBudgetFailure>((resume) => {
       if (!initialized && !unavailable) {
         try {
           const saved = (storage ?? globalThis.sessionStorage).getItem(cooldownStorageKey);

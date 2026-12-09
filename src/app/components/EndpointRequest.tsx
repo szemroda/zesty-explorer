@@ -2,7 +2,7 @@
 // instance, the endpoint, and the code state, and Send shows the response in place of the source.
 // Requests are anonymous GETs (ADR 0011) that carry a locked preview's password (ADR 0016).
 // Forms and last responses live only in memory.
-import { Effect, Either } from 'effect';
+import { Effect, Result } from 'effect';
 import {
   ArrowRight,
   Copy,
@@ -209,14 +209,14 @@ export function EndpointRequest({
     setSendingUrl(url);
     const request = new AbortController();
     controller.current = request;
-    Effect.runPromise(Effect.either(requestEndpoint(sentUrl)), { signal: request.signal }).then(
+    Effect.runPromise(Effect.result(requestEndpoint(sentUrl)), { signal: request.signal }).then(
       (outcome) => {
         if (request.signal.aborted) return;
         handOver(cancelButton, sendButton);
         setSendingUrl(undefined);
-        const result: RequestResult = Either.isRight(outcome)
-          ? { kind: 'response', url, response: outcome.right }
-          : { kind: 'failure', url, failure: outcome.left };
+        const result: RequestResult = Result.isSuccess(outcome)
+          ? { kind: 'response', url, response: outcome.success }
+          : { kind: 'failure', url, failure: outcome.failure };
         setForm((current) => ({ ...current, result }));
       },
       // Only an abort rejects, and it already reset the sending state.

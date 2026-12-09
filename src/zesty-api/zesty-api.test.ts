@@ -1,4 +1,4 @@
-import { Effect, Exit, Fiber } from 'effect';
+import { Cause, Effect, Exit, Fiber } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseCollectionReference, parseInstanceReference } from '../collection-reference';
 import { fixtureCollectionPage, type ContentScope, type ExplorerError } from '../domain';
@@ -226,11 +226,11 @@ describe('rate limits and queueing', () => {
       }),
     });
     const results = Promise.all([
-      Effect.runPromise(api.loadCollectionCatalog(instance, 'token').pipe(Effect.either)),
-      Effect.runPromise(api.loadLanguages(instance, 'token').pipe(Effect.either)),
+      Effect.runPromise(api.loadCollectionCatalog(instance, 'token').pipe(Effect.result)),
+      Effect.runPromise(api.loadLanguages(instance, 'token').pipe(Effect.result)),
     ]);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect((await results).map((result) => result._tag)).toEqual(['Right', 'Right']);
+    expect((await results).map((result) => result._tag)).toEqual(['Success', 'Success']);
   });
 
   it.each([undefined, '60'])(
@@ -282,7 +282,8 @@ describe('rate limits and queueing', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(fake.requests).toHaveLength(0);
     controller.abort();
-    expect(Exit.isInterrupted(await cancelled)).toBe(true);
+    const exit = await cancelled;
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     release();
     expect((await waiting).collections).toEqual([]);
     expect(fake.requests).toHaveLength(1);
@@ -593,7 +594,9 @@ describe('collection snapshots', () => {
       zesty(fake, options).loadCollectionSnapshot(reference, latest, 'private-token');
     expect((await failure(load({ collectionPageTimeoutMs: 5 }))).kind).toBe('timeout');
     const fiber = Effect.runFork(load({ timeoutMs: 60_000 }));
-    expect(Exit.isInterrupted(await Effect.runPromise(Fiber.interrupt(fiber)))).toBe(true);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    const exit = await Effect.runPromise(Fiber.await(fiber));
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
   });
 });
 

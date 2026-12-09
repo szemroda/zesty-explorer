@@ -8,6 +8,24 @@ import { createZestyApi } from './zesty-api';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('sends only the request headers, so Zesty CORS preflights accept it', async () => {
+  const sent: Headers[] = [];
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+    sent.push(new Headers(init.headers));
+    return Promise.resolve(Response.json({ data: [] }));
+  });
+  const response = await Effect.runPromise(
+    fetchZestyTransport.request({
+      method: 'GET',
+      url: 'https://8-abc123.api.zesty.io/v1/content/models',
+      headers: { authorization: 'Bearer token', accept: 'application/json' },
+    }),
+  );
+
+  expect(response).toMatchObject({ status: 200, body: { data: [] } });
+  expect([...sent[0]!.keys()].sort()).toEqual(['accept', 'authorization']);
+});
+
 describe('authenticated HTTP rate limits', () => {
   it.each(['stalled', 'broken'] as const)(
     'handles a 429 before reading its %s body, closes HTTP and keeps the cooldown',

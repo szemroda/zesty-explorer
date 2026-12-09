@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { Effect, Either } from 'effect';
+import { Effect, Result, Semaphore } from 'effect';
 import {
   Code2,
   Copy,
@@ -176,18 +176,18 @@ function initialSharedView(): {
 function schemaLoader(
   api: ZestyApi,
   sessionToken: string,
-  semaphore: Effect.Semaphore,
+  semaphore: Semaphore.Semaphore,
 ): SchemaLoader {
   return async (reference, signal) => {
     const result = await Effect.runPromise(
       api
         .loadCollectionSchema(reference, sessionToken)
-        .pipe(semaphore.withPermits(1), Effect.either),
+        .pipe(semaphore.withPermits(1), Effect.result),
       { signal },
     );
-    return Either.isRight(result)
-      ? { ok: true, schema: result.right }
-      : { ok: false, message: result.left.message };
+    return Result.isSuccess(result)
+      ? { ok: true, schema: result.success }
+      : { ok: false, message: result.failure.message };
   };
 }
 
@@ -325,10 +325,10 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       heading.focus();
     }
   }, []);
-  const [relationshipSchemaSemaphore] = useState(() => Effect.runSync(Effect.makeSemaphore(2)));
+  const [relationshipSchemaSemaphore] = useState(() => Semaphore.makeUnsafe(2));
   // When Refresh last made every relationship schema stale.
   const [schemasRefreshedAt, setSchemasRefreshedAt] = useState(0);
-  const [schemaIndexSemaphore] = useState(() => Effect.runSync(Effect.makeSemaphore(2)));
+  const [schemaIndexSemaphore] = useState(() => Semaphore.makeUnsafe(2));
 
   // The selected instance owns every tab. Switching to another one closes the Explorer view and
   // resets the Code tab.

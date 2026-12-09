@@ -1,4 +1,4 @@
-import { Either } from 'effect';
+import { Result } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { decodeCollectionPage, decodeItemVersions, fixtureCollectionPage } from './index';
 
@@ -7,7 +7,7 @@ const [first] = fixtureCollectionPage.data;
 describe('collection snapshot contracts', () => {
   it('decodes content fields separately from technical metadata', () => {
     expect(decodeCollectionPage(fixtureCollectionPage)).toMatchObject(
-      Either.right({
+      Result.succeed({
         items: [
           {
             id: '7-000000-aaaaaa',
@@ -26,12 +26,20 @@ describe('collection snapshot contracts', () => {
     );
   });
 
+  it('keeps Zesty timestamps in Created and Modified when metadata repeats those names', () => {
+    const meta = { ...first.meta, created: 'extra created', modified: 'extra modified' };
+    const [item] = Result.getOrThrow(decodeCollectionPage({ data: [{ ...first, meta }] })).items;
+
+    expect(item!.metadata).toMatchObject({ created: meta.createdAt, modified: meta.updatedAt });
+    expect(item!.raw).toMatchObject({ meta });
+  });
+
   it('accepts the empty page Zesty returns past the end of a collection', () => {
     const decoded = decodeCollectionPage({
       data: [],
       _meta: { totalResults: 0, start: 0, offset: 0, limit: 0 },
     });
-    expect(decoded).toEqual(Either.right({ items: [] }));
+    expect(decoded).toEqual(Result.succeed({ items: [] }));
   });
 
   it('returns a typed decoding error for malformed API data without its content', () => {
@@ -40,7 +48,7 @@ describe('collection snapshot contracts', () => {
       _meta: {},
     });
 
-    const error = Either.flip(decoded).pipe(Either.getOrThrow);
+    const error = Result.flip(decoded).pipe(Result.getOrThrow);
 
     expect(error.kind).toBe('decoding');
     expect(error.diagnostic?.issues?.[0]).toEqual({
@@ -56,7 +64,7 @@ describe('collection snapshot contracts', () => {
       data: [{ ...first, meta: { ...first.meta, ZUID: 'wrong' } }],
       _meta: {},
     });
-    expect(decoded).toMatchObject(Either.left({ kind: 'decoding' }));
+    expect(decoded).toMatchObject(Result.fail({ kind: 'decoding' }));
   });
 
   it('keeps version history usable when an author is null', () => {
@@ -80,10 +88,10 @@ describe('collection snapshot contracts', () => {
     });
 
     expect(decoded).toMatchObject(
-      Either.right([
+      Result.succeed([
         { number: 1, savedAt: '2026-01-02T12:00:00Z', item: { fields: { title: 'Saved title' } } },
       ]),
     );
-    expect(Either.getOrThrow(decoded)[0]).not.toHaveProperty('authorZuid');
+    expect(Result.getOrThrow(decoded)[0]).not.toHaveProperty('authorZuid');
   });
 });
