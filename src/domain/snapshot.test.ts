@@ -26,6 +26,14 @@ describe('collection snapshot contracts', () => {
     );
   });
 
+  it('keeps Zesty timestamps in Created and Modified when metadata repeats those names', () => {
+    const meta = { ...first.meta, created: 'extra created', modified: 'extra modified' };
+    const [item] = Result.getOrThrow(decodeCollectionPage({ data: [{ ...first, meta }] })).items;
+
+    expect(item!.metadata).toMatchObject({ created: meta.createdAt, modified: meta.updatedAt });
+    expect(item!.raw).toMatchObject({ meta });
+  });
+
   it('accepts the empty page Zesty returns past the end of a collection', () => {
     const decoded = decodeCollectionPage({
       data: [],

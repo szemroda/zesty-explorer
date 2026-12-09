@@ -1,4 +1,4 @@
-import { Effect, Exit } from 'effect';
+import { Cause, Effect, Exit } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memoryCooldownStorage, memoryRequestSlots } from '../test/request-budget';
 import {
@@ -239,8 +239,9 @@ describe('per-tab request admission', () => {
     );
     queuedController.abort();
     activeController.abort();
-    expect(Exit.hasInterrupts(await queued)).toBe(true);
-    expect(Exit.hasInterrupts(await active)).toBe(true);
+    for (const exit of [await queued, await active]) {
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    }
     await Effect.runPromise(budget.run('accounts', () => Effect.sync(() => sent.push('next'))));
     expect(sent).toEqual(['active', 'next']);
   });

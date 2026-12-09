@@ -1,11 +1,8 @@
-import type { Schema, SchemaAST, SchemaIssue } from 'effect';
+import { Result, Schema, type SchemaAST, type SchemaIssue } from 'effect';
 import type { ExplorerDecodingIssue, ExplorerError, SafeRequestUrl } from './types';
 
 const maximumIssues = 20;
 const secretQueryParameter = /auth|credential|key|password|secret|sid|token/i;
-
-/** Parse options for a decode whose failure becomes an `unsupportedShapeError`. */
-export const diagnosticParseOptions = { errors: 'all', reportInput: true } as const;
 
 export function safeRequestUrl(value: string): SafeRequestUrl {
   try {
@@ -108,13 +105,17 @@ function collectIssues(issue: SchemaIssue.Issue): {
       visit(current.issue, nestedPath, nestedAst);
       return;
     }
-    if (current._tag === 'Composite' || (current._tag === 'AnyOf' && current.issues.length > 0)) {
-      for (const child of current.issues) {
-        if (issues.length >= maximumIssues) {
-          omitted = true;
-          return;
-        }
-        visit(child, path, current.ast);
+    if (current._tag === 'Composite') {
+      visitAll(current.issues, path, current.ast);
+      return;
+    }
+    if (current._tag === 'AnyOf') {
+      // With no member of the input's type, name every allowed type. Otherwise the members of
+      // that type say what is wrong inside the value.
+      if (current.issues.length === 0) {
+        add(path, baseType(current.ast), receivedType(current.input));
+      } else {
+        visitAll(current.issues, path, current.ast);
       }
       return;
     }
@@ -130,7 +131,7 @@ function collectIssues(issue: SchemaIssue.Issue): {
       add(path, 'no additional value', receivedType(current.input));
       return;
     }
-    if (current._tag === 'InvalidType' || current._tag === 'AnyOf') {
+    if (current._tag === 'InvalidType') {
       add(path, baseType(current.ast), receivedType(current.input));
       return;
     }
@@ -138,14 +139,21 @@ function collectIssues(issue: SchemaIssue.Issue): {
     add(path, ast ? expectedType(ast) : 'valid value', receivedType(current.input));
   }
 
+  function visitAll(children: readonly SchemaIssue.Issue[], path: string, ast: SchemaAST.AST) {
+    for (const child of children) {
+      if (issues.length >= maximumIssues) {
+        omitted = true;
+        return;
+      }
+      visit(child, path, ast);
+    }
+  }
+
   visit(issue, '$', undefined);
   return { issues, omitted };
 }
 
-export function unsupportedShapeError(
-  message: string,
-  schemaError: Schema.SchemaError,
-): ExplorerError {
+function unsupportedShapeError(message: string, schemaError: Schema.SchemaError): ExplorerError {
   const collected = collectIssues(schemaError.issue);
   return {
     kind: 'decoding',
@@ -155,4 +163,16 @@ export function unsupportedShapeError(
       ...(collected.omitted ? { issuesOmitted: true } : {}),
     },
   };
+}
+
+/** Decodes Zesty's `input`, failing with `message` and the paths and types that did not fit. */
+export function decodeShape<Value>(
+  schema: Schema.Decoder<Value>,
+  message: string,
+  input: unknown,
+): Result.Result<Value, ExplorerError> {
+  // Without `reportInput`, issues do not say what type each value had.
+  return Schema.decodeUnknownResult(schema, { errors: 'all', reportInput: true })(input).pipe(
+    Result.mapError((error) => unsupportedShapeError(message, error)),
+  );
 }

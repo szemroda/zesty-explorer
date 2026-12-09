@@ -6,12 +6,11 @@ import {
   decodeCollectionPage,
   deploymentLabels,
   decodeItemVersions,
-  diagnosticParseOptions,
+  decodeShape,
   isCodeFileZuid,
   isModelZuid,
   ItemZuidSchema,
   safeRequestUrl,
-  unsupportedShapeError,
   UserZuidSchema,
   type CodeFile,
   type CodeFileList,
@@ -52,9 +51,7 @@ import type {
 
 const FieldZuidSchema = Schema.String.pipe(
   Schema.check(
-    Schema.makeFilter((value: string) => /^12-[a-z0-9][a-z0-9-]{4,}$/i.test(value), {
-      message: 'Field ZUID is invalid',
-    }),
+    Schema.isPattern(/^12-[a-z0-9][a-z0-9-]{4,}$/i, { message: 'Field ZUID is invalid' }),
   ),
 );
 const ModelZuidSchema = Schema.String.pipe(
@@ -155,11 +152,7 @@ const RawInstanceDetailsSchema = Schema.Struct({
   data: Schema.Struct({
     // Becomes part of a host name, so it must not carry anything else.
     randomHashID: Schema.String.pipe(
-      Schema.check(
-        Schema.makeFilter((value: string) => /^[a-z0-9-]+$/i.test(value), {
-          message: 'Preview hash is invalid',
-        }),
-      ),
+      Schema.check(Schema.isPattern(/^[a-z0-9-]+$/i, { message: 'Preview hash is invalid' })),
     ),
   }),
 });
@@ -250,18 +243,12 @@ function decodeSchema(
   reference: CollectionReference,
   input: unknown,
 ): Effect.Effect<CollectionSchema, ExplorerError> {
-  const decoded = Schema.decodeUnknownResult(
+  const decoded = decodeShape(
     RawFieldsResponseSchema,
-    diagnosticParseOptions,
-  )(input);
-  if (Result.isFailure(decoded)) {
-    return Effect.fail(
-      unsupportedShapeError(
-        'Zesty returned model fields in an unsupported shape.',
-        decoded.failure,
-      ),
-    );
-  }
+    'Zesty returned model fields in an unsupported shape.',
+    input,
+  );
+  if (Result.isFailure(decoded)) return Effect.fail(decoded.failure);
 
   const fields: CollectionField[] = decoded.success.data.map((field) => ({
     id: field.ZUID as FieldZuid,
@@ -312,21 +299,16 @@ function decodeRecordList<Record>(
   schema: Schema.Decoder<Record>,
   messages: { readonly envelope: string; readonly record: string; readonly omitted: string },
 ): Effect.Effect<DecodedRecords<Record>, ExplorerError> {
-  const envelope = Schema.decodeUnknownResult(
-    RawCatalogResponseSchema,
-    diagnosticParseOptions,
-  )(input);
-  if (Result.isFailure(envelope)) {
-    return Effect.fail(unsupportedShapeError(messages.envelope, envelope.failure));
-  }
+  const envelope = decodeShape(RawCatalogResponseSchema, messages.envelope, input);
+  if (Result.isFailure(envelope)) return Effect.fail(envelope.failure);
 
   const records: Record[] = [];
   const issues: ExplorerDecodingIssue[] = [];
   let issuesOmitted = false;
   envelope.success.data.forEach((record, index) => {
-    const decoded = Schema.decodeUnknownResult(schema, diagnosticParseOptions)(record);
+    const decoded = decodeShape(schema, messages.record, record);
     if (Result.isFailure(decoded)) {
-      const recordError = unsupportedShapeError(messages.record, decoded.failure);
+      const recordError = decoded.failure;
       const recordIssues = prefixRecordIssues(recordError, index) ?? [];
       const available = Math.max(0, 20 - issues.length);
       issues.push(...recordIssues.slice(0, available));
@@ -452,18 +434,12 @@ function decodeCodeFiles(
 }
 
 function decodeCodeFileVersions(input: unknown): Effect.Effect<CodeFileVersionList, ExplorerError> {
-  const decoded = Schema.decodeUnknownResult(
+  const decoded = decodeShape(
     RawCodeFileVersionsResponseSchema,
-    diagnosticParseOptions,
-  )(input);
-  if (Result.isFailure(decoded)) {
-    return Effect.fail(
-      unsupportedShapeError(
-        'Zesty returned code file versions in an unsupported shape.',
-        decoded.failure,
-      ),
-    );
-  }
+    'Zesty returned code file versions in an unsupported shape.',
+    input,
+  );
+  if (Result.isFailure(decoded)) return Effect.fail(decoded.failure);
   const { data, _meta } = decoded.success;
   return Effect.succeed({
     versions: data
@@ -485,18 +461,12 @@ function decodeCodeFileVersions(input: unknown): Effect.Effect<CodeFileVersionLi
 function decodePublishings(
   input: unknown,
 ): Effect.Effect<readonly ItemPublishing[], ExplorerError> {
-  const decoded = Schema.decodeUnknownResult(
+  const decoded = decodeShape(
     RawPublishingsResponseSchema,
-    diagnosticParseOptions,
-  )(input);
-  if (Result.isFailure(decoded)) {
-    return Effect.fail(
-      unsupportedShapeError(
-        'Zesty returned item publishings in an unsupported shape.',
-        decoded.failure,
-      ),
-    );
-  }
+    'Zesty returned item publishings in an unsupported shape.',
+    input,
+  );
+  if (Result.isFailure(decoded)) return Effect.fail(decoded.failure);
 
   return Effect.succeed(
     decoded.success.data.map((publishing) => ({
@@ -515,18 +485,12 @@ function decodeModelPublishings(
   { readonly records: readonly ModelPublishing[]; readonly received: number },
   ExplorerError
 > {
-  const decoded = Schema.decodeUnknownResult(
+  const decoded = decodeShape(
     RawModelPublishingsResponseSchema,
-    diagnosticParseOptions,
-  )(input);
-  if (Result.isFailure(decoded)) {
-    return Result.fail(
-      unsupportedShapeError(
-        'Zesty returned model publishings in an unsupported shape.',
-        decoded.failure,
-      ),
-    );
-  }
+    'Zesty returned model publishings in an unsupported shape.',
+    input,
+  );
+  if (Result.isFailure(decoded)) return Result.fail(decoded.failure);
   const { data } = decoded.success;
   // A record without a start time was never live, so the status has nothing to read from it.
   const records = data.flatMap(({ itemZUID, version, publishAt, unpublishAt }) =>
@@ -540,18 +504,12 @@ function decodeModelPublishings(
 function decodeInstanceUsers(
   input: unknown,
 ): Effect.Effect<readonly InstanceUser[], ExplorerError> {
-  const decoded = Schema.decodeUnknownResult(
+  const decoded = decodeShape(
     RawInstanceUsersResponseSchema,
-    diagnosticParseOptions,
-  )(input);
-  if (Result.isFailure(decoded)) {
-    return Effect.fail(
-      unsupportedShapeError(
-        'Zesty returned instance users in an unsupported shape.',
-        decoded.failure,
-      ),
-    );
-  }
+    'Zesty returned instance users in an unsupported shape.',
+    input,
+  );
+  if (Result.isFailure(decoded)) return Effect.fail(decoded.failure);
 
   return Effect.succeed(
     decoded.success.data.map((user) => ({
@@ -1096,21 +1054,14 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
         return request(authenticatedRequest(instanceUrl, sessionToken), operation).pipe(
           Effect.mapError(describeSitesError),
           Effect.flatMap((response) => {
-            const decoded = Schema.decodeUnknownResult(
+            const decoded = decodeShape(
               RawInstanceDetailsSchema,
-              diagnosticParseOptions,
-            )(response.body);
+              'Zesty returned instance details in an unsupported shape.',
+              response.body,
+            );
             return Result.isFailure(decoded)
               ? Effect.fail(
-                  withRequestDiagnostic(
-                    unsupportedShapeError(
-                      'Zesty returned instance details in an unsupported shape.',
-                      decoded.failure,
-                    ),
-                    operation,
-                    instanceUrl,
-                    response.status,
-                  ),
+                  withRequestDiagnostic(decoded.failure, operation, instanceUrl, response.status),
                 )
               : Effect.succeed([
                   previewBaseUrls[reference.deployment](decoded.success.data.randomHashID),

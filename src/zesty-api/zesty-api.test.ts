@@ -1,4 +1,4 @@
-import { Effect, Exit, Fiber } from 'effect';
+import { Cause, Effect, Exit, Fiber } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseCollectionReference, parseInstanceReference } from '../collection-reference';
 import { fixtureCollectionPage, type ContentScope, type ExplorerError } from '../domain';
@@ -282,7 +282,8 @@ describe('rate limits and queueing', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(fake.requests).toHaveLength(0);
     controller.abort();
-    expect(Exit.hasInterrupts(await cancelled)).toBe(true);
+    const exit = await cancelled;
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     release();
     expect((await waiting).collections).toEqual([]);
     expect(fake.requests).toHaveLength(1);
@@ -594,7 +595,8 @@ describe('collection snapshots', () => {
     expect((await failure(load({ collectionPageTimeoutMs: 5 }))).kind).toBe('timeout');
     const fiber = Effect.runFork(load({ timeoutMs: 60_000 }));
     await Effect.runPromise(Fiber.interrupt(fiber));
-    expect(Exit.hasInterrupts(await Effect.runPromise(Fiber.await(fiber)))).toBe(true);
+    const exit = await Effect.runPromise(Fiber.await(fiber));
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
   });
 });
 

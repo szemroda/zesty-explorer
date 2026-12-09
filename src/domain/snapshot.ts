@@ -1,7 +1,7 @@
 import { Result, Schema } from 'effect';
 import type { CollectionPage, ContentItem, ContentItemVersion, ExplorerError } from './types';
 import { ItemZuidSchema, UserZuidSchema } from './zuid-schema';
-import { diagnosticParseOptions, unsupportedShapeError } from './error-diagnostic';
+import { decodeShape } from './error-diagnostic';
 
 // Zesty adds fields over time; an item keeps every one it sends, at each level, in `raw`.
 const UnknownRecordSchema = Schema.Record(Schema.String, Schema.Unknown);
@@ -43,46 +43,36 @@ const RawVersionItemSchema = Schema.StructWithRest(
 
 const ItemVersionsResponseSchema = Schema.Struct({ data: Schema.Array(RawVersionItemSchema) });
 
+// `created` and `modified` always come from Zesty's own timestamps, even when the metadata
+// also carries fields with those names.
 function normalizeItem(raw: typeof RawItemSchema.Type): ContentItem {
-  const decodedMetadata = Schema.decodeUnknownSync(ItemMetadataSchema)(raw.meta);
-  const rawMetadata =
-    typeof raw.meta === 'object' && raw.meta !== null && !Array.isArray(raw.meta) ? raw.meta : {};
-  const metadata: Record<string, unknown> = {};
-
-  for (const [name, value] of Object.entries(rawMetadata)) {
-    if (name === 'ZUID') continue;
-    if (name === 'createdAt') metadata.created = value;
-    else if (name === 'updatedAt') metadata.modified = value;
-    else metadata[name] = value;
-  }
-
-  return {
-    id: decodedMetadata.ZUID,
-    fields: raw.data,
-    metadata,
-    raw,
-  };
+  const metadata = Object.fromEntries(
+    Object.entries(raw.meta).flatMap(([name, value]): [string, unknown][] => {
+      if (name === 'ZUID' || name === 'created' || name === 'modified') return [];
+      if (name === 'createdAt') return [['created', value]];
+      if (name === 'updatedAt') return [['modified', value]];
+      return [[name, value]];
+    }),
+  );
+  return { id: raw.meta.ZUID, fields: raw.data, metadata, raw };
 }
 
 export function decodeCollectionPage(input: unknown): Result.Result<CollectionPage, ExplorerError> {
-  return Schema.decodeUnknownResult(
+  return decodeShape(
     CollectionPageSchema,
-    diagnosticParseOptions,
-  )(input).pipe(
-    Result.map((page) => ({ items: page.data.map(normalizeItem) })),
-    Result.mapError((error) =>
-      unsupportedShapeError('Zesty returned collection data in an unsupported shape.', error),
-    ),
-  );
+    'Zesty returned collection data in an unsupported shape.',
+    input,
+  ).pipe(Result.map((page) => ({ items: page.data.map(normalizeItem) })));
 }
 
 export function decodeItemVersions(
   input: unknown,
 ): Result.Result<readonly ContentItemVersion[], ExplorerError> {
-  return Schema.decodeUnknownResult(
+  return decodeShape(
     ItemVersionsResponseSchema,
-    diagnosticParseOptions,
-  )(input).pipe(
+    'Zesty returned item versions in an unsupported shape.',
+    input,
+  ).pipe(
     Result.map(({ data }) =>
       data.map((raw) => ({
         number: raw.meta.version,
@@ -90,9 +80,6 @@ export function decodeItemVersions(
         ...(raw.web?.createdByUserZUID ? { authorZuid: raw.web.createdByUserZUID } : {}),
         item: normalizeItem(raw),
       })),
-    ),
-    Result.mapError((error) =>
-      unsupportedShapeError('Zesty returned item versions in an unsupported shape.', error),
     ),
   );
 }
