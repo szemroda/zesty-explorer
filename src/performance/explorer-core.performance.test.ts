@@ -1,4 +1,4 @@
-import { Either } from 'effect';
+import { Result } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   decodeCollectionPage,
@@ -159,7 +159,7 @@ describe.each(performanceBaselines)('ExplorerCore with $totalItems generated ite
       ),
     );
 
-    expect(Either.isRight(decodeCollectionPage(raw))).toBe(true);
+    expect(Result.isSuccess(decodeCollectionPage(raw))).toBe(true);
     for (const operation of operations) {
       const stored = baseline.p95Ms[operation] ?? baseline.p95Ms.all;
       expect(stored, `missing baseline for ${operation}`).toBeDefined();

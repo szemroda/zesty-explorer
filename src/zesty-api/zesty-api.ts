@@ -1,4 +1,4 @@
-import { Either, Effect, Schema } from 'effect';
+import { Effect, Result, Schema, Semaphore } from 'effect';
 import { instanceReferenceFor, isInstanceZuid } from '../collection-reference';
 import { defaultRequestBudget, retryAfterMs, type RequestBudget } from './request-budget';
 import {
@@ -6,6 +6,7 @@ import {
   decodeCollectionPage,
   deploymentLabels,
   decodeItemVersions,
+  diagnosticParseOptions,
   isCodeFileZuid,
   isModelZuid,
   ItemZuidSchema,
@@ -50,22 +51,19 @@ import type {
 } from './types';
 
 const FieldZuidSchema = Schema.String.pipe(
-  Schema.filter((value) => /^12-[a-z0-9][a-z0-9-]{4,}$/i.test(value), {
-    message: () => 'Field ZUID is invalid',
-  }),
+  Schema.check(
+    Schema.makeFilter((value: string) => /^12-[a-z0-9][a-z0-9-]{4,}$/i.test(value), {
+      message: 'Field ZUID is invalid',
+    }),
+  ),
 );
 const ModelZuidSchema = Schema.String.pipe(
-  Schema.filter(isModelZuid, {
-    message: () => 'Related model ZUID is invalid',
-  }),
+  Schema.refine(isModelZuid, { message: 'Related model ZUID is invalid' }),
 );
 
-const ScalarSchema = Schema.Union(Schema.String, Schema.Number, Schema.Boolean);
+const ScalarSchema = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
 const RawOptionsSchema = Schema.NullOr(
-  Schema.Union(
-    Schema.Array(ScalarSchema),
-    Schema.Record({ key: Schema.String, value: Schema.Unknown }),
-  ),
+  Schema.Union([Schema.Array(ScalarSchema), Schema.Record(Schema.String, Schema.Unknown)]),
 );
 
 const RawFieldSchema = Schema.Struct({
@@ -95,11 +93,7 @@ const RawModelSchema = Schema.Struct({
 });
 
 const RawCodeFileSchema = Schema.Struct({
-  ZUID: Schema.String.pipe(
-    Schema.filter(isCodeFileZuid, {
-      message: () => 'Code file ZUID is invalid',
-    }),
-  ),
+  ZUID: Schema.String.pipe(Schema.refine(isCodeFileZuid, { message: 'Code file ZUID is invalid' })),
   fileName: Schema.String,
   type: Schema.String,
   code: Schema.NullOr(Schema.String),
@@ -150,9 +144,7 @@ const RawInstanceUserSchema = Schema.Struct({
 const RawInstanceUsersResponseSchema = Schema.Struct({ data: Schema.Array(RawInstanceUserSchema) });
 
 const RawInstanceSchema = Schema.Struct({
-  ZUID: Schema.String.pipe(
-    Schema.filter(isInstanceZuid, { message: () => 'Instance ZUID is invalid' }),
-  ),
+  ZUID: Schema.String.pipe(Schema.refine(isInstanceZuid, { message: 'Instance ZUID is invalid' })),
   name: Schema.optional(Schema.Unknown),
 });
 const RawInstanceListMetaSchema = Schema.Struct({
@@ -163,9 +155,11 @@ const RawInstanceDetailsSchema = Schema.Struct({
   data: Schema.Struct({
     // Becomes part of a host name, so it must not carry anything else.
     randomHashID: Schema.String.pipe(
-      Schema.filter((value) => /^[a-z0-9-]+$/i.test(value), {
-        message: () => 'Preview hash is invalid',
-      }),
+      Schema.check(
+        Schema.makeFilter((value: string) => /^[a-z0-9-]+$/i.test(value), {
+          message: 'Preview hash is invalid',
+        }),
+      ),
     ),
   }),
 });
@@ -256,14 +250,20 @@ function decodeSchema(
   reference: CollectionReference,
   input: unknown,
 ): Effect.Effect<CollectionSchema, ExplorerError> {
-  const decoded = Schema.decodeUnknownEither(RawFieldsResponseSchema, { errors: 'all' })(input);
-  if (Either.isLeft(decoded)) {
+  const decoded = Schema.decodeUnknownResult(
+    RawFieldsResponseSchema,
+    diagnosticParseOptions,
+  )(input);
+  if (Result.isFailure(decoded)) {
     return Effect.fail(
-      unsupportedShapeError('Zesty returned model fields in an unsupported shape.', decoded.left),
+      unsupportedShapeError(
+        'Zesty returned model fields in an unsupported shape.',
+        decoded.failure,
+      ),
     );
   }
 
-  const fields: CollectionField[] = decoded.right.data.map((field) => ({
+  const fields: CollectionField[] = decoded.success.data.map((field) => ({
     id: field.ZUID as FieldZuid,
     name: field.name,
     label: field.label,
@@ -307,23 +307,26 @@ interface DecodedRecords<Record> {
 
 // Decodes a `{ data: [...] }` list record by record. Records that cannot be understood are
 // omitted and reported in a warning instead of failing the whole list.
-function decodeRecordList<Record, Encoded>(
+function decodeRecordList<Record>(
   input: unknown,
-  schema: Schema.Schema<Record, Encoded>,
+  schema: Schema.Decoder<Record>,
   messages: { readonly envelope: string; readonly record: string; readonly omitted: string },
 ): Effect.Effect<DecodedRecords<Record>, ExplorerError> {
-  const envelope = Schema.decodeUnknownEither(RawCatalogResponseSchema, { errors: 'all' })(input);
-  if (Either.isLeft(envelope)) {
-    return Effect.fail(unsupportedShapeError(messages.envelope, envelope.left));
+  const envelope = Schema.decodeUnknownResult(
+    RawCatalogResponseSchema,
+    diagnosticParseOptions,
+  )(input);
+  if (Result.isFailure(envelope)) {
+    return Effect.fail(unsupportedShapeError(messages.envelope, envelope.failure));
   }
 
   const records: Record[] = [];
   const issues: ExplorerDecodingIssue[] = [];
   let issuesOmitted = false;
-  envelope.right.data.forEach((record, index) => {
-    const decoded = Schema.decodeUnknownEither(schema, { errors: 'all' })(record);
-    if (Either.isLeft(decoded)) {
-      const recordError = unsupportedShapeError(messages.record, decoded.left);
+  envelope.success.data.forEach((record, index) => {
+    const decoded = Schema.decodeUnknownResult(schema, diagnosticParseOptions)(record);
+    if (Result.isFailure(decoded)) {
+      const recordError = unsupportedShapeError(messages.record, decoded.failure);
       const recordIssues = prefixRecordIssues(recordError, index) ?? [];
       const available = Math.max(0, 20 - issues.length);
       issues.push(...recordIssues.slice(0, available));
@@ -331,13 +334,13 @@ function decodeRecordList<Record, Encoded>(
         issuesOmitted = true;
       return;
     }
-    records.push(decoded.right);
+    records.push(decoded.success);
   });
 
   const incomplete = issues.length > 0 || issuesOmitted;
   return Effect.succeed({
     records,
-    received: envelope.right.data.length,
+    received: envelope.success.data.length,
     incomplete,
     ...(incomplete
       ? {
@@ -372,8 +375,8 @@ function decodeInstanceList(
         const name = typeof record.name === 'string' ? record.name.trim() : undefined;
         return [{ reference, ...(name ? { name } : {}) }];
       });
-      const meta = Schema.decodeUnknownEither(RawInstanceListMetaSchema)(input);
-      const total = Either.isRight(meta) ? meta.right._meta.totalResults : undefined;
+      const meta = Schema.decodeUnknownResult(RawInstanceListMetaSchema)(input);
+      const total = Result.isSuccess(meta) ? meta.success._meta.totalResults : undefined;
       return {
         deployment,
         instances,
@@ -449,18 +452,19 @@ function decodeCodeFiles(
 }
 
 function decodeCodeFileVersions(input: unknown): Effect.Effect<CodeFileVersionList, ExplorerError> {
-  const decoded = Schema.decodeUnknownEither(RawCodeFileVersionsResponseSchema, {
-    errors: 'all',
-  })(input);
-  if (Either.isLeft(decoded)) {
+  const decoded = Schema.decodeUnknownResult(
+    RawCodeFileVersionsResponseSchema,
+    diagnosticParseOptions,
+  )(input);
+  if (Result.isFailure(decoded)) {
     return Effect.fail(
       unsupportedShapeError(
         'Zesty returned code file versions in an unsupported shape.',
-        decoded.left,
+        decoded.failure,
       ),
     );
   }
-  const { data, _meta } = decoded.right;
+  const { data, _meta } = decoded.success;
   return Effect.succeed({
     versions: data
       .map((version): CodeFileVersion => {
@@ -481,20 +485,21 @@ function decodeCodeFileVersions(input: unknown): Effect.Effect<CodeFileVersionLi
 function decodePublishings(
   input: unknown,
 ): Effect.Effect<readonly ItemPublishing[], ExplorerError> {
-  const decoded = Schema.decodeUnknownEither(RawPublishingsResponseSchema, { errors: 'all' })(
-    input,
-  );
-  if (Either.isLeft(decoded)) {
+  const decoded = Schema.decodeUnknownResult(
+    RawPublishingsResponseSchema,
+    diagnosticParseOptions,
+  )(input);
+  if (Result.isFailure(decoded)) {
     return Effect.fail(
       unsupportedShapeError(
         'Zesty returned item publishings in an unsupported shape.',
-        decoded.left,
+        decoded.failure,
       ),
     );
   }
 
   return Effect.succeed(
-    decoded.right.data.map((publishing) => ({
+    decoded.success.data.map((publishing) => ({
       version: publishing.version,
       ...(publishing.publishAt ? { publishAt: publishing.publishAt } : {}),
       ...(publishing.unpublishAt ? { unpublishAt: publishing.unpublishAt } : {}),
@@ -506,45 +511,50 @@ function decodePublishings(
 // One page of a model's bulk list: the records the status can read, and how many Zesty sent.
 function decodeModelPublishings(
   input: unknown,
-): Either.Either<
+): Result.Result<
   { readonly records: readonly ModelPublishing[]; readonly received: number },
   ExplorerError
 > {
-  const decoded = Schema.decodeUnknownEither(RawModelPublishingsResponseSchema, {
-    errors: 'all',
-  })(input);
-  if (Either.isLeft(decoded)) {
-    return Either.left(
+  const decoded = Schema.decodeUnknownResult(
+    RawModelPublishingsResponseSchema,
+    diagnosticParseOptions,
+  )(input);
+  if (Result.isFailure(decoded)) {
+    return Result.fail(
       unsupportedShapeError(
         'Zesty returned model publishings in an unsupported shape.',
-        decoded.left,
+        decoded.failure,
       ),
     );
   }
-  const { data } = decoded.right;
+  const { data } = decoded.success;
   // A record without a start time was never live, so the status has nothing to read from it.
   const records = data.flatMap(({ itemZUID, version, publishAt, unpublishAt }) =>
     publishAt
       ? [{ itemZuid: itemZUID, version, publishAt, ...(unpublishAt ? { unpublishAt } : {}) }]
       : [],
   );
-  return Either.right({ records, received: data.length });
+  return Result.succeed({ records, received: data.length });
 }
 
 function decodeInstanceUsers(
   input: unknown,
 ): Effect.Effect<readonly InstanceUser[], ExplorerError> {
-  const decoded = Schema.decodeUnknownEither(RawInstanceUsersResponseSchema, { errors: 'all' })(
-    input,
-  );
-  if (Either.isLeft(decoded)) {
+  const decoded = Schema.decodeUnknownResult(
+    RawInstanceUsersResponseSchema,
+    diagnosticParseOptions,
+  )(input);
+  if (Result.isFailure(decoded)) {
     return Effect.fail(
-      unsupportedShapeError('Zesty returned instance users in an unsupported shape.', decoded.left),
+      unsupportedShapeError(
+        'Zesty returned instance users in an unsupported shape.',
+        decoded.failure,
+      ),
     );
   }
 
   return Effect.succeed(
-    decoded.right.data.map((user) => ({
+    decoded.success.data.map((user) => ({
       id: user.ZUID,
       ...(user.firstName ? { firstName: user.firstName } : {}),
       ...(user.lastName ? { lastName: user.lastName } : {}),
@@ -770,13 +780,15 @@ function createRequester(
                 ? Effect.fail(withRequestDiagnostic(error, operation, request.url, response.status))
                 : Effect.succeed(response);
             }),
-            Effect.timeoutFail({
+            Effect.timeoutOrElse({
               duration: timeoutMs,
-              onTimeout: (): ExplorerError =>
-                withRequestDiagnostic(
-                  { kind: 'timeout', message: 'The Zesty request timed out.' },
-                  operation,
-                  request.url,
+              orElse: () =>
+                Effect.fail(
+                  withRequestDiagnostic(
+                    { kind: 'timeout', message: 'The Zesty request timed out.' },
+                    operation,
+                    request.url,
+                  ),
                 ),
             }),
           ),
@@ -790,7 +802,7 @@ function createRequester(
     allowRateLimitRecovery = true,
   ): Effect.Effect<ZestyTransportResponse, ExplorerError> =>
     requestAttempt(request, operation).pipe(
-      Effect.catchAll((error) => {
+      Effect.catch((error) => {
         const delay = retryDelaysMs[retryIndex];
         if (error.kind === 'rate-limit') {
           const remaining = Math.max(0, error.retryAt - Date.now());
@@ -832,7 +844,7 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
     resolved.retryDelaysMs,
     budget,
   );
-  const collectionPageSlots = Effect.unsafeMakeSemaphore(collectionPageConcurrency);
+  const collectionPageSlots = Semaphore.makeUnsafe(collectionPageConcurrency);
 
   return {
     loadCollectionCatalog: (reference, sessionToken) => {
@@ -902,11 +914,11 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
               requestCollectionPage(authenticatedRequest(requestUrl, sessionToken), operation),
             );
             const decoded = decodeCollectionPage(response.body);
-            return Either.isLeft(decoded)
+            return Result.isFailure(decoded)
               ? yield* Effect.fail(
-                  withRequestDiagnostic(decoded.left, operation, requestUrl, response.status),
+                  withRequestDiagnostic(decoded.failure, operation, requestUrl, response.status),
                 )
-              : decoded.right.items;
+              : decoded.success.items;
           });
 
         // Zesty reports only the size of each page, so a collection ends at an empty page. It
@@ -981,11 +993,11 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
       return request(authenticatedRequest(requestUrl, sessionToken), operation).pipe(
         Effect.flatMap((response) => {
           const decoded = decodeItemVersions(response.body);
-          return Either.isLeft(decoded)
+          return Result.isFailure(decoded)
             ? Effect.fail(
-                withRequestDiagnostic(decoded.left, operation, requestUrl, response.status),
+                withRequestDiagnostic(decoded.failure, operation, requestUrl, response.status),
               )
-            : Effect.succeed(decoded.right);
+            : Effect.succeed(decoded.success);
         }),
       );
     },
@@ -1021,13 +1033,13 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
             operation,
           );
           const decoded = decodeModelPublishings(response.body);
-          if (Either.isLeft(decoded)) {
+          if (Result.isFailure(decoded)) {
             return yield* Effect.fail(
-              withRequestDiagnostic(decoded.left, operation, requestUrl, response.status),
+              withRequestDiagnostic(decoded.failure, operation, requestUrl, response.status),
             );
           }
-          records.push(...decoded.right.records);
-          if (decoded.right.received < modelPublishingsPageSize) return records;
+          records.push(...decoded.success.records);
+          if (decoded.success.received < modelPublishingsPageSize) return records;
         }
       }),
 
@@ -1084,15 +1096,16 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
         return request(authenticatedRequest(instanceUrl, sessionToken), operation).pipe(
           Effect.mapError(describeSitesError),
           Effect.flatMap((response) => {
-            const decoded = Schema.decodeUnknownEither(RawInstanceDetailsSchema, {
-              errors: 'all',
-            })(response.body);
-            return Either.isLeft(decoded)
+            const decoded = Schema.decodeUnknownResult(
+              RawInstanceDetailsSchema,
+              diagnosticParseOptions,
+            )(response.body);
+            return Result.isFailure(decoded)
               ? Effect.fail(
                   withRequestDiagnostic(
                     unsupportedShapeError(
                       'Zesty returned instance details in an unsupported shape.',
-                      decoded.left,
+                      decoded.failure,
                     ),
                     operation,
                     instanceUrl,
@@ -1100,7 +1113,7 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
                   ),
                 )
               : Effect.succeed([
-                  previewBaseUrls[reference.deployment](decoded.right.data.randomHashID),
+                  previewBaseUrls[reference.deployment](decoded.success.data.randomHashID),
                 ]);
           }),
         );

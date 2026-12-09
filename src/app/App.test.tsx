@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Deferred, Effect, Either } from 'effect';
+import { Deferred, Effect, Result } from 'effect';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { instanceReferenceFor } from '../collection-reference';
@@ -27,7 +27,7 @@ import { createZestyApi, type ZestyApi } from '../zesty-api';
 import { App } from './App';
 
 const decoded = decodeCollectionPage(fixtureCollectionPage);
-if (Either.isLeft(decoded)) throw new Error('App test fixture must decode');
+if (Result.isFailure(decoded)) throw new Error('App test fixture must decode');
 
 const instanceUrl = 'https://8-abc123.manager.zesty.io/';
 const storiesUrl = 'https://8-abc123.manager.zesty.io/content/6-model123';
@@ -50,8 +50,8 @@ const snapshot: CollectionSnapshot = {
   modelZuid: '6-model123',
   state: 'latest',
   language: 'en-US',
-  items: decoded.right.items,
-  itemsById: new Map(decoded.right.items.map((item) => [item.id, item])),
+  items: decoded.success.items,
+  itemsById: new Map(decoded.success.items.map((item) => [item.id, item])),
   partial: false,
 };
 

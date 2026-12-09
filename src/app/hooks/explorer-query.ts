@@ -1,4 +1,4 @@
-import { Effect, Either } from 'effect';
+import { Effect, Result } from 'effect';
 import type { ExplorerError } from '../../domain';
 
 /** Carries a Zesty request failure through TanStack Query, which stores thrown errors. */
@@ -17,9 +17,9 @@ export async function runExplorerQuery<Value>(
   request: Effect.Effect<Value, ExplorerError>,
   signal?: AbortSignal,
 ): Promise<Value> {
-  const result = await Effect.runPromise(Effect.either(request), { signal });
-  if (Either.isLeft(result)) throw new ExplorerQueryError(result.left);
-  return result.right;
+  const result = await Effect.runPromise(Effect.result(request), { signal });
+  if (Result.isFailure(result)) throw new ExplorerQueryError(result.failure);
+  return result.success;
 }
 
 /** The request failure behind a query error, or undefined for any other error. */

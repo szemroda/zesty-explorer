@@ -1,4 +1,4 @@
-import { Effect, Either } from 'effect';
+import { Effect, Result } from 'effect';
 import {
   collectionItemLimit,
   viewItemLimit,
@@ -107,12 +107,12 @@ export async function loadCollection(
       api.loadCollectionSnapshot(node.reference, scope, sessionToken, itemLimit, onProgress),
     ] as const,
     { concurrency: 2 },
-  ).pipe(Effect.either);
+  ).pipe(Effect.result);
   const result = signal
     ? await Effect.runPromise(program, { signal })
     : await Effect.runPromise(program);
-  if (Either.isLeft(result)) throw new ViewLoadError(result.left);
-  return { schema: result.right[0], snapshot: result.right[1] };
+  if (Result.isFailure(result)) throw new ViewLoadError(result.failure);
+  return { schema: result.success[0], snapshot: result.success[1] };
 }
 
 export function rootLoadedView(

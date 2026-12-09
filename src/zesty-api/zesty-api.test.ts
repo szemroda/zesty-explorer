@@ -226,11 +226,11 @@ describe('rate limits and queueing', () => {
       }),
     });
     const results = Promise.all([
-      Effect.runPromise(api.loadCollectionCatalog(instance, 'token').pipe(Effect.either)),
-      Effect.runPromise(api.loadLanguages(instance, 'token').pipe(Effect.either)),
+      Effect.runPromise(api.loadCollectionCatalog(instance, 'token').pipe(Effect.result)),
+      Effect.runPromise(api.loadLanguages(instance, 'token').pipe(Effect.result)),
     ]);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect((await results).map((result) => result._tag)).toEqual(['Right', 'Right']);
+    expect((await results).map((result) => result._tag)).toEqual(['Success', 'Success']);
   });
 
   it.each([undefined, '60'])(
@@ -282,7 +282,7 @@ describe('rate limits and queueing', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(fake.requests).toHaveLength(0);
     controller.abort();
-    expect(Exit.isInterrupted(await cancelled)).toBe(true);
+    expect(Exit.hasInterrupts(await cancelled)).toBe(true);
     release();
     expect((await waiting).collections).toEqual([]);
     expect(fake.requests).toHaveLength(1);
@@ -593,7 +593,8 @@ describe('collection snapshots', () => {
       zesty(fake, options).loadCollectionSnapshot(reference, latest, 'private-token');
     expect((await failure(load({ collectionPageTimeoutMs: 5 }))).kind).toBe('timeout');
     const fiber = Effect.runFork(load({ timeoutMs: 60_000 }));
-    expect(Exit.isInterrupted(await Effect.runPromise(Fiber.interrupt(fiber)))).toBe(true);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect(Exit.hasInterrupts(await Effect.runPromise(Fiber.await(fiber)))).toBe(true);
   });
 });
 

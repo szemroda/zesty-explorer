@@ -1,4 +1,4 @@
-import { Either, Schema } from 'effect';
+import { Result, Schema } from 'effect';
 import { Gunzip, gzipSync, strFromU8, strToU8 } from 'fflate';
 import {
   isDeployment,
@@ -20,12 +20,12 @@ import {
 import { validateCollectionTree } from '../explorer-core/collection-tree';
 
 const VersionedViewSchema = Schema.Struct({
-  version: Schema.Union(Schema.Literal(1), Schema.Literal(2)),
+  version: Schema.Literals([1, 2]),
   root: Schema.Unknown,
-  contentState: Schema.Union(Schema.Literal('latest'), Schema.Literal('published')),
+  contentState: Schema.Literals(['latest', 'published']),
   // Absent in links made before languages could be chosen; those read the default language.
   language: Schema.optional(
-    Schema.String.pipe(Schema.pattern(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/)),
+    Schema.String.check(Schema.isPattern(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/)),
   ),
   viewFilters: Schema.Array(Schema.Unknown),
   // Older links kept a separate search of the whole view; see validateDecodedView.
@@ -274,18 +274,19 @@ function gunzipBounded(bytes: Uint8Array): Uint8Array {
 }
 
 function validateDecodedView(value: unknown): PersistedView | undefined {
-  const decoded = Schema.decodeUnknownEither(VersionedViewSchema)(value);
-  const migratedRoot = Either.isRight(decoded)
-    ? migrateLegacyRelationships(decoded.right.root)
+  const decoded = Schema.decodeUnknownResult(VersionedViewSchema)(value);
+  const migratedRoot = Result.isSuccess(decoded)
+    ? migrateLegacyRelationships(decoded.success.root)
     : undefined;
   if (
-    Either.isLeft(decoded) ||
+    Result.isFailure(decoded) ||
     !isCollectionNode(migratedRoot) ||
-    !decoded.right.viewFilters.every(isViewFilter)
+    !decoded.success.viewFilters.every(isViewFilter)
   ) {
     return undefined;
   }
-  const migrated = decoded.right.version === 1 ? migrateVersionOneNode(migratedRoot) : migratedRoot;
+  const migrated =
+    decoded.success.version === 1 ? migrateVersionOneNode(migratedRoot) : migratedRoot;
   if (!validateCollectionTree(migrated).ok) return undefined;
   // Older links could carry a whole-view search and root table filters. They fold into the root
   // search and the view filters; the root table search wins when both searches are set.
@@ -296,13 +297,13 @@ function validateDecodedView(value: unknown): PersistedView | undefined {
       ...migrated,
       presentation: {
         ...presentation,
-        freeText: presentation.freeText || (decoded.right.globalFreeText ?? ''),
+        freeText: presentation.freeText || (decoded.success.globalFreeText ?? ''),
         filters: [],
       },
     },
-    contentState: decoded.right.contentState,
-    ...(decoded.right.language ? { language: decoded.right.language } : {}),
-    viewFilters: [...decoded.right.viewFilters, ...presentation.filters],
+    contentState: decoded.success.contentState,
+    ...(decoded.success.language ? { language: decoded.success.language } : {}),
+    viewFilters: [...decoded.success.viewFilters, ...presentation.filters],
   };
 }
 

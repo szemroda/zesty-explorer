@@ -1,6 +1,6 @@
 // Anonymous GET requests to WebEngine endpoints (ADR 0011). They carry no cookies, session token,
 // or custom headers, so a CORS-enabled endpoint answers without a preflight.
-import { Effect, Either } from 'effect';
+import { Effect, Result } from 'effect';
 import {
   defaultRequestBudget,
   retryAfterMs,
@@ -53,9 +53,9 @@ export function requestEndpoint(
       try: (signal) => fetchEndpoint(url, limitBytes, signal, rateLimited),
       catch: (): EndpointFailure => ({ kind: 'unreadable' }),
     }).pipe(
-      Effect.timeoutFail({
+      Effect.timeoutOrElse({
         duration: timeoutMs,
-        onTimeout: (): EndpointFailure => ({ kind: 'timeout' }),
+        orElse: () => Effect.fail<EndpointFailure>({ kind: 'timeout' }),
       }),
     ),
   );
@@ -72,12 +72,12 @@ async function fetchEndpoint(
   let rateLimit: EndpointResponse['rateLimit'];
   if (response.status === 429) {
     const pause = await Effect.runPromise(
-      Effect.either(rateLimited(retryAfterMs(response.headers.get('retry-after')))),
+      Effect.result(rateLimited(retryAfterMs(response.headers.get('retry-after')))),
       { signal },
     );
-    rateLimit = Either.isRight(pause)
-      ? { kind: 'cooldown', retryAt: pause.right }
-      : { kind: 'unavailable', message: pause.left.message };
+    rateLimit = Result.isSuccess(pause)
+      ? { kind: 'cooldown', retryAt: pause.success }
+      : { kind: 'unavailable', message: pause.failure.message };
   }
   const chunks: Uint8Array[] = [];
   let bytes = 0;

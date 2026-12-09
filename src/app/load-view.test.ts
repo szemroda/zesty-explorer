@@ -66,7 +66,7 @@ describe('view loading', () => {
   });
 
   it('interrupts Effect work when its query signal is aborted', async () => {
-    const onInterrupt = vi.fn();
+    const onInterrupt = vi.fn<() => void>();
     const controller = new AbortController();
     const pending = loadCollection(
       {

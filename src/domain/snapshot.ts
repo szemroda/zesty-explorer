@@ -1,36 +1,44 @@
-import { Either, Schema } from 'effect';
+import { Result, Schema } from 'effect';
 import type { CollectionPage, ContentItem, ContentItemVersion, ExplorerError } from './types';
 import { ItemZuidSchema, UserZuidSchema } from './zuid-schema';
-import { unsupportedShapeError } from './error-diagnostic';
+import { diagnosticParseOptions, unsupportedShapeError } from './error-diagnostic';
 
-const ItemMetadataSchema = Schema.Struct({
-  ZUID: ItemZuidSchema,
-  createdAt: Schema.String,
-  updatedAt: Schema.String,
-  version: Schema.Number,
-});
+// Zesty adds fields over time; an item keeps every one it sends, at each level, in `raw`.
+const UnknownRecordSchema = Schema.Record(Schema.String, Schema.Unknown);
 
-const RawItemSchema = Schema.asSchema(
+const ItemMetadataSchema = Schema.StructWithRest(
   Schema.Struct({
-    data: Schema.Record({ key: Schema.String, value: Schema.Unknown }),
-    meta: ItemMetadataSchema,
-  }).pipe(Schema.extend(Schema.Record({ key: Schema.String, value: Schema.Unknown }))),
+    ZUID: ItemZuidSchema,
+    createdAt: Schema.String,
+    updatedAt: Schema.String,
+    version: Schema.Number,
+  }),
+  [UnknownRecordSchema],
+);
+
+const RawItemSchema = Schema.StructWithRest(
+  Schema.Struct({ data: UnknownRecordSchema, meta: ItemMetadataSchema }),
+  [UnknownRecordSchema],
 );
 
 const CollectionPageSchema = Schema.Struct({ data: Schema.Array(RawItemSchema) });
 
-const VersionWebSchema = Schema.Struct({
-  versionZUID: Schema.optional(Schema.Unknown),
-  createdAt: Schema.optional(Schema.String),
-  createdByUserZUID: Schema.optional(Schema.NullOr(UserZuidSchema)),
-});
-
-const RawVersionItemSchema = Schema.asSchema(
+const VersionWebSchema = Schema.StructWithRest(
   Schema.Struct({
-    data: Schema.Record({ key: Schema.String, value: Schema.Unknown }),
+    versionZUID: Schema.optional(Schema.Unknown),
+    createdAt: Schema.optional(Schema.String),
+    createdByUserZUID: Schema.optional(Schema.NullOr(UserZuidSchema)),
+  }),
+  [UnknownRecordSchema],
+);
+
+const RawVersionItemSchema = Schema.StructWithRest(
+  Schema.Struct({
+    data: UnknownRecordSchema,
     meta: ItemMetadataSchema,
     web: Schema.optional(VersionWebSchema),
-  }).pipe(Schema.extend(Schema.Record({ key: Schema.String, value: Schema.Unknown }))),
+  }),
+  [UnknownRecordSchema],
 );
 
 const ItemVersionsResponseSchema = Schema.Struct({ data: Schema.Array(RawVersionItemSchema) });
@@ -56,13 +64,13 @@ function normalizeItem(raw: typeof RawItemSchema.Type): ContentItem {
   };
 }
 
-export function decodeCollectionPage(input: unknown): Either.Either<CollectionPage, ExplorerError> {
-  return Schema.decodeUnknownEither(CollectionPageSchema, {
-    errors: 'all',
-    onExcessProperty: 'preserve',
-  })(input).pipe(
-    Either.map((page) => ({ items: page.data.map(normalizeItem) })),
-    Either.mapLeft((error) =>
+export function decodeCollectionPage(input: unknown): Result.Result<CollectionPage, ExplorerError> {
+  return Schema.decodeUnknownResult(
+    CollectionPageSchema,
+    diagnosticParseOptions,
+  )(input).pipe(
+    Result.map((page) => ({ items: page.data.map(normalizeItem) })),
+    Result.mapError((error) =>
       unsupportedShapeError('Zesty returned collection data in an unsupported shape.', error),
     ),
   );
@@ -70,12 +78,12 @@ export function decodeCollectionPage(input: unknown): Either.Either<CollectionPa
 
 export function decodeItemVersions(
   input: unknown,
-): Either.Either<readonly ContentItemVersion[], ExplorerError> {
-  return Schema.decodeUnknownEither(ItemVersionsResponseSchema, {
-    errors: 'all',
-    onExcessProperty: 'preserve',
-  })(input).pipe(
-    Either.map(({ data }) =>
+): Result.Result<readonly ContentItemVersion[], ExplorerError> {
+  return Schema.decodeUnknownResult(
+    ItemVersionsResponseSchema,
+    diagnosticParseOptions,
+  )(input).pipe(
+    Result.map(({ data }) =>
       data.map((raw) => ({
         number: raw.meta.version,
         ...(raw.web?.createdAt ? { savedAt: raw.web.createdAt } : {}),
@@ -83,7 +91,7 @@ export function decodeItemVersions(
         item: normalizeItem(raw),
       })),
     ),
-    Either.mapLeft((error) =>
+    Result.mapError((error) =>
       unsupportedShapeError('Zesty returned item versions in an unsupported shape.', error),
     ),
   );
