@@ -18,12 +18,17 @@ export const fetchZestyTransport: ZestyTransport = {
       const response = yield* client.get(request.url, { headers: request.headers });
       // A 429's headers establish the pause even when its unused body stalls or fails.
       if (response.status === 429) {
-        return { status: response.status, headers: response.headers, body: null };
+        return { status: response.status, headers: response.headers, text: null };
       }
-      const text = yield* response.text;
-      return { status: response.status, headers: response.headers, body: parseResponseBody(text) };
+      return { status: response.status, headers: response.headers, text: yield* response.text };
     }).pipe(
       Effect.scoped,
+      // Parsing after the scope closes lets the response's cached bytes be collected first.
+      Effect.map(({ status, headers, text }) => ({
+        status,
+        headers,
+        body: text === null ? null : parseResponseBody(text),
+      })),
       Effect.mapError(() => ({ kind: 'network' as const })),
       // Zesty's preflight rejects Effect's default b3 and traceparent headers.
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),

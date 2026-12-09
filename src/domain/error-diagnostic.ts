@@ -123,6 +123,11 @@ function collectIssues(issue: SchemaIssue.Issue): {
       visit(current.issue, path, current.ast);
       return;
     }
+    // A check's own issue can point deeper, for example at the field a struct check rejects.
+    if (current._tag === 'Filter') {
+      visit(current.issue, path, ast);
+      return;
+    }
     if (current._tag === 'MissingKey') {
       add(path, ast ? expectedType(ast) : 'value', 'missing');
       return;
@@ -135,7 +140,7 @@ function collectIssues(issue: SchemaIssue.Issue): {
       add(path, baseType(current.ast), receivedType(current.input));
       return;
     }
-    // A failed check (Filter), or a value its schema rejects outright.
+    // A value its schema or one of its checks rejects outright.
     add(path, ast ? expectedType(ast) : 'valid value', receivedType(current.input));
   }
 

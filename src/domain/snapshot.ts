@@ -46,15 +46,13 @@ const ItemVersionsResponseSchema = Schema.Struct({ data: Schema.Array(RawVersion
 // `created` and `modified` always come from Zesty's own timestamps, even when the metadata
 // also carries fields with those names.
 function normalizeItem(raw: typeof RawItemSchema.Type): ContentItem {
-  const metadata = Object.fromEntries(
-    Object.entries(raw.meta).flatMap(([name, value]): [string, unknown][] => {
-      if (name === 'ZUID' || name === 'created' || name === 'modified') return [];
-      if (name === 'createdAt') return [['created', value]];
-      if (name === 'updatedAt') return [['modified', value]];
-      return [[name, value]];
-    }),
-  );
-  return { id: raw.meta.ZUID, fields: raw.data, metadata, raw };
+  const { ZUID, createdAt, updatedAt, ...metadata } = raw.meta;
+  return {
+    id: ZUID,
+    fields: raw.data,
+    metadata: { ...metadata, created: createdAt, modified: updatedAt },
+    raw,
+  };
 }
 
 export function decodeCollectionPage(input: unknown): Result.Result<CollectionPage, ExplorerError> {
