@@ -165,7 +165,7 @@ export interface ParsleyDocument {
 // ---------- Lexer ----------
 
 type LexemeKind =
-  'word' | 'variable' | 'number' | 'string' | 'url' | 'operator' | 'punctuation' | 'other';
+  'word' | 'variable' | 'number' | 'string' | 'bare' | 'operator' | 'punctuation' | 'other';
 
 interface Lexeme {
   readonly kind: LexemeKind;
@@ -174,19 +174,20 @@ interface Lexeme {
   readonly end: number;
 }
 
+// URLs and ZUIDs (`7-273868-0s0prv`) are bare text kept whole, never arithmetic.
 // Words may contain inner hyphens (`end-each`, `one-to-one-field`); `a - b` stays subtraction.
-// Words may start with digits (`210_plans`), so a number must not run into a word character.
+// Words may start with digits (`210_plans`), so they are tried before numbers.
 const lexemePattern =
-  /(\s+)|(https?:\/\/[^\s{}()'",]+)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d+(?:\.\d+)?(?!\w))|(\d*[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%])|([{}().,])|([\s\S])/y;
+  /(\s+)|(https?:\/\/[^\s{}()'",]+|\d+-(?=[\d-]*[a-z])[\da-z]+(?:-[\da-z]+)+(?![\w-]))|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d*[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(\d+(?:\.\d+)?)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%])|([{}().,])|([\s\S])/y;
 
 const lexemeKinds: readonly (LexemeKind | undefined)[] = [
   undefined,
   undefined,
-  'url',
+  'bare',
   'string',
   'variable',
-  'number',
   'word',
+  'number',
   'operator',
   'punctuation',
   'other',
@@ -391,7 +392,7 @@ class ExpressionParser {
       this.index++;
       return parseString(this.source, lexeme);
     }
-    if (lexeme.kind === 'url') {
+    if (lexeme.kind === 'bare') {
       this.index++;
       return { kind: 'literal', span: lexeme, interpolations: [] };
     }

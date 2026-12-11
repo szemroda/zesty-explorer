@@ -262,22 +262,9 @@ describe('Parsley analysis', () => {
   });
 
   it('recognizes a collection whose name starts with a digit', () => {
-    const plans = { modelZuid: '6-plans00001' as ModelZuid, name: '210_plans', label: '210 Plans' };
     const { analysis } = explain(
       '{{each 210_plans as plan where plan.title != 1 limit 2}}{{plan.title}}{{end-each}}',
-      {
-        collections: [plans],
-        schemas: new Map([
-          [
-            plans.modelZuid,
-            {
-              modelZuid: plans.modelZuid,
-              label: plans.label,
-              fields: [{ id: '12-plantitle', name: 'title', label: 'Title', kind: 'text' }],
-            },
-          ],
-        ]),
-      },
+      { collections: [{ ...articles, name: '210_plans' }] },
     );
 
     expect(
@@ -289,6 +276,15 @@ describe('Parsley analysis', () => {
     ).toEqual([{ name: '210_plans', fields: ['title'], access: ['loop'] }]);
     expect(analysis.usage.unrecognized).toEqual([]);
     expect(analysis.gaps).toBe(0);
+  });
+
+  it('keeps a bare ZUID argument whole instead of reading it as subtraction', () => {
+    const unrecognized = (source: string) =>
+      explain(source).analysis.usage.unrecognized.map((entry) => entry.label);
+
+    expect(unrecognized('{{articles.filter(7-273868-0s0prv).title}}')).toEqual([]);
+    expect(unrecognized('{{articles.filter(7-273868-abcdef).title}}')).toEqual([]);
+    expect(unrecognized('{{articles.filter(7 - abcdef).title}}')).toEqual(['abcdef']);
   });
 
   it('keeps an uncatalogued loop source neutral and does not describe its fields', () => {
