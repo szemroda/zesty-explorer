@@ -22,6 +22,8 @@ export interface PathSegment {
   readonly name: string;
   readonly span: Span;
   readonly call?: CallArguments;
+  /** The `|` before a filter segment, as in `title | lowercase`. */
+  readonly pipe?: Span;
 }
 
 export interface InterpolationExpr {
@@ -178,7 +180,7 @@ interface Lexeme {
 // Words may contain inner hyphens (`end-each`, `one-to-one-field`); `a - b` stays subtraction.
 // Words may start with digits (`210_plans`), so they are tried before numbers.
 const lexemePattern =
-  /(\s+)|(https?:\/\/[^\s{}()'",]+|\d+-(?=[\d-]*[a-z])[\da-z]+(?:-[\da-z]+)+(?![\w-]))|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d*[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(\d+(?:\.\d+)?)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%])|([{}().,])|([\s\S])/y;
+  /(\s+)|(https?:\/\/[^\s{}()'",]+|\d+-(?=[\d-]*[a-z])[\da-z]+(?:-[\da-z]+)+(?![\w-]))|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d*[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(\d+(?:\.\d+)?)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%|])|([{}().,])|([\s\S])/y;
 
 const lexemeKinds: readonly (LexemeKind | undefined)[] = [
   undefined,
@@ -277,11 +279,13 @@ const arithmeticOperators = new Set(['+', '-', '*', '/', '%']);
 class ExpressionParser {
   private index: number;
 
+  /** Bare text such as `Home | Blog` turns off `| filter` segments. */
   constructor(
     private readonly source: string,
     private readonly lexemes: readonly Lexeme[],
     from: number,
     private readonly end: number,
+    private readonly filters = true,
   ) {
     this.index = from;
   }
@@ -425,8 +429,11 @@ class ExpressionParser {
     return this.parsePath(interpolation);
   }
 
+  // A `| filter` is a segment like a method call, so it binds tighter than any operator:
+  // `a + b | lowercase` filters only `b`.
   private parsePath(base?: InterpolationExpr): Expr {
     const segments: PathSegment[] = [];
+    let pipe: Lexeme | undefined;
     for (;;) {
       const name = this.peek();
       if (!name || (name.kind !== 'word' && (name.kind !== 'variable' || segments.length > 0))) {
@@ -434,10 +441,16 @@ class ExpressionParser {
       }
       this.index++;
       const call = this.parseCall();
-      segments.push({ name: name.text, span: name, ...(call ? { call } : {}) });
-      if (this.peek()?.text !== '.' || this.peek()?.kind !== 'punctuation') break;
-      const afterDot = this.peek(1);
-      if (afterDot?.kind !== 'word') break;
+      segments.push({
+        name: name.text,
+        span: name,
+        ...(call ? { call } : {}),
+        ...(pipe ? { pipe } : {}),
+      });
+      const next = this.peek();
+      if (this.peek(1)?.kind !== 'word') break;
+      pipe = this.filters && next?.kind === 'operator' && next.text === '|' ? next : undefined;
+      if (!pipe && (next?.kind !== 'punctuation' || next.text !== '.')) break;
       this.index++;
     }
     const first = segments[0];
@@ -523,9 +536,10 @@ function parseWhole(
   lexemes: readonly Lexeme[],
   from: number,
   to: number,
+  filters = true,
 ): Expr | undefined {
   if (from >= to) return undefined;
-  const parser = new ExpressionParser(source, lexemes, from, to);
+  const parser = new ExpressionParser(source, lexemes, from, to, filters);
   const expr = parser.parseExpression();
   return parser.position === to && !hasUnknown(expr) ? expr : undefined;
 }
@@ -587,7 +601,8 @@ function parseArgument(
       span: { start: fallbackOffset, end: fallbackOffset },
       interpolations: [],
     };
-  const whole = parseWhole(source, lexemes, from, to);
+  // Bare text keeps its pipes (`Home | Blog`); code such as `a.b | lowercase` still filters.
+  const whole = parseWhole(source, lexemes, from, to, false);
   if (whole) return whole;
   if (looksLikeCode(lexemes, from, to)) {
     return new ExpressionParser(source, lexemes, from, to).parseComplete();
