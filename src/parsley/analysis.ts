@@ -191,6 +191,11 @@ const methodHints: Readonly<Record<string, string>> = {
   htmlentities: 'Escapes HTML characters',
 };
 
+/** What a `| filter` does: its hover hint and the note added to the filtered value. */
+const filterHints: Readonly<Record<string, { readonly hint: string; readonly note: string }>> = {
+  lowercase: { hint: 'Converts the value to lowercase', note: 'lowercased' },
+};
+
 const metaHints: Readonly<Record<string, string>> = {
   zuid: 'The item ZUID',
   _num: 'Position of the current item in the loop, starting at 1',
@@ -430,6 +435,16 @@ class Analyzer {
       }
       case 'binary':
         return { text: this.describeBinary(expr, scope), state: plainValue };
+      case 'filter': {
+        const input = this.describe(expr.input, scope);
+        const filter = filterHints[expr.name] ?? {
+          hint: `Parsley filter ${expr.name}; its result is not explained here`,
+          note: `| ${expr.name}`,
+        };
+        this.annotate(expr.operatorSpan, 'operator');
+        this.annotate(expr.nameSpan, 'function', undefined, filter.hint);
+        return { text: `${input.text}, ${filter.note}`, state: plainValue };
+      }
       case 'path':
         return expr.base
           ? this.describeMembers(expr.segments, this.describe(expr.base, scope), scope)

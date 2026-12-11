@@ -287,6 +287,18 @@ describe('Parsley analysis', () => {
     expect(unrecognized('{{articles.filter(7 - abcdef).title}}')).toEqual(['abcdef']);
   });
 
+  it('explains a value piped through a filter such as `| lowercase`', () => {
+    const { analysis } = explain(
+      '{{each articles as a}}{{a.title.escapeForJs() | lowercase}}{{a.zuid | rot13}}{{end-each}}',
+    );
+
+    expect(analysis.steps[0]?.details).toEqual([
+      'Prints Articles › Title (escaped for JSON), lowercased; Articles › ZUID, | rot13',
+    ]);
+    expect(analysis.usage.unrecognized).toEqual([]);
+    expect(analysis.gaps).toBe(0);
+  });
+
   it('keeps an uncatalogued loop source neutral and does not describe its fields', () => {
     const { analysis } = explain('{{each sponsors as s}}{{s.name}}{{end-each}}');
 

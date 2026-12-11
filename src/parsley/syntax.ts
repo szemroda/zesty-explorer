@@ -59,6 +59,15 @@ export type Expr =
       readonly operatorSpan: Span;
       readonly operand: Expr;
     }
+  /** A value piped through a filter, e.g. `title | lowercase`. */
+  | {
+      readonly kind: 'filter';
+      readonly span: Span;
+      readonly input: Expr;
+      readonly operatorSpan: Span;
+      readonly name: string;
+      readonly nameSpan: Span;
+    }
   /** Unquoted text Parsley passes through, such as `Y-m-d` or a URL, with any `{…}` inside. */
   | {
       readonly kind: 'literal';
@@ -178,7 +187,7 @@ interface Lexeme {
 // Words may contain inner hyphens (`end-each`, `one-to-one-field`); `a - b` stays subtraction.
 // Words may start with digits (`210_plans`), so they are tried before numbers.
 const lexemePattern =
-  /(\s+)|(https?:\/\/[^\s{}()'",]+|\d+-(?=[\d-]*[a-z])[\da-z]+(?:-[\da-z]+)+(?![\w-]))|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d*[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(\d+(?:\.\d+)?)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%])|([{}().,])|([\s\S])/y;
+  /(\s+)|(https?:\/\/[^\s{}()'",]+|\d+-(?=[\d-]*[a-z])[\da-z]+(?:-[\da-z]+)+(?![\w-]))|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d*[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(\d+(?:\.\d+)?)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%|])|([{}().,])|([\s\S])/y;
 
 const lexemeKinds: readonly (LexemeKind | undefined)[] = [
   undefined,
@@ -375,7 +384,26 @@ class ExpressionParser {
         operand,
       };
     }
-    return this.parsePrimary();
+    return this.parseFiltered();
+  }
+
+  // A filter binds tighter than any operator: `a + b | lowercase` filters only `b`.
+  private parseFiltered(): Expr {
+    let input = this.parsePrimary();
+    for (;;) {
+      const pipe = this.peek();
+      const name = this.peek(1);
+      if (pipe?.text !== '|' || name?.kind !== 'word') return input;
+      this.index += 2;
+      input = {
+        kind: 'filter',
+        span: joinSpans(input.span, name),
+        input,
+        operatorSpan: pipe,
+        name: name.text,
+        nameSpan: name,
+      };
+    }
   }
 
   private parsePrimary(): Expr {
@@ -500,6 +528,7 @@ function binary(left: Expr, operator: Lexeme, right: Expr): Expr {
 export function childExpressions(expr: Expr): readonly Expr[] {
   if (expr.kind === 'binary') return [expr.left, expr.right];
   if (expr.kind === 'unary') return [expr.operand];
+  if (expr.kind === 'filter') return [expr.input];
   if (expr.kind === 'group' || expr.kind === 'interpolation') return [expr.expr];
   if (expr.kind === 'string') return expr.parts.filter((part) => part.kind === 'interpolation');
   if (expr.kind === 'literal') return expr.interpolations;
