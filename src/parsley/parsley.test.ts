@@ -289,14 +289,20 @@ describe('Parsley analysis', () => {
 
   it('explains a value piped through a filter such as `| lowercase`', () => {
     const { analysis } = explain(
-      '{{each articles as a}}{{a.title.escapeForJs() | lowercase}}{{a.zuid | rot13}}{{end-each}}',
+      '{{each articles as a}}{{a.title.escapeForJs() | lowercase}}{{a.zuid | truncate(8)}}{{end-each}}',
     );
 
     expect(analysis.steps[0]?.details).toEqual([
-      'Prints Articles › Title (escaped for JSON), lowercased; Articles › ZUID, | rot13',
+      'Prints Articles › Title (escaped for JSON, lowercased); Articles › ZUID (truncate(8))',
     ]);
     expect(analysis.usage.unrecognized).toEqual([]);
     expect(analysis.gaps).toBe(0);
+  });
+
+  it('keeps a pipe in a bare-text value as text', () => {
+    const { analysis } = explain('{{$title = Home | Blog}}');
+
+    expect(analysis.steps[0]?.title).toBe('Set $title to Home | Blog');
   });
 
   it('keeps an uncatalogued loop source neutral and does not describe its fields', () => {

@@ -189,11 +189,7 @@ const methodHints: Readonly<Record<string, string>> = {
   getImage: 'The image URL, resized to the given width',
   date: 'Formats the date with the given pattern',
   htmlentities: 'Escapes HTML characters',
-};
-
-/** What a `| filter` does: its hover hint and the note added to the filtered value. */
-const filterHints: Readonly<Record<string, { readonly hint: string; readonly note: string }>> = {
-  lowercase: { hint: 'Converts the value to lowercase', note: 'lowercased' },
+  lowercase: 'Converts the value to lowercase',
 };
 
 const metaHints: Readonly<Record<string, string>> = {
@@ -435,16 +431,6 @@ class Analyzer {
       }
       case 'binary':
         return { text: this.describeBinary(expr, scope), state: plainValue };
-      case 'filter': {
-        const input = this.describe(expr.input, scope);
-        const filter = filterHints[expr.name] ?? {
-          hint: `Parsley filter ${expr.name}; its result is not explained here`,
-          note: `| ${expr.name}`,
-        };
-        this.annotate(expr.operatorSpan, 'operator');
-        this.annotate(expr.nameSpan, 'function', undefined, filter.hint);
-        return { text: `${input.text}, ${filter.note}`, state: plainValue };
-      }
       case 'path':
         return expr.base
           ? this.describeMembers(expr.segments, this.describe(expr.base, scope), scope)
@@ -773,7 +759,7 @@ class Analyzer {
     let subject = initial.text;
     const notes: string[] = [];
     for (const segment of segments) {
-      if (segment.call) {
+      if (segment.call || segment.pipe) {
         const result = this.describeMethod(segment, state, subject, scope);
         state = result.state;
         subject = result.subject;
@@ -865,7 +851,9 @@ class Analyzer {
     const name = segment.name;
     const collection =
       state.kind === 'item' || state.kind === 'items' ? state.collection : undefined;
-    const hint = methodHints[name] ?? `Parsley method ${name}(); its result is not explained here`;
+    const unknown = segment.pipe ? `Parsley filter ${name}` : `Parsley method ${name}()`;
+    const hint = methodHints[name] ?? `${unknown}; its result is not explained here`;
+    if (segment.pipe) this.annotate(segment.pipe, 'operator');
     this.annotate(segment.span, 'function', undefined, hint);
 
     if (name === 'filter' && collection) {
@@ -911,6 +899,7 @@ class Analyzer {
     }
     if (name === 'escapeForJs') return { state: plainValue, subject, note: 'escaped for JSON' };
     if (name === 'htmlentities') return { state: plainValue, subject, note: 'HTML-escaped' };
+    if (name === 'lowercase') return { state: plainValue, subject, note: 'lowercased' };
     if (name === 'date') {
       // `site.date(Y-m-d)` and `instance.date(…)` print the current date.
       const current = subject === 'site' || subject === 'instance';
@@ -920,7 +909,7 @@ class Analyzer {
         note: `formatted as ${raw}`,
       };
     }
-    return { state: plainValue, subject, note: `${name}(${raw})` };
+    return { state: plainValue, subject, note: segment.call ? `${name}(${raw})` : name };
   }
 
   // ---------- Steps ----------
