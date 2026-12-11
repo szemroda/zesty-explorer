@@ -261,6 +261,36 @@ describe('Parsley analysis', () => {
     expect(analysis.gaps).toBe(0);
   });
 
+  it('recognizes a collection whose name starts with a digit', () => {
+    const plans = { modelZuid: '6-plans00001' as ModelZuid, name: '210_plans', label: '210 Plans' };
+    const { analysis } = explain(
+      '{{each 210_plans as plan where plan.title != 1 limit 2}}{{plan.title}}{{end-each}}',
+      {
+        collections: [plans],
+        schemas: new Map([
+          [
+            plans.modelZuid,
+            {
+              modelZuid: plans.modelZuid,
+              label: plans.label,
+              fields: [{ id: '12-plantitle', name: 'title', label: 'Title', kind: 'text' }],
+            },
+          ],
+        ]),
+      },
+    );
+
+    expect(
+      analysis.usage.collections.map(({ collection, fields, access }) => ({
+        name: collection.name,
+        fields: fields.map((field) => field.name),
+        access,
+      })),
+    ).toEqual([{ name: '210_plans', fields: ['title'], access: ['loop'] }]);
+    expect(analysis.usage.unrecognized).toEqual([]);
+    expect(analysis.gaps).toBe(0);
+  });
+
   it('keeps an uncatalogued loop source neutral and does not describe its fields', () => {
     const { analysis } = explain('{{each sponsors as s}}{{s.name}}{{end-each}}');
 

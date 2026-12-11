@@ -175,8 +175,9 @@ interface Lexeme {
 }
 
 // Words may contain inner hyphens (`end-each`, `one-to-one-field`); `a - b` stays subtraction.
+// Words may start with digits (`210_plans`), so a number must not run into a word character.
 const lexemePattern =
-  /(\s+)|(https?:\/\/[^\s{}()'",]+)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d+(?:\.\d+)?)|([A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%])|([{}().,])|([\s\S])/y;
+  /(\s+)|(https?:\/\/[^\s{}()'",]+)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([$@][A-Za-z_]\w*)|(\d+(?:\.\d+)?(?!\w))|(\d*[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*)|(==|!=|<>|>=|<=|&&|\|\||[=<>!+\-*/%])|([{}().,])|([\s\S])/y;
 
 const lexemeKinds: readonly (LexemeKind | undefined)[] = [
   undefined,
