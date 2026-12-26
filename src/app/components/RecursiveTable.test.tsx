@@ -413,8 +413,11 @@ describe('recursive collection tables', () => {
   });
 
   it('shows a column resize at once and saves its width once', async () => {
-    const onPresentationChange = vi.fn();
-    render(rootTable({ onPresentationChange }));
+    const onPresentationChange = vi.fn<ComponentProps<typeof RootTable>['onPresentationChange']>();
+    // Spelled as the table saves it, so the table has no sort of its own to save.
+    const sort = { fieldPath: ['metadata', 'modified'], direction: 'desc' } as const;
+    const treeRoot = { ...root, presentation: { ...root.presentation, sort } };
+    render(rootTable({ treeRoot, onPresentationChange }));
     const widths = () => [...document.querySelectorAll('col')].map((col) => col.style.width);
     const before = widths();
     fireEvent.mouseDown(resizeHandle(rootRegion(), 'Title'), { clientX: 300 });
@@ -423,6 +426,7 @@ describe('recursive collection tables', () => {
     expect(widths()).not.toEqual(before);
     expect(onPresentationChange).not.toHaveBeenCalled();
     await waitFor(() => expect(onPresentationChange).toHaveBeenCalledOnce());
+    expect(onPresentationChange.mock.calls[0]?.[1].columnWidths).toHaveProperty('title');
   });
 
   it('checks publication status again for a new version, not for a column resize', () => {
