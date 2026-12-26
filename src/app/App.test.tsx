@@ -1285,7 +1285,11 @@ describe('related collections', () => {
         'No native relationship targets this collection. Custom equality is selected.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Child field path')).toHaveValue('id');
+    const childPath = screen.getByLabelText('Child field path');
+    expect(childPath).toHaveValue('id');
+    fireEvent.change(childPath, { target: { value: '' } });
+    expect(childPath).toHaveValue('');
+    fireEvent.change(childPath, { target: { value: 'id' } });
     expect(loadCollectionSchema).toHaveBeenCalledWith(
       expect.objectContaining({ modelZuid: '6-authors123', area: 'other' }),
       'fixture-session-token',

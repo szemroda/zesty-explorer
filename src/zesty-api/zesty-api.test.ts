@@ -506,6 +506,23 @@ describe('collection snapshots', () => {
     if (expected.requests) expect(fake.requests).toHaveLength(expected.requests);
   });
 
+  // Content saved while pages load moves items, so Zesty can return one on two pages.
+  it('keeps one copy of an item that two pages return', async () => {
+    const pages = [
+      ['7-one-000000', '7-two-000000'],
+      ['7-two-000000', '7-three-0000'],
+    ];
+    const fake = fakeTransport((request) =>
+      reply(page((pages[pageNumber(request) - 1] ?? []).map((id) => rawItem(id, id)))),
+    );
+    const snapshot = await loadSnapshot(fake, { pageSize: 2 });
+    expect(snapshot.items.map((item) => item.id)).toEqual([
+      '7-one-000000',
+      '7-two-000000',
+      '7-three-0000',
+    ]);
+  });
+
   it('stops at the collection limit and marks the snapshot partial', async () => {
     const fake = pagedTransport([5]);
     const snapshot = await loadSnapshot(fake, { collectionLimit: 3, pageSize: 5 });
@@ -515,7 +532,7 @@ describe('collection snapshots', () => {
   });
 
   it('keeps the page size on the last page, so its offset stays right', async () => {
-    const fake = respondWith(fixtureCollectionPage);
+    const fake = pagedTransport([2, 2]);
     const snapshot = await loadSnapshot(fake, { pageSize: 2 }, latest, 3);
     expect(snapshot.items).toHaveLength(3);
     expect(snapshot.partial).toBe(true);

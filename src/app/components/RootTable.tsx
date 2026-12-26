@@ -163,12 +163,23 @@ export function RootTable({
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(
     treeRoot.presentation.columnWidths,
   );
-  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>(() =>
-    initialColumnVisibility(
+  const [chosenVisibility, setChosenVisibility] = useState<ColumnVisibilityState>({});
+  // Columns that appear with newly loaded items start as the view's columns say.
+  const columnVisibility = useMemo(
+    () => ({
+      ...initialColumnVisibility(
+        itemColumnDefinitions,
+        treeRoot.presentation.visibleColumns,
+        treeRoot.presentation.statusColumnHidden,
+      ),
+      ...chosenVisibility,
+    }),
+    [
+      chosenVisibility,
       itemColumnDefinitions,
-      treeRoot.presentation.visibleColumns,
       treeRoot.presentation.statusColumnHidden,
-    ),
+      treeRoot.presentation.visibleColumns,
+    ],
   );
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 100 });
   const [pinnedColumns, setPinnedColumns] = useState<readonly string[]>(
@@ -195,15 +206,16 @@ export function RootTable({
     return () => window.clearTimeout(timer);
   }, [onPresentationChange, sorting, treeRoot.id, treeRoot.presentation]);
 
+  // Stays the same graph while only the presentation changes, so a column resize filters nothing.
+  const loadedGraph = buildLoadedViewGraph(treeRoot, loadedView, contentScope);
   const graph = useMemo((): ExplorerGraph => {
-    const loaded = buildLoadedViewGraph(treeRoot, loadedView, contentScope);
-    if (!publishedVersion) return loaded;
+    if (!publishedVersion) return loadedGraph;
     return {
-      ...loaded,
+      ...loadedGraph,
       publicationState: (item) =>
         publicationStateOf(contentItemVersionNumber(item), publishedVersion(item.id)),
     };
-  }, [contentScope, loadedView, publishedVersion, treeRoot]);
+  }, [loadedGraph, publishedVersion]);
   const allItemIds = useMemo(() => snapshot.items.map((item) => item.id), [snapshot.items]);
   // Filtering and sorting are memoized apart, so changing one doesn't repeat the other's work.
   const matchingIds = useMemo(
@@ -286,14 +298,13 @@ export function RootTable({
       const next = typeof updater === 'function' ? updater(sorting) : updater;
       setSorting(next);
     },
-    onColumnSizingChange: (updater) => {
-      const next = typeof updater === 'function' ? updater(columnSizing) : updater;
+    onColumnSizingChange: (next) => {
       setColumnSizing(next);
       persistPresentation({ columnWidths: next });
     },
     onColumnVisibilityChange: (updater) => {
       const next = typeof updater === 'function' ? updater(columnVisibility) : updater;
-      setColumnVisibility(next);
+      setChosenVisibility(next);
       persistPresentation({
         visibleColumns: visibleColumnIds(itemColumnDefinitions, next),
         statusColumnHidden: next.$status === false,

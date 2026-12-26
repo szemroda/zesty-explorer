@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Effect } from 'effect';
 import type { ComponentProps } from 'react';
@@ -393,19 +393,69 @@ describe('recursive collection tables', () => {
     render(rootTable({ onPresentationChange }));
 
     dragBelowMinimumWidth(resizeHandle(rootRegion(), 'Title'));
-    expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {
-      ...root.presentation,
-      columnWidths: { title: 90 },
-    });
+    await waitFor(() =>
+      expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {
+        ...root.presentation,
+        columnWidths: { title: 90 },
+      }),
+    );
 
     dragBelowMinimumWidth(resizeHandle(await expandFirstParent(), 'Title'));
-    expect(onPresentationChange).toHaveBeenLastCalledWith(child.id, {
-      ...child.presentation,
-      visibleColumns: ['$id', '$status', 'title', 'parentKey'],
-      statusColumnHidden: false,
-      columnWidths: { title: 90 },
-      pinnedColumns: [],
-    });
+    await waitFor(() =>
+      expect(onPresentationChange).toHaveBeenLastCalledWith(child.id, {
+        ...child.presentation,
+        visibleColumns: ['$id', '$status', 'title', 'parentKey'],
+        statusColumnHidden: false,
+        columnWidths: { title: 90 },
+        pinnedColumns: [],
+      }),
+    );
+  });
+
+  it('shows a column resize at once and saves its width once', async () => {
+    const onPresentationChange = vi.fn();
+    render(rootTable({ onPresentationChange }));
+    const widths = () => [...document.querySelectorAll('col')].map((col) => col.style.width);
+    const before = widths();
+    fireEvent.mouseDown(resizeHandle(rootRegion(), 'Title'), { clientX: 300 });
+    for (const clientX of [280, 260, 240]) fireEvent.mouseMove(document, { clientX });
+    fireEvent.mouseUp(document, { clientX: 240 });
+    expect(widths()).not.toEqual(before);
+    expect(onPresentationChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(onPresentationChange).toHaveBeenCalledOnce());
+  });
+
+  it('checks publication status again for a new version, not for a column resize', () => {
+    const publishedVersion = vi.fn(() => 1);
+    const viewFilters = [
+      {
+        id: 'f',
+        nodePath: [],
+        fieldPath: ['$publication'],
+        operator: 'one-of',
+        value: ['published'],
+      },
+    ] as const;
+    const { rerender } = render(rootTable({ publishedVersion, viewFilters }));
+    const checks = publishedVersion.mock.calls.length;
+    expect(checks).toBeGreaterThan(0);
+
+    const resized = {
+      ...root,
+      presentation: { ...root.presentation, columnWidths: { title: 90 } },
+    };
+    rerender(rootTable({ publishedVersion, viewFilters, treeRoot: resized }));
+    expect(publishedVersion).toHaveBeenCalledTimes(checks);
+  });
+
+  it('hides metadata columns that appear with newly loaded items', () => {
+    const { rerender } = render(rootTable());
+    const snapshot = mapItems(generated.parents, (item) => ({
+      ...item,
+      metadata: { ...item.metadata, publishAt: '2026-01-01' },
+    }));
+    rerender(rootTable({ snapshot }));
+    expect(headerNames(rootRegion())).not.toContain('publishAt');
   });
 
   it('pins root and nested columns after the row actions and remembers them', async () => {

@@ -6,6 +6,7 @@ import type {
   NodePresentation,
   SortState,
 } from '../domain';
+import { stripHtml, yesNoValue } from '../explorer-core';
 
 const fixedMetadataKeys = new Set(['created', 'modified', 'version']);
 
@@ -176,9 +177,8 @@ export function itemDisplayLabel(item: ContentItem): string {
     ),
   ]
     .map((name) => item.fields[name])
-    .filter((value) => value !== null && value !== undefined && value !== '')
     .map(formatContentValue)
-    .find((text) => text !== '');
+    .find((text) => text !== noValue);
   return label ?? item.id;
 }
 
@@ -215,9 +215,8 @@ export function cellText(
 ): string | undefined {
   if (column.relationship) return relatedItemNames(value, loadedItems());
   if (!column.yesNo) return undefined;
-  if (value === 1 || value === '1' || value === true) return 'Yes';
-  if (value === 0 || value === '0' || value === false) return 'No';
-  return undefined;
+  const answer = yesNoValue(value);
+  return answer === undefined ? undefined : answer ? 'Yes' : 'No';
 }
 
 // Zesty Manager editor page for an item; collections outside content and blocks have none.
@@ -229,14 +228,12 @@ export function managerItemUrl(
   return `${reference.managerBaseUrl}/${reference.area}/${reference.modelZuid}/${itemId}`;
 }
 
+const noValue = '\u2014';
+
+/** A value as one line of text, with a dash when it has none to show. */
 export function formatContentValue(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '\u2014';
-  if (typeof value === 'string') {
-    return value
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
+  if (value === null || value === undefined) return noValue;
+  if (typeof value === 'string') return stripHtml(value) || noValue;
   if (typeof value === 'object') return JSON.stringify(value, null, 2);
   if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
     return `${value}`;

@@ -11,7 +11,13 @@ import type {
   Scalar,
   ViewFilter,
 } from '../domain';
-import { isScalar, optionKey, publicationFieldPath, resolveFieldPath } from '../explorer-core';
+import {
+  isScalar,
+  optionKey,
+  publicationFieldPath,
+  resolveFieldPath,
+  yesNoValue,
+} from '../explorer-core';
 
 /** One field a filter can test: a content field of the table's own node or of a descendant node. */
 export interface FilterField {
@@ -292,7 +298,9 @@ export function optionCounts(
   for (const item of items) {
     const resolved = resolveFieldPath(item, [field.name]);
     if (resolved.kind !== 'scalar') continue;
-    const key = optionKey(resolved.value);
+    const key = field.options?.length
+      ? optionKey(resolved.value)
+      : String(yesNoValue(resolved.value));
     const count = counts.get(key);
     if (count !== undefined) counts.set(key, count + 1);
   }
@@ -395,6 +403,9 @@ export function filterFromDraft(draft: FilterDraft, field: FilterField, id: stri
     if (!lower.ok) return { ...lower, input: 'value' };
     const upper = parseScalar(draft.upper, field.field);
     if (!upper.ok) return { ...upper, input: 'upper' };
+    if (upper.value < lower.value) {
+      return { ok: false, problem: 'Enter a value above the lower one.', input: 'upper' };
+    }
     return {
       ok: true,
       filter: { ...base, operator: condition, value: [lower.value, upper.value] },

@@ -57,16 +57,20 @@ export function buildRelationshipIndex(
   const mutable = new Map<Scalar, ItemZuid[]>();
   const childField = relationshipJoinPaths(relationship).child;
   for (const item of children.items) {
-    const value = itemPathValue(item, childField);
-    const keys =
-      relationship.kind === 'native' ? nativeReferences(value) : isScalar(value) ? [value] : [];
-    for (const key of keys) {
+    for (const key of joinKeys(itemPathValue(item, childField), relationship)) {
       const matches = mutable.get(key);
       if (matches) matches.push(item.id);
       else mutable.set(key, [item.id]);
     }
   }
   return mutable;
+}
+
+// The keys a relationship joins an item's value on, each once.
+function joinKeys(value: unknown, relationship: RelationshipDefinition): readonly Scalar[] {
+  if (relationship.kind === 'custom') return isScalar(value) ? [value] : [];
+  const references = nativeReferences(value);
+  return references.length > 1 ? [...new Set(references)] : references;
 }
 
 // Reads the item ZUIDs a native relationship value points at. Zesty stores
@@ -112,9 +116,7 @@ export function joinRelatedItems(
   const result = new Map<ItemZuid, readonly ItemZuid[]>();
   const parentField = relationshipJoinPaths(relationship).parent;
   for (const parent of parents.items) {
-    const value = itemPathValue(parent, parentField);
-    const keys =
-      relationship.kind === 'native' ? nativeReferences(value) : isScalar(value) ? [value] : [];
+    const keys = joinKeys(itemPathValue(parent, parentField), relationship);
     result.set(parent.id, relatedItemsForKeys(keys, childIndex));
   }
   return result;

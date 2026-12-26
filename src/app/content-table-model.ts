@@ -16,7 +16,7 @@ import {
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ContentItem } from '../domain';
 import type { ContentItemColumn, ContentValueColumn } from './content-item-presentation';
 import { columnWidthLimits, defaultContentColumnWidth } from './content-item-presentation';
@@ -93,7 +93,8 @@ interface UseContentTableOptions {
   /** Columns pinned after the row actions, which are always pinned first. */
   readonly pinnedColumns: readonly string[];
   readonly onSortingChange: OnChangeFn<SortingState>;
-  readonly onColumnSizingChange: OnChangeFn<ColumnSizingState>;
+  /** Called with the new widths once a resize pauses, not on every move. */
+  readonly onColumnSizingChange: (columnSizing: ColumnSizingState) => void;
   readonly onColumnVisibilityChange: OnChangeFn<ColumnVisibilityState>;
   readonly onPaginationChange: OnChangeFn<PaginationState>;
   readonly onPinnedColumnsChange: (pinnedColumns: readonly string[]) => void;
@@ -117,16 +118,23 @@ export function useContentTable({
     start: [actionsColumnId, ...pinnedColumns.filter((id) => id !== actionsColumnId)],
     end: [],
   };
-  return useTable({
+  const [draggedSizing, setDraggedSizing] = useState<ColumnSizingState>();
+  const table = useTable({
     features: contentTableFeatures,
     data,
     columns,
-    state: { sorting, columnSizing, columnVisibility, pagination, columnPinning },
+    state: {
+      sorting,
+      columnSizing: draggedSizing ?? columnSizing,
+      columnVisibility,
+      pagination,
+      columnPinning,
+    },
     onSortingChange,
     // TanStack clamps getSize(), but its resize handler can emit smaller raw widths.
     onColumnSizingChange: (updater) =>
-      onColumnSizingChange((previous) => {
-        const next = typeof updater === 'function' ? updater(previous) : updater;
+      setDraggedSizing((dragged) => {
+        const next = typeof updater === 'function' ? updater(dragged ?? columnSizing) : updater;
         return Object.fromEntries(
           Object.entries(next).map(([id, width]) => [
             id,
@@ -149,6 +157,17 @@ export function useContentTable({
     },
     columnResizeMode: 'onChange',
   });
+
+  // Saving a width updates the whole view and its URL, which browsers let change only so often.
+  useEffect(() => {
+    if (!draggedSizing) return;
+    const timer = window.setTimeout(() => {
+      onColumnSizingChange(draggedSizing);
+      setDraggedSizing(undefined);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [draggedSizing, onColumnSizingChange]);
+  return table;
 }
 
 export type ContentTableInstance = ReturnType<typeof useContentTable>;
