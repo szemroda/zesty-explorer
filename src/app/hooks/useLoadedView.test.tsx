@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   collectionItemLimit,
   generateRelationshipGraph,
+  type CollectionNode,
   type CollectionSnapshot,
   type ContentState,
   type ExplorerError,
@@ -26,8 +27,13 @@ function collectionSnapshot(modelZuid: ModelZuid): CollectionSnapshot {
 const loadSnapshot: CollectionApi['loadCollectionSnapshot'] = (reference) =>
   Effect.succeed(collectionSnapshot(reference.modelZuid));
 
+interface ViewProps {
+  readonly contentState: ContentState;
+  readonly root?: CollectionNode;
+}
+
 // Renders the hook for a view of `root` in en-US, latest unless `contentState` says otherwise;
-// `rerender` changes the content state.
+// `rerender` changes the content state, and the root when it is given one.
 function renderLoadedView(
   api: CollectionApi,
   {
@@ -36,8 +42,9 @@ function renderLoadedView(
   }: Partial<Parameters<typeof useLoadedView>[0]> = {},
   client = new QueryClient(),
 ) {
+  const initialProps: ViewProps = { contentState: initialState };
   return renderHook(
-    ({ contentState }: { readonly contentState: ContentState }) =>
+    ({ contentState, ...changes }: ViewProps) =>
       useLoadedView({
         api,
         root,
@@ -47,9 +54,10 @@ function renderLoadedView(
         enabled: true,
         requiresCompleteView: false,
         ...options,
+        ...changes,
       }),
     {
-      initialProps: { contentState: initialState },
+      initialProps,
       wrapper: queryClientWrapper(client),
     },
   );
@@ -92,6 +100,139 @@ describe('loaded view query', () => {
     await act(() => result.current.refresh());
     await waitFor(() => expect(snapshotIds()).toContain('snapshot-child-2'));
     expect(loadLanguages).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a related collection that is still loading when another one is added', async () => {
+    const loads: ModelZuid[] = [];
+    const api = collectionApi({
+      loadCollectionSnapshot: (reference, scope) => {
+        loads.push(reference.modelZuid);
+        return loadSnapshot(reference, scope, '').pipe(Effect.delay('20 millis'));
+      },
+    });
+    const first = collectionNode('node-first', '6-first');
+    const second = collectionNode('node-second', '6-second');
+    const { result, rerender } = renderLoadedView(api, {
+      root: collectionNode('node-root', '6-root', [first]),
+    });
+    await waitFor(() => expect(loads).toEqual(['6-root', '6-first']));
+
+    rerender({
+      contentState: 'latest',
+      root: collectionNode('node-root', '6-root', [first, second]),
+    });
+    await waitFor(() => expect(result.current.loadedView?.snapshots.snapshots.size).toBe(3));
+    const statuses = [...result.current.loadedView!.snapshots.snapshots.values()].map(
+      ({ status }) => status,
+    );
+    expect(statuses).toEqual(['complete', 'complete', 'complete']);
+    expect(loads).toEqual(['6-root', '6-first', '6-second']);
+
+    // Refresh works on a collection whose load began in the earlier tree.
+    await act(async () => expect(await result.current.refresh()).toBe(true));
+  });
+
+  it('does not download a loaded related collection again when the tree changes later', async () => {
+    const loads: ModelZuid[] = [];
+    const api = collectionApi({
+      loadCollectionSnapshot: (reference, scope) => {
+        loads.push(reference.modelZuid);
+        return loadSnapshot(reference, scope, '');
+      },
+    });
+    const first = collectionNode('node-first', '6-first');
+    // Unobserved queries expire at once here, as they do after five minutes in the app.
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
+    const { result, rerender } = renderLoadedView(
+      api,
+      { root: collectionNode('node-root', '6-root', [first]) },
+      client,
+    );
+    const loadedCollections = () => result.current.loadedView?.snapshots.snapshots.size;
+    await waitFor(() => expect(loadedCollections()).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    // Its new place before the first one changes the first one's share of the view's limit.
+    const second = collectionNode('node-second', '6-second');
+    rerender({
+      contentState: 'latest',
+      root: collectionNode('node-root', '6-root', [second, first]),
+    });
+    await waitFor(() => expect(loadedCollections()).toBe(3));
+    expect(loads).toEqual(['6-root', '6-first', '6-second']);
+  });
+
+  it('stops loading a related collection that leaves the view', async () => {
+    let interrupted = false;
+    const loadCollectionSnapshot = vi.fn<CollectionApi['loadCollectionSnapshot']>(
+      (reference, scope) =>
+        reference.modelZuid === '6-child'
+          ? Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))))
+          : loadSnapshot(reference, scope, ''),
+    );
+    const { rerender } = renderLoadedView(collectionApi({ loadCollectionSnapshot }), {
+      root: collectionNode('node-root', '6-root', [collectionNode('node-child', '6-child')]),
+    });
+    await waitFor(() => expect(loadCollectionSnapshot).toHaveBeenCalledTimes(2));
+
+    rerender({ contentState: 'latest', root });
+    await waitFor(() => expect(interrupted).toBe(true));
+  });
+
+  it('downloads each collection in the view once per refresh, and others when they return', async () => {
+    const loads: string[] = [];
+    let rootItems = generated.parents.items;
+    const api = collectionApi({
+      loadCollectionSnapshot: (reference, { state }) => {
+        loads.push(`${reference.modelZuid} ${state}`);
+        const snapshot = collectionSnapshot(reference.modelZuid);
+        return Effect.succeed({
+          ...snapshot,
+          state,
+          items: reference.modelZuid === '6-root' ? rootItems : snapshot.items,
+        });
+      },
+    });
+    const { result, rerender } = renderLoadedView(api, {
+      root: collectionNode('node-root', '6-root', [collectionNode('node-child', '6-child')]),
+    });
+    const loadedCollections = () => result.current.loadedView?.snapshots.snapshots.size;
+    await waitFor(() => expect(loadedCollections()).toBe(2));
+    rerender({ contentState: 'published' });
+    await waitFor(() => expect(result.current.rootSnapshot?.state).toBe('published'));
+    await waitFor(() => expect(loadedCollections()).toBe(2));
+
+    // A changed item count leaves the related collections a different share of the view's limit.
+    loads.length = 0;
+    rootItems = rootItems.slice(1);
+    await act(() => result.current.refresh());
+    await waitFor(() => expect(loadedCollections()).toBe(2));
+    expect(loads.toSorted()).toEqual(['6-child published', '6-root published']);
+
+    loads.length = 0;
+    rerender({ contentState: 'latest' });
+    await waitFor(() => expect(loads.toSorted()).toEqual(['6-child latest', '6-root latest']));
+  });
+
+  it('retries only the collections that failed', async () => {
+    const loads: ModelZuid[] = [];
+    const failure: ExplorerError = { kind: 'network', message: 'Unreachable' };
+    const api = collectionApi({
+      loadCollectionSnapshot: (reference, scope) => {
+        loads.push(reference.modelZuid);
+        return loads.length === 2 ? Effect.fail(failure) : loadSnapshot(reference, scope, '');
+      },
+    });
+    const { result } = renderLoadedView(api, {
+      root: collectionNode('node-root', '6-root', [collectionNode('node-child', '6-child')]),
+    });
+    const statuses = () =>
+      [...(result.current.loadedView?.snapshots.snapshots.values() ?? [])].map((s) => s.status);
+    await waitFor(() => expect(statuses()).toEqual(['complete', 'failed']));
+
+    await act(() => result.current.retryFailed());
+    await waitFor(() => expect(statuses()).toEqual(['complete', 'complete']));
+    expect(loads).toEqual(['6-root', '6-child', '6-child']);
   });
 
   it('keeps only the current view in memory across refreshes', async () => {

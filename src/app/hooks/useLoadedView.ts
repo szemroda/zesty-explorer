@@ -1,4 +1,10 @@
-import { hashKey, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  hashKey,
+  useQuery,
+  useQueryClient,
+  type Query,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   collectionItemLimit,
@@ -15,6 +21,7 @@ import {
 import { snapshotQueryKey, type CollectionApi, type CollectionLoadProgress } from '../../zesty-api';
 import { ExplorerQueryError, explorerFailure, runExplorerQuery } from './explorer-query';
 import {
+  fillsItemLimit,
   flattenCollectionNodes,
   loadCollection,
   loadView,
@@ -54,7 +61,10 @@ export interface LoadedViewQueryResult {
   readonly status: LoadedViewQueryStatus;
   readonly authenticationFailed: boolean;
   readonly isIncomplete: boolean;
+  /** Downloads the view's collections again; earlier views reload when they are next opened. */
   readonly refresh: () => Promise<boolean>;
+  /** Loads the related collections that failed; the loaded ones stay as they are. */
+  readonly retryFailed: () => Promise<void>;
   readonly retryRoot: () => Promise<void>;
 }
 
@@ -62,13 +72,11 @@ function collectionQueryKey(
   credentialRevision: string,
   node: CollectionNode,
   contentScope: ContentScope,
-  itemLimit: number,
 ) {
   return [
     'collection',
     credentialRevision,
     snapshotQueryKey(node.reference, contentScope),
-    itemLimit,
   ] as const;
 }
 
@@ -85,6 +93,26 @@ function evictEarlierViews(queryClient: QueryClient, currentKeys: ReadonlySet<st
   for (const [queryKey] of cached) {
     if (!currentKeys.has(String(queryKey[2]))) queryClient.removeQueries({ queryKey, exact: true });
   }
+}
+
+/**
+ * Stops downloads no view waits for, such as of a collection removed while it was loading, and
+ * drops collections read with an earlier session token.
+ */
+function dropOtherCollections(
+  queryClient: QueryClient,
+  credentialRevision: string,
+  currentKeys: ReadonlySet<string>,
+) {
+  void queryClient.cancelQueries({
+    queryKey: ['collection'],
+    predicate: ({ queryKey }) => !currentKeys.has(String(queryKey[2])),
+  });
+  queryClient.removeQueries({
+    queryKey: ['collection'],
+    type: 'inactive',
+    predicate: ({ queryKey }) => queryKey[1] !== credentialRevision,
+  });
 }
 
 /**
@@ -181,13 +209,15 @@ export function useLoadedView({
   const [rootProgress, setRootProgress] = useState<CollectionLoadProgress>();
   const rootQueryKey =
     root && contentScope
-      ? collectionQueryKey(credentials.revision, root, contentScope, collectionItemLimit)
+      ? collectionQueryKey(credentials.revision, root, contentScope)
       : ['collection', 'closed'];
   const rootQuery = useQuery<LoadedCollection, Error>({
     queryKey: rootQueryKey,
     enabled: enabled && Boolean(contentScope),
     retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
+    // As a related collection of an earlier view it may have loaded only in part.
+    staleTime: ({ state }) =>
+      state.data && !fillsItemLimit(state.data, collectionItemLimit) ? 0 : Number.POSITIVE_INFINITY,
     // Comparing a refreshed collection item by item would block the page.
     structuralSharing: false,
     queryFn: async ({ signal }) => {
@@ -232,22 +262,29 @@ export function useLoadedView({
       if (!root || !contentScope || !credentials.sessionToken || !rootQuery.data) {
         throw new Error('Collection request is not ready.');
       }
-      return loadView(root, contentScope, rootQuery.data, (node, itemLimit) =>
-        queryClient.fetchQuery({
-          queryKey: collectionQueryKey(credentials.revision, node, contentScope, itemLimit),
-          staleTime: Number.POSITIVE_INFINITY,
-          structuralSharing: false,
-          queryFn: ({ signal: collectionSignal }) =>
-            loadCollection(
-              api,
-              node,
-              contentScope,
-              credentials.sessionToken,
-              itemLimit,
-              AbortSignal.any([signal, collectionSignal]),
-            ),
-        }),
-      );
+      return loadView(root, contentScope, rootQuery.data, async (node, itemLimit) => {
+        signal.throwIfAborted();
+        // The next view may wait for the same download, so a view that ends doesn't stop it.
+        const load = (staleTime: number) =>
+          queryClient.fetchQuery({
+            queryKey: collectionQueryKey(credentials.revision, node, contentScope),
+            staleTime,
+            // Nothing observes it, so by default it would download again after five minutes.
+            gcTime: Number.POSITIVE_INFINITY,
+            structuralSharing: false,
+            queryFn: ({ signal: collectionSignal }) =>
+              loadCollection(
+                api,
+                node,
+                contentScope,
+                credentials.sessionToken,
+                itemLimit,
+                collectionSignal,
+              ),
+          });
+        const loaded = await load(Number.POSITIVE_INFINITY);
+        return fillsItemLimit(loaded, itemLimit) ? loaded : load(0);
+      });
     },
   });
 
@@ -258,24 +295,40 @@ export function useLoadedView({
   }, [contentScope, root, rootQuery.data, viewQuery.data]);
   const rootFailure = languagesFailure ?? explorerFailure(rootQuery.error);
 
+  const currentKeys = useMemo(
+    () =>
+      new Set(
+        root && contentScope
+          ? flattenCollectionNodes(root).map((node) =>
+              snapshotQueryKey(node.reference, contentScope),
+            )
+          : [],
+      ),
+    [contentScope, root],
+  );
   useEffect(() => {
-    if (!root || !contentScope) return;
-    const currentKeys = flattenCollectionNodes(root).map((node) =>
-      snapshotQueryKey(node.reference, contentScope),
-    );
-    evictEarlierViews(queryClient, new Set(currentKeys));
-  }, [contentScope, loadedView, queryClient, root]);
+    dropOtherCollections(queryClient, credentials.revision, currentKeys);
+  }, [credentials.revision, currentKeys, queryClient]);
+  useEffect(() => {
+    if (currentKeys.size > 0) evictEarlierViews(queryClient, currentKeys);
+  }, [currentKeys, loadedView, queryClient]);
 
   const rootQueryHash = hashKey(rootQueryKey);
   const refresh = useCallback(async () => {
     const collections = ['collection', credentials.revision];
+    const inView = (query: Query) => currentKeys.has(String(query.queryKey[2]));
+    await queryClient.invalidateQueries({
+      queryKey: collections,
+      refetchType: 'none',
+      predicate: (query) => !inView(query),
+    });
     // A refreshed root rebuilds the view, so the collections it joins have to be ready first.
     await Promise.all([
       queryClient.refetchQueries({ queryKey: ['languages', credentials.revision], type: 'all' }),
       queryClient.refetchQueries({
         queryKey: collections,
         type: 'all',
-        predicate: (query) => query.queryHash !== rootQueryHash,
+        predicate: (query) => inView(query) && query.queryHash !== rootQueryHash,
       }),
     ]);
     await queryClient.refetchQueries({
@@ -285,9 +338,13 @@ export function useLoadedView({
     });
     return queryClient
       .getQueryCache()
-      .findAll({ queryKey: ['collection', credentials.revision] })
+      .findAll({ queryKey: collections, predicate: inView })
       .every((query) => query.state.status !== 'error');
-  }, [credentials.revision, queryClient, rootQueryHash]);
+  }, [credentials.revision, currentKeys, queryClient, rootQueryHash]);
+  const { refetch: refetchView } = viewQuery;
+  const retryFailed = useCallback(async () => {
+    await refetchView();
+  }, [refetchView]);
   const retryRoot = useCallback(async () => {
     await (languagesFailure ? languagesQuery.refetch() : rootQuery.refetch());
   }, [languagesFailure, languagesQuery, rootQuery]);
@@ -310,6 +367,7 @@ export function useLoadedView({
     authenticationFailed: hasAuthenticationFailure(rootFailure, loadedView),
     isIncomplete: hasIncompleteCollection(loadedView),
     refresh,
+    retryFailed,
     retryRoot,
   };
 }

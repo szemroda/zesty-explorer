@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  collectionItemLimit,
   fixtureItem as item,
   fixtureSnapshot as snapshot,
   generateRelationshipGraph,
@@ -25,12 +26,13 @@ describe('view loading', () => {
     const loaded = await loadView(
       root,
       latestScope,
-      { schema, snapshot: snapshot('6-root', rootItems) },
+      { schema, snapshot: snapshot('6-root', rootItems), itemLimit: collectionItemLimit },
       ({ reference: { modelZuid } }, itemLimit) => {
         requests.push([modelZuid, itemLimit]);
         return Promise.resolve({
           schema: { ...schema, modelZuid },
           snapshot: snapshot(modelZuid, children.items.slice(0, itemLimit)),
+          itemLimit,
         });
       },
     );
@@ -55,7 +57,7 @@ describe('view loading', () => {
     const loaded = await loadView(
       node('node-root', '6-root', [repeatedRoot]),
       latestScope,
-      { schema, snapshot: rootSnapshot },
+      { schema, snapshot: rootSnapshot, itemLimit: collectionItemLimit },
       loadCachedCollection,
     );
 

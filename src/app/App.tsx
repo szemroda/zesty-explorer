@@ -443,6 +443,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     authenticationFailed,
     isIncomplete: viewIsIncomplete,
     refresh: refreshCollections,
+    retryFailed,
     retryRoot,
   } = loadedViewQuery;
   const viewPublications = useViewPublications({
@@ -1371,7 +1372,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   viewFilters={viewFilters}
                   onViewFiltersChange={setViewFilters}
                   onOpenDetails={openDetails}
-                  onRetry={() => void refreshCollections()}
+                  onRetry={() => void retryFailed()}
                   onPresentationChange={changePresentation}
                   pageHeader={pageHeader}
                   headingRef={focusOpenedView}

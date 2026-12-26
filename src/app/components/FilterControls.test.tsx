@@ -1,11 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  CollectionNode,
-  CollectionSchema,
-  ContentItem,
-  ItemZuid,
-  ViewFilter,
+import {
+  collectionItemLimit,
+  type CollectionNode,
+  type CollectionSchema,
+  type ContentItem,
+  type ItemZuid,
+  type ViewFilter,
 } from '../../domain';
 import { choose } from '../../test/app-helpers';
 import { collectionNode, latestScope } from '../../test/fixtures';
@@ -39,6 +40,7 @@ const items: readonly ContentItem[] = ['review', 'review', 'draft'].map((value, 
 }));
 const loadedView = rootLoadedView(node, latestScope, {
   schema,
+  itemLimit: collectionItemLimit,
   snapshot: {
     id: 'snapshot-articles',
     instanceZuid: node.reference.instanceZuid,
