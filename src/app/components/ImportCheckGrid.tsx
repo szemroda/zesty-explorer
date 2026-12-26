@@ -1,5 +1,5 @@
 import { CornerDownLeft, FileWarning } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import type { FieldZuid } from '../../domain';
 import {
   describeFileProblem,
@@ -13,6 +13,7 @@ import {
 } from '../../import-check';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
+import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { TooltipTrigger } from './ui/tooltip';
 
@@ -27,6 +28,8 @@ const outcomeWord: Readonly<Record<RowOutcome, string>> = {
   'at-risk': 'may fail',
   rejected: 'won’t import',
 };
+
+const linesPerPage = 200;
 
 type KeptColumn = Extract<ColumnCheck, { readonly status: 'kept' }>;
 
@@ -58,81 +61,129 @@ export function ImportCheckGrid({
   // Arrow keys, Home and End move between lines.
   const [focusedLine, setFocusedLine] = useState<number>();
   const keysHint = useId();
+  const pageOf = (line: number | undefined) => {
+    const index = lines.findIndex((entry) => entry.line === line);
+    return index < 0 ? undefined : Math.floor(index / linesPerPage);
+  };
+  const [page, setPage] = useState(() => pageOf(selectedLine) ?? 0);
+  // Selecting a line on another page, e.g. with Go to row, opens that page.
+  const [pagedTo, setPagedTo] = useState(selectedLine);
+  if (pagedTo !== selectedLine) {
+    setPagedTo(selectedLine);
+    setPage(pageOf(selectedLine) ?? page);
+  }
+  const scroller = useRef<HTMLDivElement>(null);
+  const pageCount = Math.max(1, Math.ceil(lines.length / linesPerPage));
+  const pageIndex = Math.min(page, pageCount - 1);
+  const pageLines = lines.slice(pageIndex * linesPerPage, (pageIndex + 1) * linesPerPage);
+  const openPage = (next: number) => {
+    setPage(next);
+    scroller.current?.scrollTo({ top: 0 });
+  };
   const shown = (line: number | undefined) =>
-    line !== undefined && lines.some((entry) => entry.line === line);
+    line !== undefined && pageLines.some((entry) => entry.line === line);
   const tabStop = shown(focusedLine)
     ? focusedLine
     : shown(selectedLine)
       ? selectedLine
-      : lines[0]?.line;
+      : pageLines[0]?.line;
   return (
-    <div
-      className="min-h-0 flex-1 overflow-auto"
-      role="region"
-      aria-label={`Lines of ${check.fileName}`}
-      tabIndex={0}
-    >
-      <span id={keysHint} hidden>
-        Arrow keys move between lines; Enter opens a line’s details.
-      </span>
-      <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
-        <thead>
-          <tr>
-            <th
-              scope="col"
-              className="border-border bg-surface-header text-muted-foreground sticky top-0 left-0 z-30 w-16 border-r border-b px-3 py-2 text-right font-mono font-normal"
-            >
-              <span className="sr-only">Line </span>1<span className="sr-only">, the header</span>
-            </th>
-            {check.columns.map((column) => (
-              <ColumnHeader
-                key={column.index}
-                column={column}
+    <>
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-auto"
+        role="region"
+        aria-label={`Lines of ${check.fileName}`}
+        tabIndex={0}
+      >
+        <span id={keysHint} hidden>
+          Arrow keys move between lines; Enter opens a line’s details.
+        </span>
+        <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
+          <thead>
+            <tr>
+              <th
+                scope="col"
+                className="border-border bg-surface-header text-muted-foreground sticky top-0 left-0 z-30 w-16 border-r border-b px-3 py-2 text-right font-mono font-normal"
+              >
+                <span className="sr-only">Line </span>
+                {check.parsed.headerLine}
+                <span className="sr-only">, the header</span>
+              </th>
+              {check.columns.map((column) => (
+                <ColumnHeader
+                  key={column.index}
+                  column={column}
+                  check={check}
+                  focused={column.index === focusColumn}
+                  onMap={onMap}
+                />
+              ))}
+            </tr>
+          </thead>
+          <tbody
+            onFocus={(event) => {
+              const line = (event.target as HTMLElement).closest<HTMLElement>('tr[data-line]');
+              if (line) setFocusedLine(Number(line.dataset.line));
+            }}
+            onKeyDown={(event) => {
+              const move = listKeys[event.key];
+              if (!move) return;
+              const buttons = [
+                ...event.currentTarget.querySelectorAll<HTMLElement>('tr[data-line] > th button'),
+              ];
+              const index = buttons.indexOf(event.target as HTMLElement);
+              if (index < 0) return;
+              event.preventDefault();
+              buttons[move(index, buttons.length)]?.focus();
+            }}
+          >
+            {pageLines.map((entry) => (
+              <GridRow
+                key={entry.line}
+                entry={entry}
                 check={check}
-                focused={column.index === focusColumn}
-                onMap={onMap}
+                tabbable={entry.line === tabStop}
+                keysHint={keysHint}
+                selected={entry.line === selectedLine}
+                onSelect={onSelect}
+                highlight={highlight}
+                focusColumn={focusColumn}
               />
             ))}
-          </tr>
-        </thead>
-        <tbody
-          onFocus={(event) => {
-            const line = (event.target as HTMLElement).closest<HTMLElement>('tr[data-line]');
-            if (line) setFocusedLine(Number(line.dataset.line));
-          }}
-          onKeyDown={(event) => {
-            const move = listKeys[event.key];
-            if (!move) return;
-            const buttons = [
-              ...event.currentTarget.querySelectorAll<HTMLElement>('tr[data-line] > th button'),
-            ];
-            const index = buttons.indexOf(event.target as HTMLElement);
-            if (index < 0) return;
-            event.preventDefault();
-            buttons[move(index, buttons.length)]?.focus();
-          }}
+          </tbody>
+        </table>
+        {lines.length === 0
+          ? (empty ?? (
+              <p className="text-muted-foreground p-8 text-center text-sm">Nothing matches.</p>
+            ))
+          : null}
+      </div>
+      {pageCount > 1 ? (
+        <nav
+          className="border-border text-muted-foreground flex min-h-12 items-center justify-end gap-2 border-t px-3 py-2 text-xs"
+          aria-label="Pages of lines"
         >
-          {lines.map((entry) => (
-            <GridRow
-              key={entry.line}
-              entry={entry}
-              check={check}
-              tabbable={entry.line === tabStop}
-              keysHint={keysHint}
-              selected={entry.line === selectedLine}
-              onSelect={onSelect}
-              highlight={highlight}
-              focusColumn={focusColumn}
-            />
-          ))}
-        </tbody>
-      </table>
-      {lines.length === 0
-        ? (empty ?? (
-            <p className="text-muted-foreground p-8 text-center text-sm">Nothing matches.</p>
-          ))
-        : null}
-    </div>
+          <Button
+            variant="outline"
+            disabled={pageIndex === 0}
+            onClick={() => openPage(pageIndex - 1)}
+          >
+            Previous
+          </Button>
+          <span className="text-foreground/80">
+            Page {pageIndex + 1} of {pageCount}
+          </span>
+          <Button
+            variant="outline"
+            disabled={pageIndex === pageCount - 1}
+            onClick={() => openPage(pageIndex + 1)}
+          >
+            Next
+          </Button>
+        </nav>
+      ) : null}
+    </>
   );
 }
 

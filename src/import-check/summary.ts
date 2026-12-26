@@ -74,6 +74,33 @@ function fileFindings(check: ImportCheck): Finding[] {
   return findings;
 }
 
+// A file broken on every line would otherwise list thousands of findings.
+const listedFileProblems = 50;
+
+function fileProblemFindings(problems: ImportCheck['fileProblems']): Finding[] {
+  const fix = 'Fix this line; Zesty imports nothing until every line can be read.';
+  const findings: Finding[] = problems.slice(0, listedFileProblems).map((problem, index) => ({
+    id: `file-problem-${index}`,
+    label: describeFileProblem(problem),
+    fix,
+    tone: 'rejected',
+    lines: new Set([problem.line]),
+  }));
+  const rest = problems.slice(listedFileProblems);
+  if (rest.length === 0) return findings;
+  return [
+    ...findings,
+    {
+      id: 'file-problems-rest',
+      label: 'More lines with problems',
+      count: rest.length,
+      fix: 'Zesty imports nothing until every line can be read.',
+      tone: 'rejected',
+      lines: new Set(rest.map((problem) => problem.line)),
+    },
+  ];
+}
+
 export function summarize(check: ImportCheck): FindingGroup[] {
   if (check.fileRejected) {
     return [
@@ -81,16 +108,7 @@ export function summarize(check: ImportCheck): FindingGroup[] {
         id: 'file-rejected',
         title: 'Zesty will reject the whole file',
         // A wrong delimiter is usually why the lines don't line up, so it comes first.
-        findings: [
-          ...delimiterFindings(check),
-          ...check.fileProblems.map((problem, index) => ({
-            id: `file-problem-${index}`,
-            label: describeFileProblem(problem),
-            fix: 'Fix this line; Zesty imports nothing until every line can be read.',
-            tone: 'rejected' as const,
-            lines: new Set([problem.line]),
-          })),
-        ],
+        findings: [...delimiterFindings(check), ...fileProblemFindings(check.fileProblems)],
       },
     ];
   }

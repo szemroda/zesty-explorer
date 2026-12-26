@@ -1,5 +1,6 @@
 import type { CodeFile, CodeFileZuid, CodeState, InstanceReference, ModelZuid } from '../domain';
 import type { TokenKind } from '../parsley';
+import { endpointPath, isEndpoint } from './endpoint-address';
 
 export interface CollectionTone {
   readonly text: string;
@@ -137,17 +138,36 @@ export function shareableFileFilter(filter: string): string {
 
 /**
  * Whether a code file matches the Code tab's file filter: part of its name, ignoring case, or a
- * URL that serves it (a custom endpoint's path) or opens it (its ZUID in Zesty Manager). The URL
- * may be relative, e.g. `/api/events.json?page=2`.
+ * URL that serves it (an endpoint's address) or opens it (its ZUID in Zesty Manager). The URL may
+ * be relative, e.g. `/api/events.json?page=2`.
  */
-export function codeFileMatches(file: Pick<CodeFile, 'id' | 'fileName'>, filter: string): boolean {
+export function codeFileMatches(
+  file: Pick<CodeFile, 'id' | 'fileName' | 'type'>,
+  filter: string,
+): boolean {
   const text = shareableFileFilter(filter).trim().toLowerCase();
   const fileName = file.fileName.toLowerCase();
   if (fileName.includes(text)) return true;
-  const url = URL.parse(text, 'https://site.invalid');
+  const url = text.includes('/') ? URL.parse(text, 'https://site.invalid') : null;
   if (!url) return false;
-  const servesFile = fileName.startsWith('/') && url.pathname.endsWith(fileName);
-  return servesFile || url.pathname.split('/').includes(file.id.toLowerCase());
+  const namesFile = fileName.startsWith('/') && url.pathname.endsWith(fileName);
+  return (
+    namesFile ||
+    (isEndpoint(file) && servesPath(endpointPath(file).toLowerCase(), url.pathname)) ||
+    url.pathname.split('/').includes(file.id.toLowerCase())
+  );
+}
+
+/** Whether an endpoint at `address`, where `*` stands for any segment, answers `pathname`. */
+function servesPath(address: string, pathname: string): boolean {
+  const segments = pathname.split('/');
+  const expected = address.split('/');
+  return (
+    segments.length === expected.length &&
+    expected.every((part, index) =>
+      part === '*' ? segments[index] !== '' : part === segments[index],
+    )
+  );
 }
 
 /** Zesty Manager's code editor page for a `/web/views` file. */

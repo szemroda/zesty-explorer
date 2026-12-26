@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { codeFileMatches, shareableFileFilter } from './code-presentation';
 
-const endpoint = { id: '11-events-json', fileName: '/api/events.json' } as const;
-const snippet = { id: '11-helpers001', fileName: 'json_helpers' } as const;
+const endpoint = {
+  id: '11-events-json',
+  fileName: '/api/events.json',
+  type: 'ajax-json',
+} as const;
+const snippet = { id: '11-helpers001', fileName: 'json_helpers', type: 'snippet' } as const;
 
 describe('codeFileMatches', () => {
   it('matches part of a file name, ignoring case and surrounding spaces', () => {
@@ -24,6 +28,21 @@ describe('codeFileMatches', () => {
     }
     expect(codeFileMatches(endpoint, 'https://www.example.com/')).toBe(false);
     expect(codeFileMatches(endpoint, 'https://www.example.com/api/other.json')).toBe(false);
+  });
+
+  it.each([
+    ['/list', '/list.json?page=2'],
+    ['/store/index.parsley', 'https://www.example.com/store/'],
+    ['/store/*/index.parsley', '/store/berlin/'],
+    ['feed', '/-/custom/feed/'],
+  ])('matches the endpoint %s by %s, the address it is served at', (fileName, url) => {
+    const file = { ...endpoint, fileName };
+    expect(codeFileMatches(file, url)).toBe(true);
+    expect(codeFileMatches(file, '/other/address/')).toBe(false);
+  });
+
+  it('reads a word as part of a name, not as the address of a wildcard endpoint', () => {
+    expect(codeFileMatches({ ...endpoint, fileName: '/*' }, 'events')).toBe(false);
   });
 
   it("matches a file's Zesty Manager URL by its ZUID", () => {

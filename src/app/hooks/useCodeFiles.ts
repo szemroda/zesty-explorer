@@ -24,11 +24,16 @@ export interface CodeCredentials {
   readonly sessionToken: string;
 }
 
-/** Reloads the code files the Code tab shows, and the hosts serving its endpoints with their lock. */
+const codeQueryKeys = ['code-files', 'code-schema', 'code-sites'];
+
+/**
+ * Reloads what the Code tab shows: files, schemas, and the hosts serving its endpoints with their
+ * lock. The rest, e.g. the other code state, reloads when it is next shown.
+ */
 export async function refreshCodeFiles(queryClient: QueryClient): Promise<void> {
   await Promise.all(
-    ['code-files', 'code-sites'].map((key) =>
-      queryClient.refetchQueries({ queryKey: [key], type: 'active' }),
+    codeQueryKeys.map((key) =>
+      queryClient.invalidateQueries({ queryKey: [key], refetchType: 'active' }),
     ),
   );
 }
@@ -38,7 +43,7 @@ export async function refreshCodeFiles(queryClient: QueryClient): Promise<void> 
  * in-memory cache, so a replaced token never reuses them.
  */
 export function clearCodeCacheOutsideRevision(queryClient: QueryClient, revision: string): void {
-  for (const key of ['code-files', 'code-schema', 'code-sites']) {
+  for (const key of codeQueryKeys) {
     queryClient.removeQueries({
       queryKey: [key],
       predicate: (query) => query.queryKey[1] !== revision,

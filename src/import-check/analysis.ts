@@ -92,7 +92,7 @@ export interface ReasonGroup {
 }
 
 export interface CountFunnel {
-  /** Lines after the header, as an editor or `wc -l` counts them. */
+  /** Lines beside the header, as an editor or `wc -l` counts them. */
   readonly dataLines: number;
   /** Extra lines taken by quoted cells that contain line breaks. */
   readonly continuationLines: number;
@@ -157,11 +157,11 @@ export function suggestMapping(
   schema: CollectionSchema,
   modelType: string,
 ): ImportMapping {
-  const byName = new Map<string, CollectionField>();
-  for (const field of schema.fields) {
-    byName.set(field.name.toLowerCase(), field);
-    byName.set(field.label.toLowerCase(), field);
-  }
+  // A reference name wins over another field's label.
+  const byName = new Map([
+    ...schema.fields.map((field) => [field.label.toLowerCase(), field] as const),
+    ...schema.fields.map((field) => [field.name.toLowerCase(), field] as const),
+  ]);
   const fields = new Map<string, FieldZuid>();
   let pathPart: string | undefined;
   for (const name of header) {
@@ -214,6 +214,15 @@ const zuidPattern = /^7-[a-z0-9-]+$/i;
 const mediaPattern = /^3-[a-z0-9-]+$/i;
 // Dates as the message tells users to write them, optionally with a time.
 const datePattern = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$/;
+
+function isDate(value: string): boolean {
+  if (!datePattern.test(value)) return false;
+  if (Number.isNaN(Date.parse(value.replace(' ', 'T')))) return false;
+  // Date.parse reads February 30 as March 1.
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().startsWith(day);
+}
+
 const booleanValues = new Set(['0', '1', 'true', 'false']);
 
 function fieldIssues(
@@ -289,9 +298,7 @@ function fieldIssues(
     ];
   }
   if (field.kind === 'date') {
-    if (datePattern.test(trimmed) && !Number.isNaN(Date.parse(trimmed.replace(' ', 'T')))) {
-      return [];
-    }
+    if (isDate(trimmed)) return [];
     return [
       {
         code: 'date-invalid',
@@ -525,7 +532,7 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
     columns,
     rows,
     funnel: {
-      dataLines: Math.max(0, parsed.physicalLines - 1),
+      dataLines: Math.max(0, parsed.physicalLines - parsed.headerLineSpan),
       continuationLines: multilineRows.reduce((sum, row) => sum + row.record.lineSpan - 1, 0),
       skippedBlankLines: parsed.skippedBlankLines.length,
       rejected: fileRejected ? 0 : rejected,

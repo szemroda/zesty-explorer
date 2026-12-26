@@ -6,9 +6,16 @@ import { parseCsv } from '../../import-check';
 import { collectionApi } from '../../test/app-helpers';
 import { collectionNode, queryClientWrapper } from '../../test/fixtures';
 import type { CollectionApi } from '../../zesty-api';
-import { useImportCheck } from './useImportCheck';
+import { refreshImportCheck, useImportCheck } from './useImportCheck';
 
 describe('import check query', () => {
+  it('reads a collection again after Refresh, even one that was not open then', async () => {
+    const client = new QueryClient();
+    client.setQueryData(['import-check', 'revision', 'closed'], 'before the refresh');
+    await refreshImportCheck(client);
+    expect(client.getQueryState(['import-check', 'revision', 'closed'])?.isInvalidated).toBe(true);
+  });
+
   it('compares the file with items in the instance default language', async () => {
     const loadCollectionSnapshot = vi.fn<CollectionApi['loadCollectionSnapshot']>(
       (reference, scope) =>

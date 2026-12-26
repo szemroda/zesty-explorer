@@ -25,6 +25,10 @@ export interface ParsedCsv {
   /** Lines a text editor shows, including the header. */
   readonly physicalLines: number;
   readonly header: readonly string[];
+  /** 1-based line where the header starts; blank lines may come before it. */
+  readonly headerLine: number;
+  /** Physical lines the header spans; above 1 when a column name contains line breaks. */
+  readonly headerLineSpan: number;
   /** Records Zesty would try to import, in file order. */
   readonly records: readonly CsvRecord[];
   /** Lines that are empty, or whose cells are all blank: Zesty drops them without a message. */
@@ -34,10 +38,10 @@ export interface ParsedCsv {
   readonly suspectedDelimiter?: ';' | '\t' | '|';
 }
 
-function suspectDelimiter(headerLine: string): ParsedCsv['suspectedDelimiter'] {
-  if (headerLine.includes(',')) return undefined;
+function suspectDelimiter(header: readonly string[]): ParsedCsv['suspectedDelimiter'] {
+  if (header.length > 1) return undefined;
   for (const candidate of [';', '\t', '|'] as const) {
-    if (headerLine.includes(candidate)) return candidate;
+    if (header[0]?.includes(candidate)) return candidate;
   }
   return undefined;
 }
@@ -122,12 +126,12 @@ export function parseCsv(input: string): ParsedCsv {
   if (quoted) fileProblems.push({ kind: 'unclosed-quote', line: quoteOpenedAt });
 
   const [header, ...records] = rows;
-  const headerEnd = body.indexOf('\n');
-  const headerLine = headerEnd < 0 ? body : body.slice(0, headerEnd);
-  const suspectedDelimiter = suspectDelimiter(headerLine);
+  const suspectedDelimiter = suspectDelimiter(header?.cells ?? []);
   return {
     physicalLines,
     header: header?.cells ?? [],
+    headerLine: header?.line ?? 1,
+    headerLineSpan: header?.lineSpan ?? 1,
     records,
     skippedBlankLines,
     fileProblems,
