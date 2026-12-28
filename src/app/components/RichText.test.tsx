@@ -34,7 +34,7 @@ describe('RichText', () => {
         '<p onclick="alert(1)" class="x"><a href="javascript:alert(1)">link</a>' +
         '<script>alert(1)</script><img src="x" onerror="alert(1)" alt="Logo"></p>',
       rendered:
-        '<p><span class="text-accent underline underline-offset-2">link</span>' +
+        '<p><span class="text-primary underline underline-offset-2">link</span>' +
         '<span class="text-muted-foreground">[Logo] </span></p>',
     },
   ] as const)('$behavior', ({ layout, html, rendered }) => {
