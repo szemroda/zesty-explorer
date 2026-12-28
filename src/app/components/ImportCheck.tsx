@@ -476,6 +476,8 @@ function Workspace({
             onClear={clearFinding}
           />
           <ImportCheckGrid
+            // Another filter starts at its first page.
+            key={`${findingId ?? ''}:${showAll}:${search}`}
             check={check}
             lines={visible}
             selectedLine={openLine}

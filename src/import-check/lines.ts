@@ -14,9 +14,12 @@ export type FileLine =
   | { readonly kind: 'blank'; readonly line: number }
   | { readonly kind: 'unread'; readonly line: number; readonly problem: FileProblem | undefined };
 
-/** Lays out every physical line after the header. */
+/** Lays out every physical line but the header's. */
 export function fileLines(check: ImportCheck): FileLine[] {
-  const covered = new Set<number>([1]);
+  const { headerLine, headerLineSpan, physicalLines } = check.parsed;
+  const covered = new Set(
+    Array.from({ length: headerLineSpan }, (_, offset) => headerLine + offset),
+  );
   const problemOn = new Map(check.fileProblems.map((problem) => [problem.line, problem]));
   const lines: FileLine[] = check.rows.map((row) => {
     const { line, lineSpan } = row.record;
@@ -31,7 +34,7 @@ export function fileLines(check: ImportCheck): FileLine[] {
     covered.add(line);
     lines.push({ kind: 'blank', line });
   }
-  for (let line = 2; line <= check.parsed.physicalLines; line += 1) {
+  for (let line = 1; line <= physicalLines; line += 1) {
     if (!covered.has(line)) lines.push({ kind: 'unread', line, problem: problemOn.get(line) });
   }
   return lines.toSorted((a, b) => a.line - b.line);

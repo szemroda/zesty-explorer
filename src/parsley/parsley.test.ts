@@ -305,6 +305,23 @@ describe('Parsley analysis', () => {
     expect(analysis.steps[0]?.title).toBe('Set $title to Home | Blog');
   });
 
+  it.each([
+    ["not like '%news%'", 'does not contain news'],
+    ["not like 'news%'", 'does not start with news'],
+    ["not like '%news'", 'does not end with news'],
+    ["not like 'news'", 'does not match news'],
+    ['like "%news%"', 'contains news'],
+  ])('explains the condition %s', (condition, text) => {
+    const { steps } = explain(
+      `{{each articles as a where a.title ${condition}}}{{end-each}}`,
+    ).analysis;
+    expect(steps[0]?.details).toContain(`Only where Articles › Title ${text}`);
+  });
+
+  it('counts an unreadable argument of a built-in function once', () => {
+    expect(explain('{{if find_in_set($a.b ?? c, $list)}}{{end-if}}').analysis.gaps).toBe(1);
+  });
+
   it('keeps an uncatalogued loop source neutral and does not describe its fields', () => {
     const { analysis } = explain('{{each sponsors as s}}{{s.name}}{{end-each}}');
 

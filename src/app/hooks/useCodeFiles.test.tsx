@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { CodeState, ExplorerError, InstanceReference, PreviewLock } from '../../domain';
 import { queryClientWrapper } from '../../test/fixtures';
 import type { CodeFileApi } from '../../zesty-api';
-import { useWebEngineBaseUrls } from './useCodeFiles';
+import { refreshCodeFiles, useWebEngineBaseUrls } from './useCodeFiles';
 
 const instance: InstanceReference = {
   instanceZuid: '8-instance',
@@ -39,6 +39,18 @@ function renderHosts(state: CodeState, loadPreviewLock: CodeFileApi['loadPreview
     { wrapper: queryClientWrapper(client) },
   );
 }
+
+describe('refreshCodeFiles', () => {
+  it.each(['code-files', 'code-sites', 'code-schema'])(
+    'has %s read again the next time it is shown, e.g. for the other code state',
+    async (key) => {
+      const client = new QueryClient();
+      client.setQueryData([key, 'revision'], 'before the refresh');
+      await refreshCodeFiles(client);
+      expect(client.getQueryState([key, 'revision'])?.isInvalidated).toBe(true);
+    },
+  );
+});
 
 describe('WebEngine hosts query', () => {
   it('drops the cached preview password once a refresh fails', async () => {

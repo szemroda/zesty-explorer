@@ -154,6 +154,30 @@ describe('checkImport', () => {
     expect(columns[5]?.filled).toBe(9);
   });
 
+  it('maps a column to the field with that name before one with that label', () => {
+    const fields = [
+      { id: '12-heading', name: 'title', label: 'Heading', kind: 'text' },
+      { id: '12-seo', name: 'seo_title', label: 'Title', kind: 'text' },
+    ] as const;
+    const mapping = suggestMapping(['title', 'heading'], { ...schema, fields }, 'dataset');
+    expect([...mapping.fields]).toEqual([['title', '12-heading']]);
+  });
+
+  it('flags a day the calendar does not have', () => {
+    const fields = [{ id: '12-day', name: 'day', label: 'Day', kind: 'date' }] as const;
+    const result = check('day\n2024-02-29\n2024-02-30\n2024-02-30 10:00', { ...schema, fields });
+    expect(result.rows.map((row) => row.outcome)).toEqual(['created', 'at-risk', 'at-risk']);
+  });
+
+  it('counts lines after a header that spans two lines and follows a blank one', () => {
+    const result = check('\ntitle,"path\npart"\nBerlin,berlin\n');
+    expect(result.funnel).toMatchObject({ dataLines: 2, skippedBlankLines: 1, created: 1 });
+    expect(fileLines(result).map(({ kind, line }) => [kind, line])).toEqual([
+      ['blank', 1],
+      ['record', 4],
+    ]);
+  });
+
   it('checks the columns the user maps, whatever their headers', () => {
     const csv = 'Town,Link,Score\nBerlin,berlin,4.5\nBerlin again,Berlin,x\n';
     const parsed = parseCsv(csv);
@@ -342,6 +366,16 @@ describe('summarize', () => {
         findings: [{ label: 'Line 3 has 3 columns; the header has 2.', lines: new Set([3]) }],
       },
     ]);
+  });
+
+  it('lists the first unreadable lines and sums up the rest', () => {
+    const [group] = summarize(check(`title,path\n${'Berlin\n'.repeat(120)}`));
+    expect(group?.findings).toHaveLength(51);
+    expect(group?.findings.at(-1)).toMatchObject({
+      label: 'More lines with problems',
+      count: 70,
+    });
+    expect(group?.findings.at(-1)?.lines?.has(121)).toBe(true);
   });
 
   it('names a semicolon delimiter as the cause when it breaks the line structure', () => {

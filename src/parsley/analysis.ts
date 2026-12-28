@@ -495,13 +495,19 @@ class Analyzer {
     const right = this.describe(expr.right, scope);
     if (operator === 'like' || operator === 'not like') {
       const negated = operator === 'not like';
-      const pattern = right.text.replace(/^'(.*)'$/s, '$1');
+      const pattern = right.text.replace(/^(['"])(.*)\1$/s, '$2');
       const starts = pattern.startsWith('%');
       const ends = pattern.endsWith('%') && pattern.length > 1;
       const core = pattern.replace(/^%/, '').replace(/%$/, '');
-      const verb =
-        starts && ends ? 'contains' : ends ? 'starts with' : starts ? 'ends with' : 'matches';
-      return `${left} ${negated ? `does not ${verb.replace(/s$/, '')}` : verb} ${core}`;
+      const [verb, plainVerb] =
+        starts && ends
+          ? ['contains', 'contain']
+          : ends
+            ? ['starts with', 'start with']
+            : starts
+              ? ['ends with', 'end with']
+              : ['matches', 'match'];
+      return `${left} ${negated ? `does not ${plainVerb}` : verb} ${core}`;
     }
     const symbol = comparisonText[operator] ?? operator;
     return `${left} ${symbol} ${right.text}`;
@@ -620,7 +626,6 @@ class Analyzer {
     const builtin = builtinHints[name];
     if (builtin) {
       this.annotate(head.span, head.call ? 'function' : 'builtin', undefined, builtin);
-      if (head.call) this.argumentTexts(head, scope);
       const text = head.call ? `${name}(${this.argumentTexts(head, scope).join(', ')})` : name;
       return this.describeMembers(rest, { text, state: plainValue }, scope);
     }

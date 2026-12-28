@@ -88,6 +88,31 @@ test('closes line details when a filter hides their line', async ({ page }) => {
   await expect(summary(page).getByRole('button', { name: 'internal_notes' })).toBeFocused();
 });
 
+test('shows a long file in pages and opens the page of a line it jumps to', async ({ page }) => {
+  const rows = Array.from({ length: 450 }, (_, index) => `Store ${index},Berlin`);
+  // The last row gets the URL of row 1.
+  await checkStoresCsv(
+    page,
+    ['name,slug', ...rows.map((row, i) => row.replace('Berlin', `s-${i}`)), 'Again,s-0'].join('\n'),
+  );
+  await page.getByRole('button', { name: /^All lines/ }).click();
+  await expect(lines(page).getByRole('button', { name: /^Line \d+, row/ })).toHaveCount(200);
+
+  const pages = page.getByRole('navigation', { name: 'Pages of lines' });
+  await pages.getByRole('button', { name: 'Next' }).click();
+  await pages.getByRole('button', { name: 'Next' }).click();
+  await expect(pages).toContainText('Page 3 of 3');
+  await lines(page)
+    .getByRole('button', { name: /^Line 452, row 451:/ })
+    .click();
+  const details = page.getByRole('complementary', { name: 'Line details' });
+  await details.getByRole('button', { name: 'Go to line 2 · row 1' }).click();
+  await expect(pages).toContainText('Page 1 of 3');
+  await expect(lines(page).getByRole('button', { name: /^Line 2, row 1:/ })).toBeFocused();
+  await details.getByRole('button', { name: 'Back to line 452' }).click();
+  await expect(pages).toContainText('Page 3 of 3');
+});
+
 test('says so when no line needs attention', async ({ page }) => {
   await checkStoresCsv(page, 'name,slug\r\nNew Store,new-store\r\nOther Store,other-store\r\n');
   await expect(summary(page)).toContainText('2 items expected');

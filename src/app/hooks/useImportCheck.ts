@@ -36,10 +36,13 @@ export interface ImportCheckQuery {
 
 const queryRoot = 'import-check';
 
-/** Reads the open check's Zesty data again; the results stay on screen until it arrives. */
+/**
+ * Reads the open check's Zesty data again; the results stay on screen until it arrives. Data of
+ * other collections is read again when they are next checked.
+ */
 export async function refreshImportCheck(queryClient: QueryClient): Promise<void> {
-  await queryClient.refetchQueries(
-    { queryKey: [queryRoot], type: 'active' },
+  await queryClient.invalidateQueries(
+    { queryKey: [queryRoot], refetchType: 'active' },
     { throwOnError: true },
   );
 }
