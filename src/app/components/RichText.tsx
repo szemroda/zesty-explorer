@@ -58,7 +58,7 @@ const renderings: ReadonlyMap<string, ElementRendering> = new Map(
     sub: { tag: 'sub' },
     sup: { tag: 'sup' },
     code: { tag: 'code', className: 'rounded-sm bg-muted px-1 font-mono text-[0.92em]' },
-    a: { tag: 'span', className: 'text-accent underline underline-offset-2' },
+    a: { tag: 'span', className: 'text-primary underline underline-offset-2' },
   }),
 );
 
