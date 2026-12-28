@@ -29,6 +29,14 @@ import {
 export interface LoadedCollection {
   readonly schema: CollectionSchema;
   readonly snapshot: CollectionSnapshot;
+  /** The most items the load could return. */
+  readonly itemLimit: number;
+}
+
+/** Whether loading the collection again for `itemLimit` items would give the same items. */
+export function fillsItemLimit(loaded: LoadedCollection, itemLimit: number): boolean {
+  if (loaded.snapshot.items.length > itemLimit) return false;
+  return !loaded.snapshot.partial || loaded.itemLimit >= itemLimit;
 }
 
 export interface LoadedView {
@@ -112,7 +120,7 @@ export async function loadCollection(
     ? await Effect.runPromise(program, { signal })
     : await Effect.runPromise(program);
   if (Result.isFailure(result)) throw new ViewLoadError(result.failure);
-  return { schema: result.success[0], snapshot: result.success[1] };
+  return { schema: result.success[0], snapshot: result.success[1], itemLimit };
 }
 
 export function rootLoadedView(
