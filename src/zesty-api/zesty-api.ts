@@ -918,15 +918,21 @@ export function createZestyApi(transport: ZestyTransport, options: ZestyApiOptio
           exhausted = yield* reachesEnd(batch, nextPage);
         }
 
-        const items = pages.flat().slice(0, effectiveLimit);
+        // An item can come back on two pages when content is saved while the pages load.
+        const itemsById = new Map(
+          pages
+            .flat()
+            .slice(0, effectiveLimit)
+            .map((item) => [item.id, item]),
+        );
         return {
           id: `snapshot-${reference.instanceZuid}-${reference.modelZuid}-${state}-${language}`,
           instanceZuid: reference.instanceZuid,
           modelZuid: reference.modelZuid,
           state,
           language,
-          items,
-          itemsById: new Map(items.map((item) => [item.id, item])),
+          items: [...itemsById.values()],
+          itemsById,
           partial: !exhausted || loaded > effectiveLimit,
         } satisfies CollectionSnapshot;
       }),

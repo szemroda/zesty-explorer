@@ -334,10 +334,7 @@ export function NestedTable(props: NestedTableProps) {
       });
       setPagination((current) => ({ ...current, pageIndex: 0 }));
     },
-    onColumnSizingChange: (updater) => {
-      const next = typeof updater === 'function' ? updater(columnSizing) : updater;
-      updateSharedState({ ...sharedState, columnWidths: next });
-    },
+    onColumnSizingChange: (columnWidths) => updateSharedState({ ...sharedState, columnWidths }),
     onColumnVisibilityChange: (updater) => {
       const next = typeof updater === 'function' ? updater(columnVisibility) : updater;
       updateSharedState({

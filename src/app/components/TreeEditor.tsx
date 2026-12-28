@@ -121,7 +121,7 @@ function AddRelationship({
   const [mode, setMode] = useState<'native' | 'custom'>('native');
   const [nativeField, setNativeField] = useState('');
   const [parentPath, setParentPath] = useState('');
-  const [childPath, setChildPath] = useState('');
+  const [childPath, setChildPath] = useState<string>();
   const [rejection, setRejection] = useState<string>();
   const collectionInput = useRef<HTMLInputElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
@@ -161,7 +161,7 @@ function AddRelationship({
     : [];
   const effectiveMode = loadedChildSchema && nativeCandidates.length === 0 ? 'custom' : mode;
   const effectiveChildPath =
-    effectiveMode === 'custom' && loadedChildSchema && !childPath ? 'id' : childPath;
+    childPath ?? (effectiveMode === 'custom' && loadedChildSchema ? 'id' : '');
   const catalogCollection = selectedReference
     ? catalog.find(
         (collection) =>

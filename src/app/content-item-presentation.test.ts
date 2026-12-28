@@ -70,6 +70,8 @@ describe('content item presentation', () => {
 
   it('formats content values for table cells', () => {
     expect(formatContentValue('<p>Hello</p>   there')).toBe('Hello there');
+    expect(formatContentValue('Fish &amp; chips&nbsp;')).toBe('Fish & chips');
+    expect(formatContentValue('<p>&nbsp;</p>')).toBe('—');
     expect(formatContentValue({ nested: true })).toBe('{\n  "nested": true\n}');
   });
 
@@ -79,6 +81,7 @@ describe('content item presentation', () => {
     [{ title: '', name: 'Named item' }, 'Named item'],
     [{ role: 'Editor', full_name: 'Ada Keller' }, 'Ada Keller'],
     [{ title: '<p></p>' }, '7-item'],
+    [{ title: '<p>&nbsp;</p>', name: 'Q&amp;A' }, 'Q&A'],
   ])('labels an item with fields %j as %s', (fields, label) => {
     expect(itemDisplayLabel({ ...item, fields })).toBe(label);
   });

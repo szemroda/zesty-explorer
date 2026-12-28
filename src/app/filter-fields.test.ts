@@ -139,6 +139,10 @@ describe('filter fields', () => {
   });
 
   it.each([
+    [
+      { value: '5', upper: '1' },
+      { ok: false, problem: 'Enter a value above the lower one.', input: 'upper' },
+    ],
     [{ upper: '5' }, { ok: false, problem: 'Enter a lower value.', input: 'value' }],
     [
       { value: '1', upper: 'x' },

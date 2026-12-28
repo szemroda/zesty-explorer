@@ -68,6 +68,14 @@ describe('relationship indexes', () => {
     expect(related).toHaveLength(150_000);
   });
 
+  it('relates each child once when a native value repeats its ZUID', () => {
+    const relationship = native('parent', 'children');
+    const parent = { ...parent0, fields: { children: `${child0.id}, ${child1.id},${child0.id}` } };
+    expect(join([parent], [child0, child1], relationship)).toEqual([[child0.id, child1.id]]);
+    const sameChild = { ...child0, fields: { parents: `${parent0.id},${parent0.id}` } };
+    expect(join([parent0], [sameChild], native('child', 'parents'))).toEqual([[child0.id]]);
+  });
+
   it('uses strict typed equality and retains unmatched parents', () => {
     expect(
       join(

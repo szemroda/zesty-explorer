@@ -395,6 +395,9 @@ export function filterFromDraft(draft: FilterDraft, field: FilterField, id: stri
     if (!lower.ok) return { ...lower, input: 'value' };
     const upper = parseScalar(draft.upper, field.field);
     if (!upper.ok) return { ...upper, input: 'upper' };
+    if (upper.value < lower.value) {
+      return { ok: false, problem: 'Enter a value above the lower one.', input: 'upper' };
+    }
     return {
       ok: true,
       filter: { ...base, operator: condition, value: [lower.value, upper.value] },
