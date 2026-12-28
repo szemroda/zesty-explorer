@@ -6,7 +6,7 @@ import type {
   NodePresentation,
   SortState,
 } from '../domain';
-import { stripHtml, yesNoValue } from '../explorer-core';
+import { stripHtml } from '../explorer-core';
 
 const fixedMetadataKeys = new Set(['created', 'modified', 'version']);
 
@@ -215,8 +215,9 @@ export function cellText(
 ): string | undefined {
   if (column.relationship) return relatedItemNames(value, loadedItems());
   if (!column.yesNo) return undefined;
-  const answer = yesNoValue(value);
-  return answer === undefined ? undefined : answer ? 'Yes' : 'No';
+  if (value === 1 || value === '1' || value === true) return 'Yes';
+  if (value === 0 || value === '0' || value === false) return 'No';
+  return undefined;
 }
 
 // Zesty Manager editor page for an item; collections outside content and blocks have none.

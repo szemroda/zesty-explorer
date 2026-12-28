@@ -138,12 +138,6 @@ describe('filter fields', () => {
     });
   });
 
-  // Zesty stores a yes/no field as 1 and 0.
-  it('counts stored 1 and 0 as true and false', () => {
-    const items = [1, 0, '1'].map((value, index) => item(`7-${index}`, { active: value }));
-    expect(Object.fromEntries(optionCounts(active.field, items))).toEqual({ true: 2, false: 1 });
-  });
-
   it.each([
     [
       { value: '5', upper: '1' },

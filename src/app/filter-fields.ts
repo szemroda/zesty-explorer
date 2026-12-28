@@ -11,13 +11,7 @@ import type {
   Scalar,
   ViewFilter,
 } from '../domain';
-import {
-  isScalar,
-  optionKey,
-  publicationFieldPath,
-  resolveFieldPath,
-  yesNoValue,
-} from '../explorer-core';
+import { isScalar, optionKey, publicationFieldPath, resolveFieldPath } from '../explorer-core';
 
 /** One field a filter can test: a content field of the table's own node or of a descendant node. */
 export interface FilterField {
@@ -298,9 +292,7 @@ export function optionCounts(
   for (const item of items) {
     const resolved = resolveFieldPath(item, [field.name]);
     if (resolved.kind !== 'scalar') continue;
-    const key = field.options?.length
-      ? optionKey(resolved.value)
-      : String(yesNoValue(resolved.value));
+    const key = optionKey(resolved.value);
     const count = counts.get(key);
     if (count !== undefined) counts.set(key, count + 1);
   }

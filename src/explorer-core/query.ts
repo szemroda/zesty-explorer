@@ -129,13 +129,6 @@ export function optionKey(value: Scalar): string {
   return String(value);
 }
 
-/** The yes or no a value stands for. Zesty stores yes/no fields as 1 and 0. */
-export function yesNoValue(value: unknown): boolean | undefined {
-  if (value === true || value === 1 || value === '1' || value === 'true') return true;
-  if (value === false || value === 0 || value === '0' || value === 'false') return false;
-  return undefined;
-}
-
 const dateOnlyPattern = /^\d{4}-\d{2}-\d{2}$/;
 const datePrefixPattern = /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/;
 
@@ -182,17 +175,13 @@ export function matchesFilter(item: ContentItem, filter: FilterCondition): boole
   const value = resolved.value;
   // `true` and `false` are the single-choice form of a boolean option filter.
   if (filter.operator === 'true' || filter.operator === 'false') {
-    return yesNoValue(value) === (filter.operator === 'true');
+    return optionKey(value) === filter.operator;
   }
   if (filter.operator === 'one-of' || filter.operator === 'one-of-or-below') {
     const key = optionKey(value);
     return (
       Array.isArray(filter.value) &&
-      filter.value.some((candidate) =>
-        typeof candidate === 'boolean'
-          ? yesNoValue(value) === candidate
-          : isScalar(candidate) && optionKey(candidate) === key,
-      )
+      filter.value.some((candidate) => isScalar(candidate) && optionKey(candidate) === key)
     );
   }
   if (filter.operator === 'contains') {
