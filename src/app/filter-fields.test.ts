@@ -140,10 +140,21 @@ describe('filter fields', () => {
       item('7-d', { active: 1 }, { state: 'review' }),
       item('7-e', { active: '0' }),
     ];
-    const counts = (target: FilterField) => Object.fromEntries(optionCounts(target.field, items));
+    const counts = (target: FilterField) =>
+      Object.fromEntries(
+        optionCounts(
+          target.field,
+          items.map((entry) => [entry]),
+        ),
+      );
     const ones = save(featured, { options: ['1'] });
 
     expect(counts(state)).toEqual({ draft: 0, review: 3 });
+    // A row with several matching related items counts once.
+    expect(Object.fromEntries(optionCounts(state.field, [items, items.slice(2)]))).toEqual({
+      draft: 0,
+      review: 2,
+    });
     expect(counts(active)).toEqual({ true: 2, false: 2 });
     expect(counts(featured)).toEqual({ 0: 1, 1: 2 });
     expect(

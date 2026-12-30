@@ -391,7 +391,7 @@ export function RootTable({
               {title}
             </h2>
             <span className="mt-0.5 block text-xs text-muted-foreground">
-              <span>
+              <span role="status">
                 {resultsPending
                   ? plural(snapshot.items.length, 'item', 'items')
                   : shownCount(filteredItems.length, snapshot.items.length, 'item', 'items')}

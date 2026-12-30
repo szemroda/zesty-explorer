@@ -354,22 +354,29 @@ export function filterOptions(field: CollectionField): readonly FilterOption[] {
   return field.kind === 'boolean' ? booleanOptions : [];
 }
 
-/** How many of `items` hold each option of `field`, keyed by option key as the engine matches. */
+/**
+ * How many table rows each option of `field` would match, keyed by option key as the engine
+ * matches. A row stands for the items the filter tests: itself, or its related items, any of which
+ * is enough, so it counts once per option.
+ */
 export function optionCounts(
   field: CollectionField,
-  items: readonly ContentItem[],
+  rows: readonly (readonly ContentItem[])[],
 ): ReadonlyMap<string, number> {
   const counts = new Map(filterOptions(field).map((option) => [option.key, 0]));
-  for (const item of items) {
-    const resolved = resolveFieldPath(item, [field.name]);
-    if (resolved.kind !== 'scalar') continue;
-    const key = field.options?.length
-      ? optionKey(resolved.value)
-      : String(yesNoValue(resolved.value));
-    const count = counts.get(key);
-    if (count !== undefined) counts.set(key, count + 1);
+  for (const items of rows) {
+    for (const key of new Set(items.map((item) => heldOption(field, item)))) {
+      const count = key === undefined ? undefined : counts.get(key);
+      if (key !== undefined && count !== undefined) counts.set(key, count + 1);
+    }
   }
   return counts;
+}
+
+function heldOption(field: CollectionField, item: ContentItem): string | undefined {
+  const resolved = resolveFieldPath(item, [field.name]);
+  if (resolved.kind !== 'scalar') return undefined;
+  return field.options?.length ? optionKey(resolved.value) : String(yesNoValue(resolved.value));
 }
 
 /** What the filter editor holds while a filter on its field is being written. */

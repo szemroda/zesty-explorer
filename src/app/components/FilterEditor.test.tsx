@@ -128,7 +128,7 @@ describe('table filter controls', () => {
 
     const review = await screen.findByRole('checkbox', { name: 'In review (2)' });
     expect(screen.getByRole('checkbox', { name: 'Draft (0)' })).toBeInTheDocument();
-    expect(screen.getByText('Counts across 2 Articles items in this table')).toBeInTheDocument();
+    expect(screen.getByText('Across 2 items')).toBeInTheDocument();
     fireEvent.click(review);
     fireEvent.keyDown(review, { key: 'Enter' });
 
@@ -140,6 +140,21 @@ describe('table filter controls', () => {
         value: ['review'],
       }),
     ]);
+  });
+
+  it('counts beside the search and the other filters, not the one being edited', async () => {
+    const noScore: ViewFilter = {
+      id: 'f2',
+      nodePath: [],
+      fieldPath: ['score'],
+      operator: 'is-empty',
+    };
+    renderControls('chipRow', { freeText: 'review', filters: [draftState, noScore] });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter State is Draft' }));
+
+    expect(await screen.findByRole('checkbox', { name: 'Draft (0)' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'In review (2)' })).toBeInTheDocument();
+    expect(screen.getByText('Across 2 items matching the other filters')).toBeInTheDocument();
   });
 
   it('edits a chip filter in place instead of adding another', async () => {

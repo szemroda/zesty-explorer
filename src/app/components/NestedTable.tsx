@@ -265,6 +265,8 @@ function NestedTableContent(props: NestedTableProps) {
   const [deriveSortedIds] = useState(createSortedIdsMemo);
   const [deriveItems] = useState(createItemsMemo);
   const filterButton = useRef<HTMLButtonElement>(null);
+  // Every table of this node shares its filters, so only the one they changed in announces them.
+  const [announcesResults, setAnnouncesResults] = useState(false);
   const state = loadedView.snapshots.snapshots.get(snapshotQueryKey(node.reference, contentScope));
   const schema = loadedView.schemas.get(node.id);
   const parentSchema = loadedView.schemas.get(parentNode.id);
@@ -402,6 +404,7 @@ function NestedTableContent(props: NestedTableProps) {
     );
   }
 
+  const resultCount = shownCount(items.length, relatedCount, 'related item', 'related items');
   const noun = contentScope.state === 'published' ? 'published related' : 'related';
   // Nothing to browse and nothing hidden, so the table is a single line.
   const nothingRelated =
@@ -424,6 +427,7 @@ function NestedTableContent(props: NestedTableProps) {
     freeText: sharedState.freeText,
     filters: sharedState.filters,
     onChange: (freeText, filters) => {
+      setAnnouncesResults(true);
       updateSharedState({ ...sharedState, freeText, filters });
       setPagination((current) => ({ ...current, pageIndex: 0 }));
     },
@@ -466,10 +470,13 @@ function NestedTableContent(props: NestedTableProps) {
             <span className="text-muted-foreground"> · no {noun} items</span>
           ) : (
             <span className="mt-0.5 block text-muted-foreground">
-              <span>{shownCount(items.length, relatedCount, 'related item', 'related items')}</span>
+              <span>{resultCount}</span>
               <HiddenSortNote table={table} columns={columns} />
             </span>
           )}
+          <span className="sr-only" role="status">
+            {announcesResults ? `${node.name}, ${resultCount}` : ''}
+          </span>
         </div>
         <div className="flex items-center gap-2 max-lg:w-full">
           <AddFilterButton
@@ -524,11 +531,25 @@ function NestedTableContent(props: NestedTableProps) {
           onOpenDetails={onOpenDetails}
           itemCount={items.length}
           emptyContent={
-            <p className="m-0 p-4.5 text-xs text-muted-foreground">
-              {relatedCount > 0
-                ? 'No related items match these filters.'
-                : `This item has no ${noun} ${node.name}.`}
-            </p>
+            <div className="flex flex-col items-start gap-2 p-4.5 text-xs text-muted-foreground">
+              <p className="m-0">
+                {relatedCount > 0
+                  ? 'No related items match these filters.'
+                  : `This item has no ${noun} ${node.name}.`}
+              </p>
+              {relatedCount > 0 ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    filterButton.current?.focus();
+                    filterContext.onChange([]);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : null}
+            </div>
           }
           renderExpandedRow={(item) => (
             <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">

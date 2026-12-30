@@ -8,7 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import type { CollectionNode, ContentItem, ViewFilter } from '../../domain';
+import type { CollectionNode, ViewFilter } from '../../domain';
 import { isDateOnly } from '../../explorer-core';
 import {
   describeFilter,
@@ -16,7 +16,6 @@ import {
   isPublicationField,
   isSearchField,
   lacksRelatedNames,
-  optionCounts,
   withFilter,
   type Condition,
   type FilterField,
@@ -26,7 +25,7 @@ import {
   type MissingFields,
 } from '../filter-fields';
 import { useFilterDraft, type DraftValueProps } from '../hooks/useFilterDraft';
-import { cn, listNames } from '../lib/utils';
+import { cn, listNames, plural } from '../lib/utils';
 import { Button } from './ui/button';
 import { Checkbox, CheckboxGroup } from './ui/checkbox';
 import { Combobox } from './ui/combobox';
@@ -44,8 +43,23 @@ interface FilterContext {
   /** Says at the top of the editor what the filter affects, e.g. in a nested table. */
   readonly hint?: string | undefined;
   readonly fields: FilterFields;
-  /** The items a field's option counts cover; undefined while the field's node loads. */
-  readonly itemsFor: (field: FilterField) => readonly ContentItem[] | undefined;
+  /**
+   * How many rows each option would match beside the table's search and other filters, those but
+   * the `edited` one; undefined while the field's collection loads.
+   */
+  readonly countOptions: (
+    field: FilterField,
+    edited: ViewFilter | undefined,
+  ) => OptionCounts | undefined;
+}
+
+export interface OptionCounts {
+  /** Matching rows by option key. */
+  readonly byOption: ReadonlyMap<string, number>;
+  /** The rows counted. */
+  readonly rows: number;
+  /** Whether the search or other filters left out some rows. */
+  readonly narrowed: boolean;
 }
 
 /** A filter context plus the filter list its controls edit. */
@@ -268,7 +282,7 @@ function FilterEditor({
   root,
   hint,
   fields,
-  itemsFor,
+  countOptions,
   filter,
   field: fixedField,
   onSubmit,
@@ -372,7 +386,7 @@ function FilterEditor({
                 field={field}
                 condition={condition}
                 zuidsOnly={zuidsOnly}
-                itemsFor={itemsFor}
+                countOptions={(counted) => countOptions(counted, filter)}
               />
             ) : null}
           </div>
@@ -535,7 +549,7 @@ interface ValueControlProps extends DraftValueProps {
   readonly condition: Condition;
   /** The view lacks the collection that names the related items this field holds. */
   readonly zuidsOnly: boolean;
-  readonly itemsFor: FilterContext['itemsFor'];
+  readonly countOptions: (field: FilterField) => OptionCounts | undefined;
 }
 
 function valuePlaceholder(condition: Condition, zuidsOnly: boolean, { field }: FilterField) {
@@ -552,7 +566,7 @@ function ValueControl({
   zuidsOnly,
   draft,
   problemInput,
-  itemsFor,
+  countOptions,
   controlRef,
   upperRef,
   onChange,
@@ -563,8 +577,7 @@ function ValueControl({
   if (condition.input === 'none') return null;
   if (condition.input === 'options') {
     // Counts read item content, which doesn't hold the publication state.
-    const items = isPublicationField(field.field) ? undefined : itemsFor(field);
-    const counts = items ? optionCounts(field.field, items) : undefined;
+    const counts = isPublicationField(field.field) ? undefined : countOptions(field);
     return (
       <div className="grid gap-1">
         <CheckboxGroup
@@ -576,7 +589,7 @@ function ValueControl({
           onKeyDown={onKeyDown}
         >
           {filterOptions(field.field).map((option, index) => {
-            const count = counts?.get(option.key);
+            const count = counts?.byOption.get(option.key);
             return (
               <label
                 key={option.key}
@@ -596,7 +609,7 @@ function ValueControl({
                 </span>
                 {count === undefined ? null : (
                   <span
-                    className={`text-[11px] tabular-nums ${count === 0 ? 'text-muted-foreground/50' : 'text-muted-foreground'}`}
+                    className={`text-[11px] tabular-nums ${count === 0 ? 'text-muted-foreground/70' : 'text-foreground/80'}`}
                     aria-hidden="true"
                   >
                     {count}
@@ -606,10 +619,10 @@ function ValueControl({
             );
           })}
         </CheckboxGroup>
-        {items ? (
+        {counts ? (
           <span className="px-1 text-[10px] text-muted-foreground">
-            Counts across {items.length} {field.scope ? 'related ' : ''}
-            {field.node.name} items in this table
+            Across {plural(counts.rows, 'item', 'items')}
+            {counts.narrowed ? ' matching the other filters' : ''}
           </span>
         ) : null}
       </div>

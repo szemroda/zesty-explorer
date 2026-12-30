@@ -7,10 +7,11 @@ import type {
   ItemZuid,
   ViewFilter,
 } from '../domain';
-import { relatedItemsAlong, type ExplorerGraph } from '../explorer-core';
+import { filterNodeItemIds, relatedItemsAlong, type ExplorerGraph } from '../explorer-core';
 import {
   filterFields,
   isSearchFilter,
+  optionCounts,
   searchFilter,
   withPublicationField,
   withSearchField,
@@ -56,7 +57,7 @@ export interface TableFilterOptions {
   readonly loadedView: LoadedView;
   readonly contentScope: ContentScope;
   readonly graph: ExplorerGraph;
-  /** The table's rows before its own filters; option counts cover these and their related items. */
+  /** The table's rows before its search and filters, which option counts start from. */
   readonly itemIds: readonly ItemZuid[];
   /** The table's free-text search, which the controls edit as the field "Any field". */
   readonly freeText: string;
@@ -76,13 +77,21 @@ export function tableFilterContext(options: TableFilterOptions): FilterListConte
     root: options.root,
     hint: options.hint,
     fields: cachedFilterFields(node, loadedView, contentScope.state),
-    itemsFor: (field) => {
+    countOptions: (field, edited) => {
       const snapshot = loadedSnapshot(field.node, loadedView, contentScope);
       if (!snapshot) return undefined;
-      return relatedItemsAlong(graph, itemIds, field.nodePath).flatMap((id) => {
-        const item = snapshot.itemsById.get(id);
-        return item ? [item] : [];
-      });
+      const others = filters.filter(({ id }) => id !== edited?.id);
+      const rowIds = filterNodeItemIds(graph, node.id, itemIds, others, freeText);
+      const rows = rowIds.map((rowId) =>
+        relatedItemsAlong(graph, [rowId], field.nodePath).flatMap(
+          (id) => snapshot.itemsById.get(id) ?? [],
+        ),
+      );
+      return {
+        byOption: optionCounts(field.field, rows),
+        rows: rows.length,
+        narrowed: others.length > 0 || freeText.trim() !== '',
+      };
     },
     filters: currentSearch ? [currentSearch, ...filters] : filters,
     onChange: (next) => {

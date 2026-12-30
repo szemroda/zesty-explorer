@@ -616,9 +616,7 @@ describe('recursive collection tables', () => {
     expect(technicalDetails).toHaveTextContent('Loading collection schema');
     expect(technicalDetails).toHaveTextContent('$.data');
 
-    expect(within(rootRegion()).getAllByRole('status')[0]).toHaveTextContent(
-      'Children couldn’t load.',
-    );
+    expect(within(rootRegion()).getByText('Children couldn’t load.')).toBeVisible();
     fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }));
     rerender(rootTable());
     const nested = screen.getByRole('region', { name: 'Children related items' });
