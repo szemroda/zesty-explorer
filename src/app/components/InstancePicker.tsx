@@ -1,5 +1,5 @@
 import { Building2, Check, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   deploymentLabels,
   type Deployment,
@@ -11,6 +11,7 @@ import type { InstanceListQueryResult } from '../hooks/useInstanceList';
 import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { looksLikeUrl } from '../pasted-url';
+import { keepSearchFocused } from '../picker-list';
 import { PastedUrlHelp, PastedUrlOption, PickerSearch } from './PickerSearch';
 import { Button } from './ui/button';
 
@@ -22,6 +23,8 @@ interface InstancePickerProps {
   readonly onChoose: (instance: InstanceReference) => void;
   /** Opens a pasted Zesty URL and returns what is wrong with it, if anything. */
   readonly onPasteUrl: (url: string) => string | undefined;
+  /** Receives the search field, so a dialog around the picker can focus it. */
+  readonly searchInput: RefObject<HTMLInputElement | null>;
   readonly autoFocus?: boolean;
   readonly className?: string;
 }
@@ -46,6 +49,7 @@ export function InstancePicker({
   current,
   onChoose,
   onPasteUrl,
+  searchInput,
   autoFocus = false,
   className,
 }: InstancePickerProps) {
@@ -123,11 +127,22 @@ export function InstancePicker({
           onEnter={() => (pastingUrl ? openUrl(search) : choose(visible[active]))}
           onPasteUrl={openUrl}
           problemId={pastingUrl && urlProblem ? `${listId}-problem` : undefined}
+          inputRef={searchInput}
           autoFocus={autoFocus}
         />
       </div>
-      <div ref={list} className="border-border min-h-0 flex-1 overflow-y-auto border-t p-2">
-        <div id={listId} role="listbox" aria-label="Instances">
+      {/* Browsers make a scroller a tab stop; the search field already scrolls this one. */}
+      <div
+        ref={list}
+        tabIndex={-1}
+        className="border-border min-h-0 flex-1 overflow-y-auto border-t p-2 outline-none"
+      >
+        <div
+          id={listId}
+          role="listbox"
+          aria-label="Instances"
+          onMouseDown={keepSearchFocused(searchInput)}
+        >
           {pastingUrl ? (
             <PastedUrlOption id={optionId(0)} url={search} onChoose={() => openUrl(search)} />
           ) : (
@@ -213,7 +228,15 @@ export function InstancePicker({
           <p>Paste a Zesty URL above to open an instance directly.</p>
           <ErrorTechnicalDetails error={failure.error} />
           <div>
-            <Button type="button" variant="outline" onClick={() => void query.refresh()}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                void query.refresh();
+                // This button is gone while the list loads.
+                searchInput.current?.focus();
+              }}
+            >
               Retry instance list
             </Button>
           </div>

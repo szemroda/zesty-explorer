@@ -1,5 +1,5 @@
 import { Link2, Search } from 'lucide-react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, RefObject } from 'react';
 import { looksLikeUrl } from '../pasted-url';
 import { Input } from './ui/input';
 
@@ -17,6 +17,7 @@ interface PickerSearchProps {
   readonly onPasteUrl: (url: string) => void;
   /** The element that says what is wrong with a pasted URL, while something is. */
   readonly problemId: string | undefined;
+  readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly autoFocus?: boolean;
 }
 
@@ -34,6 +35,7 @@ export function PickerSearch({
   onEnter,
   onPasteUrl,
   problemId,
+  inputRef,
   autoFocus = false,
 }: PickerSearchProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -56,6 +58,7 @@ export function PickerSearch({
         aria-hidden="true"
       />
       <Input
+        ref={inputRef}
         role="combobox"
         aria-label={label}
         aria-expanded="true"

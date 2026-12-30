@@ -314,12 +314,18 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   const rootPickerTitle = useId();
   const pendingUndo = useRef<PendingUndo | undefined>(undefined);
   const pageHeader = useRef<HTMLElement>(null);
+  const instanceSwitcher = useRef<HTMLButtonElement>(null);
+  const pickerSearch = useRef<HTMLInputElement>(null);
   // Opening a root from the picker hands focus to the collection heading once the table shows,
   // so keyboard and screen reader users land in the view they asked for. Focus the user has
   // already moved elsewhere while the table loaded stays where it is.
   const pendingViewFocus = useRef(false);
+  const viewHeading = useRef<HTMLHeadingElement>(null);
   const focusOpenedView = useCallback((heading: HTMLHeadingElement | null) => {
+    viewHeading.current = heading;
     if (!heading || !pendingViewFocus.current) return;
+    // The root picker's dialog is still closing and hands focus over itself.
+    if (document.activeElement?.closest('[role="dialog"]')) return;
     pendingViewFocus.current = false;
     if (document.activeElement === null || document.activeElement === document.body) {
       heading.focus();
@@ -674,6 +680,16 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     setStep('credentials');
   }
 
+  // Back from the token form: a visible picker focuses its own search, and an open view or tab
+  // gets focus on the switcher the form was opened from.
+  function cancelTokenChange(change: TokenChange) {
+    setTokenChange(undefined);
+    setStep(change.returnTo);
+    if (change.returnTo === 'view' || activeTab !== 'explorer') {
+      requestAnimationFrame(() => instanceSwitcher.current?.focus());
+    }
+  }
+
   function saveChangedToken(change: TokenChange, token: string) {
     sessionTokens.save(change.deployment, token);
     setRejectedDeployment(undefined);
@@ -713,6 +729,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     setActiveTab('explorer');
     if (treeRoot) setRootPickerOpen(true);
     return undefined;
+  }
+
+  /** Where focus goes when the root picker's dialog closes: its opener, or the opened view. */
+  function rootPickerFinalFocus() {
+    if (!pendingViewFocus.current) return selectedItemId === undefined;
+    // A view still loading focuses its heading once that shows.
+    if (!viewHeading.current) return false;
+    pendingViewFocus.current = false;
+    return viewHeading.current;
   }
 
   function showRootPicker() {
@@ -952,6 +977,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     onOpen: openRootCollection,
     onPasteUrl: (url: string) => openPastedUrl(url, 'root-picker'),
     onSwitchInstance: () => setInstanceDialogOpen(true),
+    searchInput: pickerSearch,
     loadSchema: loadRelationshipSchema,
   };
 
@@ -1049,6 +1075,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               name={instanceName}
               instanceZuid={instance.instanceZuid}
               deployment={instance.deployment}
+              buttonRef={instanceSwitcher}
               onClick={() => setInstanceDialogOpen(true)}
             />
           ) : null}
@@ -1233,10 +1260,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               rejected={rejectedDeployment === tokenChange.deployment}
               instance={undefined}
               onDeploymentChange={(next) => setTokenChange({ ...tokenChange, deployment: next })}
-              onBack={() => {
-                setTokenChange(undefined);
-                setStep(tokenChange.returnTo);
-              }}
+              onBack={() => cancelTokenChange(tokenChange)}
               onSubmit={(token) => saveChangedToken(tokenChange, token)}
             />
           ) : screen === 'credentials' ? (
@@ -1268,7 +1292,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
             <Card className="mx-auto my-[3vh] h-[min(680px,calc(100vh-220px))] min-h-[440px] w-full max-w-[960px] gap-0 overflow-hidden py-0">
               {/* Short enough that a notice in the corner leaves the Open button visible, and
                   tall enough that the list keeps its room on a short screen. */}
-              <RootPicker key={instanceKey(catalogInstance)} {...rootPickerProps} />
+              <RootPicker key={instanceKey(catalogInstance)} {...rootPickerProps} autoFocus />
             </Card>
           ) : screen === 'picker' ? (
             <Card className="mx-auto my-[6vh] w-full max-w-xl gap-0 overflow-hidden py-0">
@@ -1288,6 +1312,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               </div>
               <InstancePicker
                 className="max-h-[min(560px,65vh)]"
+                searchInput={pickerSearch}
                 autoFocus
                 {...instancePickerProps}
               />
@@ -1457,6 +1482,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       >
         <DialogContent
           aria-labelledby={rootPickerTitle}
+          initialFocus={pickerSearch}
+          finalFocus={rootPickerFinalFocus}
           className="flex h-[min(680px,88vh)] w-[min(960px,calc(100vw-32px))] flex-col gap-0 overflow-hidden p-0"
         >
           <RootPicker {...rootPickerProps} onCancel={() => setRootPickerOpen(false)} />

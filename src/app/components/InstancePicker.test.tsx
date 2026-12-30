@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { instanceReferenceFor } from '../../collection-reference';
 import type { InstanceListEntry, InstanceReference } from '../../domain';
@@ -39,6 +40,7 @@ function renderList({
       current={current}
       onChoose={onChoose}
       onPasteUrl={onPasteUrl}
+      searchInput={createRef()}
     />,
   );
   return screen.getByRole('combobox', {

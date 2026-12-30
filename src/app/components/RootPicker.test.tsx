@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   CollectionCatalogEntry,
@@ -91,6 +92,7 @@ function renderPicker(overrides: Partial<Parameters<typeof RootPicker>[0]> = {})
     onOpen,
     onPasteUrl: vi.fn(() => undefined),
     onSwitchInstance: vi.fn(),
+    searchInput: createRef<HTMLInputElement>(),
     loadSchema,
     ...overrides,
   };
@@ -142,6 +144,13 @@ describe('RootPicker', () => {
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'ArrowUp' });
     expect(onSelect.mock.calls).toEqual([['6-stories']]);
+  });
+
+  it('returns focus to the search field when an option is pressed', () => {
+    const { search } = renderPicker({ selected: '6-authors' });
+    screen.getByRole('checkbox').focus();
+    fireEvent.mouseDown(screen.getByRole('option', { name: /Stories/ }));
+    expect(search).toHaveFocus();
   });
 
   it("previews the highlighted collection's fields in Zesty Manager's terms", async () => {

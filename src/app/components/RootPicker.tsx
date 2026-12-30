@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import type {
   CollectionCatalogEntry,
   CollectionCatalogGroup,
@@ -12,6 +12,7 @@ import { relationshipSchemaQuery, type SchemaLoader } from '../hooks/useSchemaIn
 import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { looksLikeUrl } from '../pasted-url';
+import { keepSearchFocused } from '../picker-list';
 import { PastedUrlHelp, PastedUrlOption, PickerSearch } from './PickerSearch';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
@@ -40,6 +41,9 @@ interface RootPickerProps {
   /** Opens a pasted Zesty URL and returns what is wrong with it, if anything. */
   readonly onPasteUrl: (url: string) => string | undefined;
   readonly onSwitchInstance: () => void;
+  /** Receives the search field, so a dialog around the picker can focus it. */
+  readonly searchInput: RefObject<HTMLInputElement | null>;
+  readonly autoFocus?: boolean;
   /** Present when a view is open behind the picker, to go back to it. */
   readonly onCancel?: () => void;
   readonly loadSchema: SchemaLoader;
@@ -132,6 +136,8 @@ export function RootPicker({
   onOpen,
   onPasteUrl,
   onSwitchInstance,
+  searchInput,
+  autoFocus = false,
   onCancel,
   loadSchema,
 }: RootPickerProps) {
@@ -217,7 +223,8 @@ export function RootPicker({
           onEnter={open}
           onPasteUrl={openUrl}
           problemId={pastingUrl && urlProblem ? `${listId}-problem` : undefined}
-          autoFocus
+          inputRef={searchInput}
+          autoFocus={autoFocus}
         />
         {warning ? (
           <div
@@ -236,7 +243,8 @@ export function RootPicker({
           !pastingUrl && 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]',
         )}
       >
-        <div ref={list} className="min-h-0 overflow-y-auto p-2">
+        {/* Browsers make a scroller a tab stop; the search field already scrolls this one. */}
+        <div ref={list} tabIndex={-1} className="min-h-0 overflow-y-auto p-2 outline-none">
           {!pastingUrl && error ? (
             <div
               className="border-destructive/40 bg-destructive/10 text-destructive m-1 grid gap-2 rounded-md border p-3 text-sm"
@@ -245,7 +253,15 @@ export function RootPicker({
               <p>{error.message}</p>
               <ErrorTechnicalDetails error={error} />
               <div>
-                <Button type="button" variant="outline" onClick={onRetry}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onRetry();
+                    // This button is gone while the catalog loads.
+                    searchInput.current?.focus();
+                  }}
+                >
                   Retry catalog
                 </Button>
               </div>
@@ -268,7 +284,12 @@ export function RootPicker({
                 : 'No collection matches. Paste its Zesty URL to open it.'}
             </p>
           ) : null}
-          <div id={listId} role="listbox" aria-labelledby={titleId}>
+          <div
+            id={listId}
+            role="listbox"
+            aria-labelledby={titleId}
+            onMouseDown={keepSearchFocused(searchInput)}
+          >
             {pastingUrl ? (
               <PastedUrlOption id={optionId(0)} url={search} onChoose={() => openUrl(search)} />
             ) : (
