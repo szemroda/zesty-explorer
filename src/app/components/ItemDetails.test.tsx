@@ -130,6 +130,7 @@ describe('ItemDetails', () => {
     const terms = () => screen.getAllByRole('term').map((term) => term.textContent);
     expect(terms().slice(0, 3)).toEqual(['Titletitle', 'Written byauthor', 'legacy']);
     expect(screen.getByText('7-ada').parentElement).toHaveTextContent('Ada 7-ada');
+    expect(screen.getByRole('button', { name: 'Copy Written by ZUID' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
     expect(terms()[0]).toBe('Written byauthor');

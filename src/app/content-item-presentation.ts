@@ -264,12 +264,21 @@ export function cellText(
   return answer === undefined ? undefined : answer ? 'Yes' : 'No';
 }
 
+export function isHtml(value: unknown): value is string {
+  return typeof value === 'string' && /<\/?[a-z][^>]*>/i.test(value);
+}
+
 /** How a collection's fields read outside its table: their labels, order, and shown values. */
 export interface ItemFieldPresentation {
   /** Undefined for a field the schema lacks, e.g. one that only old versions hold. */
   readonly label: (name: string) => string | undefined;
   /** The text a table cell shows when it differs from the stored value, from cellText. */
   readonly text: (name: string, value: unknown) => string | undefined;
+  /**
+   * Names what copying a stored value gives: the field, and the form of the value when the table
+   * shows it otherwise, e.g. "Tags ZUIDs", "Featured as 0", or "Body as HTML".
+   */
+  readonly copyName: (name: string, value: unknown) => string;
   /** Sorts by field as the table does: the item's name, the schema's order, then unknown fields. */
   readonly inOrder: <Value>(values: readonly Value[], nameOf: (value: Value) => string) => Value[];
 }
@@ -286,11 +295,20 @@ export function itemFieldPresentation(
   const columns = new Map(fields.map((field) => [field.name, fieldColumn(field)]));
   const positions = new Map(fields.map((field, index) => [field.name, index]));
   const position = (name: string) => positions.get(name) ?? fields.length;
+  const text = (name: string, value: unknown) => {
+    const column = columns.get(name);
+    return column && cellText(column, value, loadedItems);
+  };
   return {
     label: (name) => columns.get(name)?.label,
-    text: (name, value) => {
+    text,
+    copyName: (name, value) => {
       const column = columns.get(name);
-      return column && cellText(column, value, loadedItems);
+      const label = column?.label ?? name;
+      if (isHtml(value)) return `${label} as HTML`;
+      if (text(name, value) === undefined) return label;
+      if (!column?.relationship) return `${label} as ${String(value)}`;
+      return `${label} ${relatedItemIds(String(value)).length === 1 ? 'ZUID' : 'ZUIDs'}`;
     },
     inOrder: (values, nameOf) =>
       values.toSorted((left, right) => position(nameOf(left)) - position(nameOf(right))),

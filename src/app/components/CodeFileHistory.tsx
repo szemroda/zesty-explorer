@@ -1,6 +1,6 @@
 // Code history: previews and compares saved versions of a code file, laid out like item history.
 import { ExternalLink, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeFileZuid, InstanceReference } from '../../domain';
 import type { CodeFileApi, ItemVersionApi } from '../../zesty-api';
 import {
@@ -116,12 +116,15 @@ export function CodeFileHistory({
     () => (selected ? versionSource(file.fileName, selected.code, context) : undefined),
     [context, file.fileName, selected],
   );
+  const shownText = useCallback(
+    (option: CodeVersionOption) =>
+      presentation === 'saved' ? option.code : formattedText(file.fileName, option.code),
+    [file.fileName, presentation],
+  );
   const rows = useMemo(() => {
     if (!pair) return undefined;
-    const text = (option: CodeVersionOption) =>
-      presentation === 'saved' ? option.code : formattedText(file.fileName, option.code);
-    return diffTextSideBySide(text(pair.before), text(pair.after));
-  }, [file.fileName, pair, presentation]);
+    return diffTextSideBySide(shownText(pair.before), shownText(pair.after));
+  }, [pair, shownText]);
   const content =
     mode === 'view' ? (
       selectedSource ? (
@@ -302,6 +305,17 @@ export function CodeFileHistory({
                       <TabsTrigger value="formatted">Formatted</TabsTrigger>
                       <TabsTrigger value="saved">As saved</TabsTrigger>
                     </TabsList>
+                  }
+                  action={
+                    mode === 'view' ? (
+                      <CopyButton
+                        variant="outline"
+                        size="sm"
+                        text={shownText(selected)}
+                        name={`Source of version ${selected.number}`}
+                        label="Copy source"
+                      />
+                    ) : undefined
                   }
                 />
                 <HistoryPaneBody mode={mode} presentation={presentation} pair={pair}>

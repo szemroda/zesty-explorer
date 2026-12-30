@@ -14,6 +14,8 @@ interface CopyButtonProps extends Omit<ComponentProps<typeof Button>, 'onClick' 
   /** What the button does, e.g. "Copy title": its text, or the tooltip of an icon-only button. */
   readonly label: string;
   readonly iconOnly?: boolean;
+  /** Shown beside the icon of an icon-only button, e.g. "v3" to tell two of them apart. */
+  readonly mark?: string | undefined;
 }
 
 /** Copies `text` and confirms it in place, so no notice covers what is copied next. */
@@ -22,6 +24,7 @@ export function CopyButton({
   name,
   label,
   iconOnly = false,
+  mark,
   className,
   ...props
 }: CopyButtonProps) {
@@ -51,7 +54,7 @@ export function CopyButton({
     <>
       {iconOnly ? (
         <TooltipTrigger text={label} aria-label={label} render={<Button {...button} />}>
-          {icon}
+          {icon} {mark}
         </TooltipTrigger>
       ) : (
         <Button {...button}>

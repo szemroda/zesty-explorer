@@ -4,6 +4,7 @@ import type { CollectionSchema, ContentItem, ContentItemReference } from '../../
 import type { ItemVersionApi } from '../../zesty-api';
 import {
   itemDisplayLabel,
+  isHtml,
   itemFieldPresentation,
   managerItemUrl,
   type ItemFieldPresentation,
@@ -22,7 +23,7 @@ import {
   searchVersionOptions,
 } from '../item-version-preview';
 import { CopyButton } from './CopyButton';
-import { FieldName, ShownFieldValue } from './ItemField';
+import { CopyFieldValue, FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
   HistoryPaneBody,
@@ -68,12 +69,6 @@ function isDetailFormat(value: unknown): value is 'fields' | 'raw' {
   return value === 'fields' || value === 'raw';
 }
 
-const htmlTag = /<\/?[a-z][^>]*>/i;
-
-function isHtml(value: unknown): boolean {
-  return typeof value === 'string' && htmlTag.test(value);
-}
-
 /**
  * One value as it reads best: HTML formatted like the table's rich text preview, text with its
  * line breaks, structures as indented JSON, and empty values named. `shown` replaces a value the
@@ -92,7 +87,7 @@ function FieldValue({
   }
   if (value === '') return <span className="text-muted-foreground italic">empty text</span>;
   if (typeof value === 'string') {
-    const body = htmlTag.test(value) ? parseRichText(value) : undefined;
+    const body = isHtml(value) ? parseRichText(value) : undefined;
     if (body) {
       return (
         <div className={cn(richTextBlockClassName, 'text-xs leading-5')}>
@@ -131,14 +126,10 @@ function ValuesList({
           <dd className="m-0 min-w-0 text-xs leading-5 text-foreground [overflow-wrap:anywhere]">
             <FieldValue value={value} shown={fields?.text(name, value)} />
           </dd>
-          <CopyButton
-            iconOnly
-            variant="ghost"
-            size="icon-xs"
+          <CopyFieldValue
             className="absolute top-2.5 right-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
-            text={formatted(value)}
-            name={fields?.label(name) ?? name}
-            label={`Copy ${fields?.label(name) ?? name}${isHtml(value) ? ' as HTML' : ''}`}
+            copyName={fields?.copyName(name, value) ?? name}
+            value={value}
           />
         </div>
       ))}

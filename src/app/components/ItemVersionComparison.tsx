@@ -18,7 +18,7 @@ import {
 import type { ItemFieldPresentation } from '../content-item-presentation';
 import type { SavedVersionOption } from '../item-version-preview';
 import { cn } from '../lib/utils';
-import { FieldName, ShownFieldValue } from './ItemField';
+import { CopyFieldValue, FieldName, ShownFieldValue } from './ItemField';
 
 type Side = 'before' | 'after';
 
@@ -340,29 +340,46 @@ function ChangedValueRow({
   const [first] = value.changes;
   const wholeValue = value.changes.length === 1 && first?.path.length === 0 ? first : undefined;
   return (
-    <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-4 px-3 py-3">
+    <div className="group relative grid grid-cols-[150px_minmax(0,1fr)] gap-4 px-3 py-3">
       <dt className="min-w-0 text-xs leading-5 [overflow-wrap:anywhere]">
         <FieldName name={value.name} label={fields?.label(value.name)} />
         {wholeValue ? <KindTag kind={wholeValue.kind} /> : null}
       </dt>
-      <dd className="m-0 min-w-0 space-y-3 text-xs leading-5 text-foreground">
-        {value.changes.map((change) => {
-          return (
-            <div key={JSON.stringify(change.path)}>
-              {wholeValue ? null : (
-                <div className="mb-1 font-mono text-[11px] text-muted-foreground">
-                  {formatPath(value.name, change.path)}
-                  <KindTag kind={change.kind} />
-                </div>
-              )}
-              <ChangeValues
-                change={change}
-                pair={pair}
-                shownText={wholeValue && fields && ((stored) => fields.text(value.name, stored))}
+      <dd className="m-0 min-w-0 text-xs leading-5 text-foreground">
+        <div className="space-y-3">
+          {value.changes.map((change) => {
+            return (
+              <div key={JSON.stringify(change.path)}>
+                {wholeValue ? null : (
+                  <div className="mb-1 font-mono text-[11px] text-muted-foreground">
+                    {formatPath(value.name, change.path)}
+                    <KindTag kind={change.kind} />
+                  </div>
+                )}
+                <ChangeValues
+                  change={change}
+                  pair={pair}
+                  shownText={wholeValue && fields && ((stored) => fields.text(value.name, stored))}
+                />
+              </div>
+            );
+          })}
+        </div>
+        {/* On the row's upper edge, over the divider rather than the values. */}
+        <div className="pointer-events-none absolute -top-3 right-3 flex rounded-md border border-border bg-popover opacity-0 shadow-md transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+          {(['before', 'after'] as const).map((side) => {
+            const values = pair[side].item[fields ? 'fields' : 'metadata'];
+            const stored = values[value.name];
+            return value.name in values ? (
+              <CopyFieldValue
+                key={side}
+                copyName={fields?.copyName(value.name, stored) ?? value.name}
+                value={stored}
+                version={pair[side].number}
               />
-            </div>
-          );
-        })}
+            ) : null;
+          })}
+        </div>
       </dd>
     </div>
   );
