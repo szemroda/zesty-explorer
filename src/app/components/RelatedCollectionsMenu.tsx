@@ -124,10 +124,11 @@ export function RelatedCollectionsMenu({
             size="sm"
             className={cn(
               'text-muted-foreground h-6 shrink-0 gap-0.5 px-1.5 text-xs tabular-nums',
-              // Below the root it appears on hover, so long node names keep their width.
+              // Below the root it appears on hover or focus and takes no room before, so long node
+              // names keep their width.
               node.id !== root.id &&
                 !keepVisible &&
-                'hidden group-focus-within:inline-flex group-hover:inline-flex data-popup-open:inline-flex pointer-coarse:inline-flex',
+                'not-group-hover:not-group-focus-within:not-data-popup-open:not-pointer-coarse:absolute not-group-hover:not-group-focus-within:not-data-popup-open:not-pointer-coarse:opacity-0',
             )}
             aria-label={`Add related collections to ${node.name}`}
           />
