@@ -24,10 +24,13 @@ function rowsOf(table: HTMLTableElement): HTMLTableRowElement[] {
   return [...table.rows].filter((row) => row.dataset.gridRow !== undefined);
 }
 
-/** What the arrow keys stop at in a cell: each of its controls, or the cell itself. */
+/**
+ * What the arrow keys stop at in a cell: each of its controls, or the cell itself. The header over
+ * the row actions has nothing to show or do, so they pass it.
+ */
 function stopsIn(cell: HTMLTableCellElement): HTMLElement[] {
   const controls = [...cell.querySelectorAll<HTMLElement>(controlSelector)];
-  return controls.length > 0 ? controls : [cell];
+  return controls.length > 0 || cell.tagName === 'TH' ? controls : [cell];
 }
 
 /** The stop holding `target`, unless it belongs to a nested table or an expanded row. */
@@ -74,28 +77,35 @@ function acrossRows(event: KeyboardEvent, index: number, last: number): number |
 /**
  * Makes a table one tab stop that arrow keys move within, over cells and the controls in them.
  * Controls render with `tabIndex={-1}`; the current stop is the one that Tab returns to. `reveal`
- * scrolls a cell the keyboard reached clear of whatever sticks over the table.
+ * scrolls a cell the keyboard reached, maybe from another row, clear of whatever sticks over the
+ * table.
  */
 export function useGridNavigation(
   scroller: RefObject<HTMLElement | null>,
-  reveal: (cell: HTMLTableCellElement) => void,
+  reveal: (cell: HTMLTableCellElement, changedRow: boolean) => void,
 ) {
   const current = useRef<Stop>(undefined);
   // The place in the cell that Up and Down return to after passing a cell with fewer controls.
   const control = useRef(0);
+  const hasFocus = useRef(false);
 
-  // Sorting, paging, filters, and loading statuses can take the current stop away.
+  // Sorting, paging, filters, and loading statuses can take the current stop away, or add a control
+  // to the cell that was one.
   useEffect(() => {
     const table = scroller.current?.firstElementChild;
     if (!(table instanceof HTMLTableElement)) return;
     const keepStop = () => {
-      const lost = current.current;
-      if (lost?.element.isConnected) return;
-      // The cell stays when only the control in it went, such as a Retry button.
-      const next = lost?.cell.isConnected
-        ? stopAt(table, stopsIn(lost.cell)[0] ?? null)
-        : firstStop(table);
-      if (next) setCurrent(current, next);
+      const last = current.current;
+      const stops = last?.cell.isConnected ? stopsIn(last.cell) : [];
+      if (last && stops.includes(last.element)) return;
+      const next = stopAt(table, stops[0] ?? null) ?? firstStop(table);
+      if (!next) return;
+      setCurrent(current, next);
+      const { activeElement } = document;
+      // The browser drops focus to the page when the element that had it goes.
+      if (hasFocus.current && (activeElement === last?.cell || activeElement === document.body)) {
+        next.element.focus({ preventScroll: true });
+      }
     };
     keepStop();
     const changes = new MutationObserver(keepStop);
@@ -106,20 +116,25 @@ export function useGridNavigation(
   const focusStop = (table: HTMLTableElement, element: HTMLElement | undefined) => {
     const stop = element && stopAt(table, element);
     if (!stop) return;
+    const changedRow = current.current?.row !== stop.row;
     setCurrent(current, stop);
     stop.element.focus({ preventScroll: true });
-    reveal(stop.cell);
+    reveal(stop.cell, changedRow);
   };
 
   return {
     onFocus: (event: FocusEvent<HTMLTableElement>) => {
       const stop = stopAt(event.currentTarget, event.target);
       if (!stop) return;
+      hasFocus.current = true;
       if (current.current?.element !== stop.element) {
         control.current = stopsIn(stop.cell).indexOf(stop.element);
         setCurrent(current, stop);
       }
-      if (stop.element.matches(':focus-visible')) reveal(stop.cell);
+      if (stop.element.matches(':focus-visible')) reveal(stop.cell, false);
+    },
+    onBlur: ({ target }: FocusEvent<HTMLTableElement>) => {
+      if (target.isConnected) hasFocus.current = false;
     },
     // Clicking plain text focuses the table; the arrow keys then start from the clicked cell.
     onMouseDown: (event: MouseEvent<HTMLTableElement>) => {
@@ -169,10 +184,13 @@ export function useGridNavigation(
       const nextRow = acrossRows(event, rows.indexOf(stop.row), rows.length - 1);
       if (nextRow === undefined) return;
       event.preventDefault();
-      const cell = rows[nextRow]?.cells[stop.cell.cellIndex];
-      if (!cell) return;
-      const stops = stopsIn(cell);
-      focusStop(table, stops[Math.min(control.current, stops.length - 1)]);
+      const cells = [...(rows[nextRow]?.cells ?? [])];
+      const cell = cells[stop.cell.cellIndex];
+      const stops = cell ? stopsIn(cell) : [];
+      focusStop(
+        table,
+        stops[Math.min(control.current, stops.length - 1)] ?? cells.flatMap(stopsIn)[0],
+      );
     },
   };
 }

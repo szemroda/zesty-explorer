@@ -4,7 +4,7 @@ import {
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type {
   CollectionNode,
   CollectionNodeId,
@@ -227,6 +227,23 @@ function stateFor(
 }
 
 export function NestedTable(props: NestedTableProps) {
+  // Holds focus from Retry on, while the message with the button gives way to the loaded table.
+  const frame = useRef<HTMLDivElement>(null);
+  const { onRetry } = props;
+  return (
+    <div ref={frame} tabIndex={-1} className="min-w-0 rounded-lg">
+      <NestedTableContent
+        {...props}
+        onRetry={() => {
+          frame.current?.focus({ preventScroll: true });
+          onRetry();
+        }}
+      />
+    </div>
+  );
+}
+
+function NestedTableContent(props: NestedTableProps) {
   const {
     node,
     parentNode,

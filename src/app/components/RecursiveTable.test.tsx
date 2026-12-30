@@ -344,6 +344,9 @@ describe('recursive collection tables', () => {
     press('ArrowDown');
     expect(document.activeElement).toHaveAccessibleName('Open details for Parent 1');
     expect(inTabOrder(rootGrid!)).toEqual([document.activeElement]);
+    // Nothing to stop at in the header over the row actions.
+    press('PageUp');
+    expect(document.activeElement).toHaveAccessibleName(/^Title/);
 
     within(nested)
       .getByRole('button', { name: /^Title/ })
@@ -591,7 +594,7 @@ describe('recursive collection tables', () => {
         issues: [{ path: '$.data', expected: 'array', received: 'object' }],
       },
     };
-    render(
+    const { rerender } = render(
       rootTable({
         loadedView: viewOf([root, rootSchema, generated.parents], [child, failure, failure]),
       }),
@@ -604,6 +607,12 @@ describe('recursive collection tables', () => {
     const technicalDetails = screen.getByLabelText('Technical error details');
     expect(technicalDetails).toHaveTextContent('Loading collection schema');
     expect(technicalDetails).toHaveTextContent('$.data');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    rerender(rootTable());
+    const nested = screen.getByRole('region', { name: 'Children related items' });
+    expect(document.activeElement).toContainElement(nested);
+    expect(rootRegion()).toContainElement(document.activeElement as HTMLElement);
   });
 
   it('shows the name first and the ZUID last in root and nested tables, and lets the user hide it', async () => {

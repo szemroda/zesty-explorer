@@ -9,14 +9,38 @@ function isOnScreen(element: Element | null): boolean {
   return top >= 0 && bottom <= window.innerHeight;
 }
 
+/** Scrolls back to a table whose first rows are above the `line` its header sticks at. */
+function scrollToStart(table: HTMLTableElement, line: number) {
+  const above = table.getBoundingClientRect().top - line;
+  if (above < 0) window.scrollBy({ top: above, behavior: 'instant' });
+}
+
+/** Whether an expanded row sticks over the table's header. */
+function isHeaderCovered(table: HTMLTableElement, head: HTMLTableSectionElement): boolean {
+  const { top, bottom } = head.getBoundingClientRect();
+  return [...table.querySelectorAll(':scope > tbody > .sticky-to-window')].some((row) => {
+    const rect = row.getBoundingClientRect();
+    return rect.top < bottom && rect.bottom > top;
+  });
+}
+
 /**
  * Scrolls a cell the keyboard reached clear of the pinned columns, of the window's sticky footer,
- * and of the table's header stuck at `line`.
+ * and of the table's header stuck at `line`. Moving to the header from another row
+ * (`changedRow`) leads to the start of the table.
  */
-function revealCell(scroller: HTMLElement, cell: HTMLTableCellElement, line: number) {
-  const head = cell.closest('table')?.tHead;
+function revealCell(
+  scroller: HTMLElement,
+  cell: HTMLTableCellElement,
+  line: number,
+  changedRow: boolean,
+) {
+  const table = cell.closest('table');
+  const head = table?.tHead;
   const rect = cell.getBoundingClientRect();
-  if (!head?.contains(cell)) {
+  if (table && head?.contains(cell)) {
+    if (changedRow || isHeaderCovered(table, head)) scrollToStart(table, line);
+  } else {
     // An expanded row sticks over the header, so it needs no room below it.
     const top = cell.closest('.sticky-to-window')
       ? line
@@ -56,8 +80,7 @@ export function useReadingPlace(scroller: RefObject<HTMLElement | null>, dock: S
    */
   const startAtTop = useCallback((sorted: boolean) => {
     afterRender.current = (table, line) => {
-      const above = table.getBoundingClientRect().top - line;
-      if (above < 0) window.scrollBy({ top: above, behavior: 'instant' });
+      scrollToStart(table, line);
       // The header menu is closing; its button stays put, ready to reverse the sort.
       const sortedHeader = sorted
         ? table.querySelector<HTMLElement>(':scope > thead [aria-sort] button')
@@ -77,8 +100,9 @@ export function useReadingPlace(scroller: RefObject<HTMLElement | null>, dock: S
     };
   }, []);
 
-  const reveal = (cell: HTMLTableCellElement) => {
-    if (scroller.current) revealCell(scroller.current, cell, dock.headerLine(scroller.current));
+  const reveal = (cell: HTMLTableCellElement, changedRow: boolean) => {
+    const element = scroller.current;
+    if (element) revealCell(element, cell, dock.headerLine(element), changedRow);
   };
 
   return { startAtTop, keepRow, reveal };
