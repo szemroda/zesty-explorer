@@ -1,7 +1,11 @@
-import { Link2, Search } from 'lucide-react';
+import { Link2, Search, X } from 'lucide-react';
 import type { KeyboardEvent, RefObject } from 'react';
+import type { PickerList } from '../hooks/usePickerList';
 import { looksLikeUrl } from '../pasted-url';
+import { splitByTerms } from '../picker-list';
+import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { cn } from '../lib/utils';
 
 interface PickerSearchProps {
   /** Names the field for assistive technology and doubles as its placeholder. */
@@ -11,7 +15,8 @@ interface PickerSearchProps {
   /** The listbox the arrow keys move through. */
   readonly listId: string;
   readonly activeOptionId: string | undefined;
-  readonly onMove: (offset: 1 | -1) => void;
+  readonly list: PickerList;
+  readonly onMove: (offset: number) => void;
   readonly onEnter: () => void;
   /** Called when the browser pastes a URL, so a paste opens it without pressing Enter. */
   readonly onPasteUrl: (url: string) => void;
@@ -23,7 +28,9 @@ interface PickerSearchProps {
 
 /**
  * The search field above a picker list. It owns the list's keyboard: arrows move the active
- * option and Enter chooses it, while focus stays in the field (the ARIA combobox pattern).
+ * option and Enter chooses it, while focus stays in the field (the ARIA combobox pattern). Enter
+ * first reveals an option scrolled out of sight, and Escape clears the search before it closes a
+ * dialog around the picker.
  */
 export function PickerSearch({
   label,
@@ -31,6 +38,7 @@ export function PickerSearch({
   onChange,
   listId,
   activeOptionId,
+  list,
   onMove,
   onEnter,
   onPasteUrl,
@@ -39,15 +47,25 @@ export function PickerSearch({
   autoFocus = false,
 }: PickerSearchProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    // Keys that end or steer an IME composition belong to it.
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      if (!value) return;
       event.preventDefault();
-      onMove(event.key === 'ArrowDown' ? 1 : -1);
+      event.stopPropagation();
+      onChange('');
       return;
     }
-    // Enter that ends an IME composition commits text; it does not choose.
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!list.revealActive()) onEnter();
+      return;
+    }
+    const down = event.key === 'ArrowDown' || event.key === 'PageDown';
+    if (!down && event.key !== 'ArrowUp' && event.key !== 'PageUp') return;
     event.preventDefault();
-    onEnter();
+    const distance = event.key.startsWith('Page') ? list.pageSize() : 1;
+    onMove(down ? distance : -distance);
   };
 
   return (
@@ -72,7 +90,7 @@ export function PickerSearch({
         autoFocus={autoFocus}
         value={value}
         placeholder={label}
-        className="h-10 pl-9"
+        className="h-10 pr-10 pl-9"
         onChange={(event) => {
           const next = event.target.value;
           onChange(next);
@@ -85,6 +103,61 @@ export function PickerSearch({
         }}
         onKeyDown={onKeyDown}
       />
+      {value ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Clear search"
+          className="absolute top-1/2 right-1.5 -translate-y-1/2"
+          onClick={() => {
+            onChange('');
+            inputRef.current?.focus();
+          }}
+        >
+          <X size={14} aria-hidden="true" />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Text of an option with the searched words marked. */
+export function MatchedText({
+  text,
+  terms,
+}: {
+  readonly text: string;
+  readonly terms: readonly string[];
+}) {
+  return splitByTerms(text, terms).map((part, index) =>
+    index % 2 === 0 ? (
+      part
+    ) : (
+      <mark key={index} className="text-primary bg-transparent">
+        {part}
+      </mark>
+    ),
+  );
+}
+
+/** Rows that hold the place of a picker's options while they load. */
+export function PickerSkeleton({
+  label,
+  rowClassName,
+}: {
+  readonly label: string;
+  /** The height of the picker's own rows, so nothing moves once they load. */
+  readonly rowClassName: string;
+}) {
+  return (
+    <div role="status" aria-label={label}>
+      {['w-40', 'w-28', 'w-48', 'w-32', 'w-44', 'w-24'].map((width) => (
+        <div key={width} className={cn('grid content-center gap-2 px-3', rowClassName)}>
+          <div className={cn('bg-muted h-3 animate-pulse rounded', width)} />
+          <div className="bg-muted/60 h-2.5 w-52 animate-pulse rounded" />
+        </div>
+      ))}
     </div>
   );
 }

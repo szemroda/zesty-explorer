@@ -69,7 +69,7 @@ export function InstanceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         initialFocus={searchInput}
-        className="flex max-h-[min(640px,85vh)] w-[min(600px,calc(100vw-32px))] flex-col gap-0 overflow-hidden p-0"
+        className="flex h-[min(640px,85vh)] w-[min(600px,calc(100vw-32px))] flex-col gap-0 overflow-hidden p-0"
       >
         <div className="px-4 pt-4 pr-12 pb-3">
           <DialogTitle className="text-base font-semibold">Switch instance</DialogTitle>
@@ -86,7 +86,7 @@ export function InstanceDialog({
             </button>
           </DialogDescription>
         </div>
-        <InstancePicker {...list} searchInput={searchInput} />
+        <InstancePicker {...list} searchInput={searchInput} className="flex-1" />
       </DialogContent>
     </Dialog>
   );

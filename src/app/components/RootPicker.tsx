@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ExternalLink, LoaderCircle } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import type {
   CollectionCatalogEntry,
@@ -8,12 +8,19 @@ import type {
   ExplorerError,
   ModelZuid,
 } from '../../domain';
+import { usePickerList } from '../hooks/usePickerList';
 import { relationshipSchemaQuery, type SchemaLoader } from '../hooks/useSchemaIndex';
 import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { looksLikeUrl } from '../pasted-url';
-import { keepSearchFocused } from '../picker-list';
-import { PastedUrlHelp, PastedUrlOption, PickerSearch } from './PickerSearch';
+import { keepSearchFocused, matchesTerms, searchTerms } from '../picker-list';
+import {
+  MatchedText,
+  PastedUrlHelp,
+  PastedUrlOption,
+  PickerSearch,
+  PickerSkeleton,
+} from './PickerSearch';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 
@@ -142,32 +149,24 @@ export function RootPicker({
   loadSchema,
 }: RootPickerProps) {
   const listId = useId();
-  const list = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const [urlProblem, setUrlProblem] = useState<string>();
   const pastingUrl = looksLikeUrl(search);
-  const needle = search.trim().toLocaleLowerCase();
+  const terms = pastingUrl ? [] : searchTerms(search);
   const visible = pastingUrl
     ? []
     : bySection(collections).filter((entry) =>
-        [entry.label, entry.name, entry.type, entry.reference.modelZuid]
-          .join(' ')
-          .toLocaleLowerCase()
-          .includes(needle),
+        matchesTerms(terms, [entry.label, entry.name, entry.type, entry.reference.modelZuid]),
       );
   // A search that hides the chosen collection moves the choice to the first match.
   const highlighted = visible.find((entry) => entry.reference.modelZuid === selected) ?? visible[0];
   const activeIndex = highlighted ? visible.indexOf(highlighted) : -1;
-  const previewed = useSettled(highlighted, 150);
+  const settled = useSettled(highlighted?.reference.modelZuid, 150);
   const keepsTree = highlighted?.reference.modelZuid === openRoot && rootHasChildren;
   const optionId = (index: number) => `${listId}-option-${index}`;
 
-  useEffect(() => {
-    // jsdom has no scrollIntoView.
-    list.current
-      ?.querySelector(`[data-index="${activeIndex}"]`)
-      ?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeIndex]);
+  const list = usePickerList(scroller, optionId(activeIndex), `${search}:${collections.length}`);
 
   const openUrl = (url: string) => {
     const problem = onPasteUrl(url);
@@ -216,9 +215,10 @@ export function RootPicker({
           activeOptionId={
             pastingUrl ? optionId(0) : activeIndex >= 0 ? optionId(activeIndex) : undefined
           }
+          list={list}
           onMove={(offset) => {
-            const next = visible[activeIndex + offset];
-            if (next) onSelect(next.reference.modelZuid);
+            const next = visible[Math.min(Math.max(activeIndex + offset, 0), visible.length - 1)];
+            if (next && next !== highlighted) onSelect(next.reference.modelZuid);
           }}
           onEnter={open}
           onPasteUrl={openUrl}
@@ -244,13 +244,14 @@ export function RootPicker({
         )}
       >
         {/* Browsers make a scroller a tab stop; the search field already scrolls this one. */}
-        <div ref={list} tabIndex={-1} className="min-h-0 overflow-y-auto p-2 outline-none">
+        <div ref={scroller} tabIndex={-1} className="min-h-0 overflow-y-auto p-2 outline-none">
           {!pastingUrl && error ? (
             <div
               className="border-destructive/40 bg-destructive/10 text-destructive m-1 grid gap-2 rounded-md border p-3 text-sm"
               role="alert"
             >
               <p>{error.message}</p>
+              <p>Retry, or paste a collection URL above.</p>
               <ErrorTechnicalDetails error={error} />
               <div>
                 <Button
@@ -268,14 +269,7 @@ export function RootPicker({
             </div>
           ) : null}
           {!pastingUrl && loading ? (
-            <p
-              className="text-muted-foreground flex items-center gap-2 px-3 py-4 text-sm"
-              role="status"
-              aria-label="Loading collection catalog"
-            >
-              <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
-              Loading collections…
-            </p>
+            <PickerSkeleton label="Loading collection catalog" rowClassName="h-12" />
           ) : null}
           {!pastingUrl && !loading && !error && visible.length === 0 ? (
             <p className="text-muted-foreground px-3 py-4 text-sm" role="status">
@@ -314,7 +308,6 @@ export function RootPicker({
                         <div
                           key={entry.reference.modelZuid}
                           id={optionId(index)}
-                          data-index={index}
                           role="option"
                           aria-selected={entry === highlighted}
                           tabIndex={-1}
@@ -332,11 +325,14 @@ export function RootPicker({
                                 entry === highlighted && 'font-medium',
                               )}
                             >
-                              {entry.label}
+                              <MatchedText text={entry.label} terms={terms} />
                             </span>
                             {/* Tells apart collections that share a label. */}
                             <span className="text-muted-foreground block truncate text-xs">
-                              {entry.name} · {entry.reference.modelZuid}
+                              <MatchedText
+                                text={`${entry.name} · ${entry.reference.modelZuid}`}
+                                terms={terms}
+                              />
                             </span>
                           </span>
                           {entry.reference.modelZuid === openRoot ? (
@@ -365,14 +361,15 @@ export function RootPicker({
           className="border-border bg-muted/30 min-h-0 overflow-y-auto border-t p-5 md:border-t-0 md:border-l"
           hidden={pastingUrl}
         >
-          {previewed ? (
+          {highlighted ? (
             <CollectionPreview
-              key={previewed.reference.modelZuid}
-              entry={previewed}
+              key={highlighted.reference.modelZuid}
+              entry={highlighted}
+              loadFields={settled === highlighted.reference.modelZuid}
               collections={collections}
               loadSchema={loadSchema}
             />
-          ) : (
+          ) : loading || error ? null : (
             <p className="text-muted-foreground text-sm">Choose a collection to see its fields.</p>
           )}
         </div>
@@ -406,8 +403,15 @@ export function RootPicker({
               Cancel
             </Button>
           ) : null}
-          <Button type="button" disabled={pastingUrl ? false : !highlighted} onClick={open}>
-            {pastingUrl ? 'Open URL' : `Open ${highlighted?.label ?? 'collection'}`}
+          <Button
+            type="button"
+            className="max-w-80"
+            disabled={pastingUrl ? false : !highlighted}
+            onClick={open}
+          >
+            <span className="truncate">
+              {pastingUrl ? 'Open URL' : `Open ${highlighted?.label ?? 'collection'}`}
+            </span>
           </Button>
         </div>
       </div>
@@ -429,14 +433,20 @@ function fieldType(field: CollectionField, collections: readonly CollectionCatal
 
 function CollectionPreview({
   entry,
+  loadFields,
   collections,
   loadSchema,
 }: {
   readonly entry: CollectionCatalogEntry;
+  /** False while the choice still moves; fields loaded before show anyway. */
+  readonly loadFields: boolean;
   readonly collections: readonly CollectionCatalogEntry[];
   readonly loadSchema: SchemaLoader;
 }) {
-  const schema = useQuery(relationshipSchemaQuery(entry.reference, loadSchema, 'dialog'));
+  const schema = useQuery({
+    ...relationshipSchemaQuery(entry.reference, loadSchema, 'dialog'),
+    enabled: loadFields,
+  });
   const type = modelTypes[entry.type.trim().toLowerCase()];
   // Collections outside content and blocks have no Manager page.
   const managerUrl =

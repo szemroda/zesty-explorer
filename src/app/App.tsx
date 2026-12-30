@@ -1366,7 +1366,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 </p>
               </div>
               <InstancePicker
-                className="max-h-[min(560px,65vh)]"
+                className="h-[min(560px,65vh)]"
                 searchInput={pickerSearch}
                 autoFocus
                 {...instancePickerProps}

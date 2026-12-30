@@ -60,8 +60,8 @@ describe('InstancePicker', () => {
       'Zulu8-zulu123',
       '8-unnamed8-unnamed',
     ]);
-    fireEvent.change(search, { target: { value: 'ACME' } });
-    expect(optionTexts()).toEqual(['Acme Corp8-acme001', 'Acme Corp8-acme123']);
+    fireEvent.change(search, { target: { value: '001 ACME' } });
+    expect(optionTexts()).toEqual(['Acme Corp8-acme001']);
     fireEvent.change(search, { target: { value: '8-unnamed' } });
     fireEvent.click(screen.getByRole('option', { name: /8-unnamed/ }));
     expect(onChoose).toHaveBeenCalledWith(entries[0]!.reference);
@@ -75,6 +75,17 @@ describe('InstancePicker', () => {
     expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Zulu');
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(onChoose.mock.calls[0]?.[0]).toMatchObject({ instanceZuid: '8-zulu123' });
+  });
+
+  it('starts on the open instance, on the first match while searching, and Escape clears the search', () => {
+    const search = renderList({ current: instanceReferenceFor('8-zulu123', 'production') });
+    const active = () => screen.getByRole('option', { selected: true });
+    expect(active()).toHaveTextContent('Zulu');
+    fireEvent.change(search, { target: { value: '8-' } });
+    expect(active()).toHaveTextContent('8-acme001');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveValue('');
+    expect(active()).toHaveTextContent('Zulu');
   });
 
   it('places the open unlisted instance first and keeps its collection suggestion', () => {
