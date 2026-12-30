@@ -1,5 +1,5 @@
 import { Copy, ExternalLink, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import type { ContentItem, ContentItemReference } from '../../domain';
 import type { ItemVersionApi } from '../../zesty-api';
 import { itemDisplayLabel, managerItemUrl } from '../content-item-presentation';
@@ -43,7 +43,7 @@ interface ItemDetailsProps {
   readonly item: ContentItem | undefined;
   readonly onClose: () => void;
   readonly onAuthenticationFailure: () => void;
-  readonly finalFocus: RefObject<HTMLElement | null>;
+  readonly finalFocus: ComponentProps<typeof DialogContent>['finalFocus'];
 }
 
 function formatted(value: unknown): string {

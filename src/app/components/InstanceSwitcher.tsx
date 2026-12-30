@@ -70,6 +70,7 @@ export function InstanceDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        data-over-notices
         initialFocus={searchInput}
         finalFocus={finalFocus}
         className="flex h-[min(640px,85vh)] w-[min(600px,calc(100vw-32px))] flex-col gap-0 overflow-hidden p-0"

@@ -19,7 +19,7 @@ interface PickerSearchProps {
   readonly list: PickerList;
   readonly onMove: (offset: number) => void;
   readonly onEnter: () => void;
-  /** Called when the browser pastes a URL, so a paste opens it without pressing Enter. */
+  /** Called when a URL is pasted, so a paste opens it without pressing Enter. */
   readonly onPasteUrl: (url: string) => void;
   /** The element that says what is wrong with a pasted URL, while something is. */
   readonly problemId: string | undefined;
@@ -92,15 +92,14 @@ export function PickerSearch({
         value={value}
         placeholder={label}
         className="h-10 pr-10 pl-9"
-        onChange={(event) => {
-          const next = event.target.value;
-          onChange(next);
-          if (
-            (event.nativeEvent as InputEvent).inputType === 'insertFromPaste' &&
-            looksLikeUrl(next)
-          ) {
-            onPasteUrl(next);
-          }
+        onChange={(event) => onChange(event.target.value)}
+        onPaste={(event) => {
+          const pasted = event.clipboardData.getData('text').trim();
+          if (!looksLikeUrl(pasted)) return;
+          // A URL replaces the search, whatever was typed before it.
+          event.preventDefault();
+          onChange(pasted);
+          onPasteUrl(pasted);
         }}
         onKeyDown={onKeyDown}
       />

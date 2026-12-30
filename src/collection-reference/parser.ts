@@ -42,6 +42,8 @@ const deploymentHosts: readonly DeploymentHosts[] = [
 
 const instancePattern = /^8-[a-z0-9][a-z0-9-]{4,}$/i;
 const itemPattern = /^7-[a-z0-9][a-z0-9-]{4,}$/i;
+const notZestyUrl =
+  'This is not a Zesty URL. Paste one from Zesty Manager, such as 8-….manager.zesty.io/content/6-….';
 const editorSuffixes = new Set(['edit', 'preview', 'settings']);
 
 export type CollectionReferenceParseResult =
@@ -151,7 +153,7 @@ export function parseInstanceReference(input: string): InstanceReferenceParseRes
   }
 
   const host = parseHost(url);
-  if (!host) return failure('blocked-host', 'This host is not an allowed Zesty deployment host.');
+  if (!host) return failure('blocked-host', notZestyUrl);
   const segments = decodedPathSegments(url);
   if (!segments)
     return failure('invalid-input', 'The instance URL contains invalid path encoding.');
@@ -263,7 +265,7 @@ export function parseCollectionReference(input: string): CollectionReferencePars
 
   const host = parseHost(url);
   if (!host) {
-    return failure('blocked-host', 'This host is not an allowed Zesty deployment host.');
+    return failure('blocked-host', notZestyUrl);
   }
 
   const segments = decodedPathSegments(url);

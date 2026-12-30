@@ -11,7 +11,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { instanceReferenceFor, parseInstanceReference } from '../collection-reference';
 import type {
@@ -52,6 +52,7 @@ import { createZestyApi, fetchZestyTransport, snapshotQueryKey, type ZestyApi } 
 import { SessionTokenForm } from './components/SessionTokenForm';
 import { useSessionTokens } from './hooks/useSessionTokens';
 import { useInstanceList } from './hooks/useInstanceList';
+import { useTokenCheck } from './hooks/useTokenCheck';
 import { InstancePicker } from './components/InstancePicker';
 import { InstanceDialog, InstanceSwitcherButton } from './components/InstanceSwitcher';
 import { RootPicker } from './components/RootPicker';
@@ -321,7 +322,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   const pageHeader = useRef<HTMLElement>(null);
   const instanceSwitcher = useRef<HTMLButtonElement>(null);
   const pickerSearch = useRef<HTMLInputElement>(null);
-  // Set when a URL pasted in the switcher continues in the root picker.
+  const rootDialogSearch = useRef<HTMLInputElement>(null);
+  // Set when a choice in a dialog leads to a root picker behind or in place of it.
   const continuesInRootPicker = useRef(false);
   // Opening a root from the picker hands focus to the collection heading once the table shows,
   // so keyboard and screen reader users land in the view they asked for. Focus the user has
@@ -351,30 +353,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   );
   const deployment = instance?.deployment ?? chosenDeployment;
   const activeToken = sessionTokens.read(deployment);
+  const tokenCheck = useTokenCheck(api);
   const instanceList = useInstanceList({
     api,
     deployment,
     sessionToken: activeToken,
     enabled: step !== 'credentials',
+    checked: tokenCheck.checked,
   });
-  // The instance list is the first thing a new token reads, so the token form waits for it and a
-  // rejected token never leaves the form. Any other failure, and a list slower than the patience
-  // below, shows in the instance picker, which also takes a pasted URL meanwhile.
-  const [tokenSubmitted, setTokenSubmitted] = useState(false);
-  const checkingToken =
-    tokenSubmitted &&
-    Boolean(activeToken) &&
-    step === 'picker' &&
-    !catalogInstance &&
-    // A rejected token is cleared a moment after the answer; the form stays until then.
-    (instanceList.isLoading || instanceList.error?.kind === 'authentication');
-  if (tokenSubmitted && !checkingToken) setTokenSubmitted(false);
-  useEffect(() => {
-    if (!checkingToken) return;
-    const timer = window.setTimeout(() => setTokenSubmitted(false), tokenCheckPatience);
-    return () => window.clearTimeout(timer);
-  }, [checkingToken]);
-  const screen: ExplorerStep = activeToken && !checkingToken ? step : 'credentials';
+  const screen: ExplorerStep = activeToken ? step : 'credentials';
   const credentialRevision = useMemo(
     () => (activeToken ? crypto.randomUUID() : 'no-credentials'),
     [activeToken],
@@ -640,10 +627,19 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   }, [treeRoot]);
 
   function saveSessionToken(token: string) {
-    sessionTokens.save(deployment, token);
-    setTokenSubmitted(true);
     setRejection(undefined);
-    setStep((current) => (current === 'credentials' ? 'picker' : current));
+    void tokenCheck.check(
+      { deployment, sessionToken: token },
+      {
+        onAccept: () => {
+          sessionTokens.save(deployment, token);
+          pendingViewFocus.current = true;
+          setStep((current) => (current === 'credentials' ? 'picker' : current));
+        },
+        onReject: () => setRejection({ deployment, draft: token }),
+      },
+      tokenCheckPatience,
+    );
   }
 
   // A root opened before its instance's catalog loaded keeps its model ZUID as its name, and views
@@ -659,6 +655,26 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         )?.label ??
         loadedView?.schemas.get(treeRoot.id)?.label ??
         treeRoot.name);
+  // An item URL may name an item its loaded collection does not hold.
+  const missingItemId =
+    selectedItemId !== undefined &&
+    selectedItemId === reference?.itemZuid &&
+    !selectedItemContext &&
+    rootSnapshot
+      ? selectedItemId
+      : undefined;
+  const reportMissingItem = useEffectEvent((itemId: string) => {
+    setSelectedItemId(undefined);
+    toast(`Item ${itemId} is not in ${rootName}`, {
+      description: 'It may be deleted, unpublished, or saved in another language.',
+      duration: actionToastDuration,
+    });
+    viewHeading.current?.focus();
+  });
+  useEffect(() => {
+    if (missingItemId) reportMissingItem(missingItemId);
+  }, [missingItemId]);
+
   const rootPickerCollections = useMemo(() => {
     const collections = [...(catalogQuery.catalog?.collections ?? [])];
     if (!catalogInstance) return collections;
@@ -696,6 +712,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     setActiveTab(tab);
     setCatalogInstance(next);
     setSelectedRootZuid(next.suggestedModelZuid);
+    continuesInRootPicker.current =
+      (instanceDialogOpen || rootPickerOpen) &&
+      (tab === 'explorer' || next.suggestedModelZuid !== undefined);
   }
 
   // Asks for another token, or another deployment's, without leaving where the user is: nothing
@@ -710,6 +729,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   // Back from the token form: a visible picker focuses its own search, and an open view or tab
   // gets focus on the switcher the form was opened from.
   function cancelTokenChange(change: TokenChange) {
+    tokenCheck.cancel();
+    setRejection(undefined);
     setTokenChange(undefined);
     setStep(change.returnTo);
     if (change.returnTo === 'view' || activeTab !== 'explorer') {
@@ -717,12 +738,23 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     }
   }
 
-  function saveChangedToken(change: TokenChange, token: string) {
-    sessionTokens.save(change.deployment, token);
-    setTokenSubmitted(true);
+  // The token in use stays until Zesty accepts the new one, however long that takes.
+  function changeToken(change: TokenChange, token: string) {
     setRejection(undefined);
+    void tokenCheck.check(
+      { deployment: change.deployment, sessionToken: token },
+      {
+        onAccept: () => applyChangedToken(change, token),
+        onReject: () => setRejection({ deployment: change.deployment, draft: token }),
+      },
+    );
+  }
+
+  function applyChangedToken(change: TokenChange, token: string) {
+    sessionTokens.save(change.deployment, token);
     setTokenChange(undefined);
     if (change.deployment === deployment) {
+      pendingViewFocus.current = true;
       setStep(change.returnTo);
       return;
     }
@@ -755,7 +787,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       setInstanceDialogOpen(false);
       return undefined;
     }
-    withdrawUndo();
+    // Over an open view the picker changes nothing yet, so its undo stays.
+    if (!treeRoot) withdrawUndo();
     setCatalogInstance(next);
     setSelectedRootZuid(next.suggestedModelZuid);
     setInstanceDialogOpen(false);
@@ -768,11 +801,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   function switcherFinalFocus() {
     if (!continuesInRootPicker.current) return true;
     continuesInRootPicker.current = false;
-    return pickerSearch.current ?? false;
+    return (treeRoot ? rootDialogSearch : pickerSearch).current ?? false;
   }
 
   /** Where focus goes when the root picker's dialog closes: its opener, or the opened view. */
   function rootPickerFinalFocus() {
+    if (continuesInRootPicker.current) {
+      continuesInRootPicker.current = false;
+      return pickerSearch.current ?? false;
+    }
     if (!pendingViewFocus.current) return selectedItemId === undefined;
     // A view still loading focuses its heading once that shows.
     if (!viewHeading.current) return false;
@@ -844,6 +881,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     setTreeRoot(next);
     relatedBuild.start(addRelated ? next : undefined);
     setSelectedItemId(selectedReference.itemZuid);
+    detailsTrigger.current = null;
     // An item deep link opens its details, which take focus instead.
     pendingViewFocus.current = !selectedReference.itemZuid;
     setStep('view');
@@ -1344,14 +1382,14 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
             <SessionTokenForm
               key="token-change"
               changing
-              checking={false}
+              checking={tokenCheck.checking}
               deployment={tokenChange.deployment}
               savedToken={sessionTokens.read(tokenChange.deployment)}
               rejected={rejection?.deployment === tokenChange.deployment}
               instance={undefined}
               onDeploymentChange={(next) => setTokenChange({ ...tokenChange, deployment: next })}
               onBack={() => cancelTokenChange(tokenChange)}
-              onSubmit={(token) => saveChangedToken(tokenChange, token)}
+              onSubmit={(token) => changeToken(tokenChange, token)}
             />
           ) : screen === 'credentials' ? (
             <SessionTokenForm
@@ -1360,7 +1398,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 activeToken || (rejection?.deployment === deployment ? rejection.draft : '')
               }
               rejected={rejection?.deployment === deployment}
-              checking={checkingToken}
+              checking={tokenCheck.checking}
               instance={instance?.instanceZuid}
               onDeploymentChange={
                 instance
@@ -1560,11 +1598,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         sessionToken={activeToken}
         credentialRevision={credentialRevision}
         onAuthenticationFailure={() => setPreviewAuthenticationFailureRevision(credentialRevision)}
-        finalFocus={detailsTrigger}
-        onClose={() => {
-          setSelectedItemId(undefined);
-          window.setTimeout(() => detailsTrigger.current?.focus(), 100);
-        }}
+        finalFocus={() => detailsTrigger.current ?? viewHeading.current ?? true}
+        onClose={() => setSelectedItemId(undefined)}
       />
       <InstanceDialog
         open={instanceDialogOpen && showTabs}
@@ -1580,13 +1615,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       >
         <DialogContent
           aria-labelledby={rootPickerTitle}
-          initialFocus={pickerSearch}
+          data-over-notices
+          initialFocus={rootDialogSearch}
           finalFocus={rootPickerFinalFocus}
           className="flex h-[min(680px,88vh)] w-[min(960px,calc(100vw-32px))] flex-col gap-0 overflow-hidden p-0"
         >
           <RootPicker
             key={rootRequests}
             {...rootPickerProps}
+            searchInput={rootDialogSearch}
             onCancel={() => setRootPickerOpen(false)}
           />
         </DialogContent>

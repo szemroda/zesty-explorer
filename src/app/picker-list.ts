@@ -30,3 +30,23 @@ export function splitByTerms(text: string, terms: readonly string[]): readonly s
     .map((term) => term.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
   return text.split(new RegExp(`(${patterns.join('|')})`, 'gi'));
 }
+
+/**
+ * The option Enter should open for a search: a label that starts with it, then one with a word
+ * that starts with it, then any match; among equals the shortest, which it completes the most.
+ */
+export function bestMatch<Option>(
+  options: readonly Option[],
+  search: string,
+  labelOf: (option: Option) => string,
+): Option | undefined {
+  const typed = search.trim().toLocaleLowerCase();
+  const rank = (option: Option) => {
+    const label = labelOf(option).toLocaleLowerCase();
+    if (label.startsWith(typed)) return 0;
+    return label.split(/[\s_-]+/).some((word) => word.startsWith(typed)) ? 1 : 2;
+  };
+  return options.toSorted(
+    (left, right) => rank(left) - rank(right) || labelOf(left).length - labelOf(right).length,
+  )[0];
+}

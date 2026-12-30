@@ -69,12 +69,17 @@ export function SessionTokenForm({
       setShowToken(false);
     }
   }
-  // A rejected token stays in the field, selected, so a paste replaces it.
-  useEffect(() => {
-    if (!rejected) return;
+  const focusToken = () => {
     tokenInput.current?.focus();
     tokenInput.current?.select();
-  }, [rejected]);
+  };
+  // A token to replace stays in the field, selected, so a paste replaces it.
+  const replaces = rejected || (changing && Boolean(savedToken));
+  useEffect(() => {
+    if (!replaces) return;
+    tokenInput.current?.focus();
+    tokenInput.current?.select();
+  }, [replaces, rejected, savedToken]);
   const label = deploymentLabels[deployment];
   const { cookie, signInUrl } = tokenSources[deployment];
 
@@ -224,9 +229,7 @@ export function SessionTokenForm({
                   rel="noopener noreferrer"
                   onClick={() => {
                     // Coming back from Zesty lands in the token field, ready to paste.
-                    window.addEventListener('focus', () => tokenInput.current?.focus(), {
-                      once: true,
-                    });
+                    window.addEventListener('focus', focusToken, { once: true });
                   }}
                 >
                   Open your {label} Zesty instances

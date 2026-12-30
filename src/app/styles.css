@@ -150,3 +150,8 @@
     translate: 0 var(--sticky-travel, 0px);
   }
 }
+
+/* Notices wait behind a picker's backdrop, so they never cover the picker's own buttons. */
+body:has([data-over-notices]) [data-sonner-toaster] {
+  z-index: 40;
+}

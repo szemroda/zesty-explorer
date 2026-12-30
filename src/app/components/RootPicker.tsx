@@ -15,7 +15,7 @@ import { relationshipSchemaQuery, type SchemaLoader } from '../hooks/useSchemaIn
 import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { looksLikeUrl } from '../pasted-url';
-import { keepSearchFocused, matchesTerms, searchTerms } from '../picker-list';
+import { bestMatch, keepSearchFocused, matchesTerms, searchTerms } from '../picker-list';
 import {
   MatchedText,
   PastedUrlHelp,
@@ -153,16 +153,25 @@ export function RootPicker({
   const listId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
+  const [choseMatch, setChoseMatch] = useState(false);
   const { refusal, clearRefusal, openUrl } = usePastedUrl(onPasteUrl);
   const pastingUrl = looksLikeUrl(search);
   const terms = pastingUrl ? [] : searchTerms(search);
   const visible = pastingUrl
     ? []
     : bySection(collections).filter((entry) =>
-        matchesTerms(terms, [entry.label, entry.name, entry.type, entry.reference.modelZuid]),
+        matchesTerms(terms, [entry.label, entry.name, entry.reference.modelZuid]),
       );
-  // A search that hides the chosen collection moves the choice to the first match.
-  const highlighted = visible.find((entry) => entry.reference.modelZuid === selected) ?? visible[0];
+  // A new search highlights its best match, until the user chooses another one.
+  const chosen = visible.find((entry) => entry.reference.modelZuid === selected);
+  const highlighted =
+    terms.length > 0 && !choseMatch
+      ? bestMatch(visible, search, (entry) => entry.label)
+      : (chosen ?? visible[0]);
+  const select = (entry: CollectionCatalogEntry) => {
+    setChoseMatch(true);
+    onSelect(entry.reference.modelZuid);
+  };
   const activeIndex = highlighted ? visible.indexOf(highlighted) : -1;
   const settled = useSettled(highlighted?.reference.modelZuid, 150);
   const keepsTree = highlighted?.reference.modelZuid === openRoot && rootHasChildren;
@@ -222,6 +231,7 @@ export function RootPicker({
           value={search}
           onChange={(next) => {
             setSearch(next);
+            setChoseMatch(false);
             clearRefusal();
           }}
           listId={listId}
@@ -233,7 +243,7 @@ export function RootPicker({
           list={list}
           onMove={(offset) => {
             const next = visible[Math.min(Math.max(activeIndex + offset, 0), visible.length - 1)];
-            if (next && next !== highlighted) onSelect(next.reference.modelZuid);
+            if (next && next !== highlighted) select(next);
           }}
           onEnter={open}
           onPasteUrl={submitUrl}
@@ -329,7 +339,7 @@ export function RootPicker({
                             'flex cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-sm',
                             entry === highlighted ? 'bg-accent' : 'hover:bg-surface-menu-hover',
                           )}
-                          onClick={() => onSelect(entry.reference.modelZuid)}
+                          onClick={() => select(entry)}
                           onDoubleClick={() => onOpen(entry.reference.modelZuid)}
                         >
                           <span className="min-w-0 flex-1">

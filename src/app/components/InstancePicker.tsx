@@ -13,7 +13,7 @@ import { usePickerList } from '../hooks/usePickerList';
 import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { looksLikeUrl } from '../pasted-url';
-import { keepSearchFocused, matchesTerms, searchTerms } from '../picker-list';
+import { bestMatch, keepSearchFocused, matchesTerms, searchTerms } from '../picker-list';
 import {
   MatchedText,
   PastedUrlHelp,
@@ -91,7 +91,12 @@ export function InstancePicker({
     : choices.filter((choice) =>
         matchesTerms(terms, [choice.name ?? '', choice.reference.instanceZuid]),
       );
-  const initial = reached ?? (terms.length === 0 ? current : undefined);
+  const initial =
+    reached ??
+    (terms.length === 0
+      ? current
+      : bestMatch(visible, search, (choice) => choice.name ?? choice.reference.instanceZuid)
+          ?.reference);
   const active = Math.max(
     visible.findIndex((choice) => initial && sameInstance(choice.reference, initial)),
     0,

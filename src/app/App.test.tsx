@@ -218,7 +218,7 @@ function urlSearch() {
 }
 
 function pasteUrl(value: string) {
-  fireEvent.input(urlSearch(), { target: { value }, inputType: 'insertFromPaste' });
+  fireEvent.paste(urlSearch(), { clipboardData: { getData: () => value } });
 }
 
 async function loadCollections(collectionUrl: string, token = 'fixture-session-token') {
@@ -454,6 +454,33 @@ describe('session tokens and the instance list', () => {
     ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Open Stories' }));
     expect(await screen.findByRole('dialog', { name: 'First story' })).toBeInTheDocument();
+  });
+
+  it('keeps the working token and view when Zesty rejects the new one', async () => {
+    const store = renderSharedView({
+      loadInstances: (deployment, token) =>
+        token === 'wrong-token'
+          ? Effect.fail({ kind: 'authentication', message: 'Rejected.', status: 401 })
+          : Effect.succeed({ deployment, instances: [] }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /^Switch instance,/ }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use another session token or deployment' }),
+    );
+    fireEvent.change(tokenField(), { target: { value: 'wrong-token' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Zesty rejected/);
+    expect(store.read('production')).toBe('stored-session-token');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
+  });
+
+  it('says when the item of a pasted URL is not in its collection', async () => {
+    renderApp();
+    await submitStartForm(`${storiesUrl}/7-missing123`);
+    expect(await screen.findByText('Item 7-missing123 is not in Stories')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Stories' })).toHaveFocus());
   });
 
   it('asks a shared Stage view recipient for a fixed deployment token and resumes the view', async () => {
@@ -719,9 +746,8 @@ describe('switching instance from the top bar', () => {
     fireEvent.change(search(), { target: { value: 'nothing like it' } });
     fireEvent.click(screen.getByRole('button', { name: 'Switch instance' }));
     const dialog = await screen.findByRole('dialog', { name: 'Switch instance' });
-    fireEvent.input(within(dialog).getByRole('combobox'), {
-      target: { value: itemUrl.replace('https://', '') },
-      inputType: 'insertFromPaste',
+    fireEvent.paste(within(dialog).getByRole('combobox'), {
+      clipboardData: { getData: () => itemUrl.replace('https://', '') },
     });
 
     expect(await screen.findByRole('option', { name: /Stories/, selected: true })).toBeVisible();
@@ -1483,7 +1509,9 @@ describe('form errors', () => {
     fireEvent.change(input, { target: { value: 'https://example.com/content/6-model123' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(input).toHaveAccessibleDescription('This host is not an allowed Zesty deployment host.');
+    expect(input).toHaveAccessibleDescription(
+      'This is not a Zesty URL. Paste one from Zesty Manager, such as 8-….manager.zesty.io/content/6-….',
+    );
     expect(input).toHaveFocus();
     // Editing the URL clears the problem until it is opened again.
     fireEvent.change(input, { target: { value: 'https://example.com/content/6-model12' } });
@@ -1501,7 +1529,7 @@ describe('form errors', () => {
 
     pasteUrl('https://example.com/content/6-model123');
     expect(urlSearch()).toHaveAccessibleDescription(
-      'This host is not an allowed Zesty deployment host.',
+      'This is not a Zesty URL. Paste one from Zesty Manager, such as 8-….manager.zesty.io/content/6-….',
     );
     pasteUrl(instanceUrl);
     expect(urlSearch()).toHaveAccessibleDescription(
