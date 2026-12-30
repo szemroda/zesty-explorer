@@ -344,9 +344,19 @@ export function NestedTable(props: NestedTableProps) {
   });
 
   if (!state) {
+    const namedByParent =
+      node.relationship?.kind === 'native' && node.relationship.fieldSide === 'parent';
     return (
       <div className="overflow-hidden rounded-lg border border-divider-emphasis bg-surface-nested">
-        <TableSkeleton label={`Loading ${node.name}`} rows={3} />
+        <div
+          className="flex min-h-12 items-center gap-1 border-b border-border bg-surface-control px-3.5 text-xs"
+          aria-hidden="true"
+        >
+          <strong>{node.name}</strong>
+          <span className="text-muted-foreground">· loading…</span>
+        </div>
+        {/* A field of the parent item usually names a single related item. */}
+        <TableSkeleton label={`Loading ${node.name}`} rows={namedByParent ? 1 : 3} />
       </div>
     );
   }
