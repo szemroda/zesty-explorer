@@ -214,7 +214,7 @@ export function ContentTableGrid({
   // Set once the user pages or sorts, so only the table they used announces its rows.
   const [announced, setAnnounced] = useState<'page' | 'sort'>();
   const showRowsAfter = (kind: 'page' | 'sort', change: () => void) => {
-    startAtTop();
+    startAtTop(kind === 'sort');
     setAnnounced(kind);
     change();
   };
@@ -594,7 +594,9 @@ function ContentTablePagination({
       aria-label={`${label} pages`}
       className={cn(
         'flex items-center justify-end gap-2 border-t border-border px-3 text-xs text-muted-foreground',
-        sticky && 'sticky bottom-0 z-10 rounded-b-xl bg-panel',
+        // The footer sits in the space that focus scrolls clear of, so its own controls opt out.
+        sticky &&
+          'sticky bottom-0 z-10 rounded-b-xl bg-panel **:[button]:scroll-mb-[calc(-1*var(--covered-bottom))]',
       )}
       style={{ height: paginationHeight }}
     >

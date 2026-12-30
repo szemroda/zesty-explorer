@@ -31,9 +31,11 @@ export function ScrollDockProvider({ children, pageHeader, bottomInset }: Scroll
   useEffect(() => {
     const { style } = document.documentElement;
     style.scrollPaddingBottom = `${covered}px`;
+    style.setProperty('--covered-bottom', `${covered}px`);
     style.setProperty('--notice-inset', `${Math.max(covered + 8, bottomInset > 0 ? 72 : 24)}px`);
     return () => {
       style.removeProperty('scroll-padding-bottom');
+      style.removeProperty('--covered-bottom');
       style.removeProperty('--notice-inset');
     };
   }, [bottomInset, covered]);
