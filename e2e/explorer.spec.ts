@@ -590,7 +590,7 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   await page.getByRole('button', { name: 'Add view filter' }).click();
   await page.getByLabel('View filter field').fill('Active');
   await page.getByRole('option', { name: /Active/ }).click();
-  await page.getByRole('checkbox', { name: /^true/ }).click();
+  await page.getByRole('checkbox', { name: /^Yes/ }).click();
   await page.getByRole('button', { name: /Add filter/ }).click();
   await expect(page.getByText('1 of 105 items')).toBeVisible();
 
