@@ -43,7 +43,7 @@ import {
 } from '../content-item-presentation';
 import { CellValue } from './CellValue';
 import { ContentColumnsMenu, ContentTableGrid, HiddenSortNote } from './ContentTable';
-import { shownCount } from '../lib/utils';
+import { cn, shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { tableFilterControls } from './FilterControls';
 import { PublicationStatusCell } from './PublicationStatusCell';
@@ -355,7 +355,7 @@ export function NestedTable(props: NestedTableProps) {
     const message = failure ? describeExplorerError(failure, window.location.origin) : undefined;
     return (
       <div
-        className="m-0 flex items-start justify-between gap-4 p-4.5 text-xs text-danger"
+        className="m-0 flex items-start justify-between gap-4 p-4.5 text-xs text-destructive"
         role="alert"
       >
         <div className="min-w-0">
@@ -371,6 +371,15 @@ export function NestedTable(props: NestedTableProps) {
       </div>
     );
   }
+
+  const noun = contentScope.state === 'published' ? 'published related' : 'related';
+  // Nothing to browse and nothing hidden, so the table is a single line.
+  const nothingRelated =
+    relatedCount === 0 &&
+    state.status === 'complete' &&
+    !relationshipIsStale &&
+    sharedState.filters.length === 0 &&
+    sharedState.freeText.trim() === '';
 
   const filterControls = tableFilterControls({
     node,
@@ -414,13 +423,24 @@ export function NestedTable(props: NestedTableProps) {
       className="relative min-w-0 overflow-visible rounded-lg border border-divider-emphasis bg-surface-nested"
       aria-label={`${node.name} related items`}
     >
-      <div className="flex min-h-12 items-center justify-between gap-4 rounded-t-lg border-b border-border bg-surface-control px-2.5 py-2 pl-3.5 max-lg:items-start max-lg:flex-col">
-        <div className="min-w-28">
-          <strong className="text-xs">{node.name}</strong>
-          <span className="mt-0.5 block text-xs text-muted-foreground">
-            <span>{shownCount(items.length, relatedCount, 'related item', 'related items')}</span>
-            <HiddenSortNote table={table} columns={columns} />
-          </span>
+      <div
+        className={cn(
+          'flex items-center justify-between gap-4 bg-surface-control px-2.5 pl-3.5 max-lg:items-start max-lg:flex-col',
+          nothingRelated
+            ? 'min-h-10 rounded-lg py-1'
+            : 'min-h-12 rounded-t-lg border-b border-border py-2',
+        )}
+      >
+        <div className="min-w-28 text-xs">
+          <strong>{node.name}</strong>
+          {nothingRelated ? (
+            <span className="text-muted-foreground"> · no {noun} items</span>
+          ) : (
+            <span className="mt-0.5 block text-muted-foreground">
+              <span>{shownCount(items.length, relatedCount, 'related item', 'related items')}</span>
+              <HiddenSortNote table={table} columns={columns} />
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2 max-lg:w-full">
           {filterControls.toolbarButton}
@@ -461,36 +481,36 @@ export function NestedTable(props: NestedTableProps) {
           relationship to repair it.
         </p>
       ) : null}
-      <ContentTableGrid
-        table={table}
-        label={node.name}
-        reference={node.reference}
-        canExpand={canExpand}
-        onOpenDetails={onOpenDetails}
-        itemCount={items.length}
-        emptyContent={
-          <p className="m-0 p-4.5 text-xs text-muted-foreground">
-            {relatedCount > 0
-              ? 'No related items match these filters.'
-              : contentScope.state === 'published'
-                ? `This item has no published related ${node.name}.`
-                : `This item has no related ${node.name}.`}
-          </p>
-        }
-        renderExpandedRow={(item) => (
-          <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">
-            {node.children.map((child) => (
-              <NestedTable
-                key={child.id}
-                {...props}
-                node={child}
-                parentNode={node}
-                parentItemId={item.id}
-              />
-            ))}
-          </div>
-        )}
-      />
+      {nothingRelated ? null : (
+        <ContentTableGrid
+          table={table}
+          label={node.name}
+          reference={node.reference}
+          canExpand={canExpand}
+          onOpenDetails={onOpenDetails}
+          itemCount={items.length}
+          emptyContent={
+            <p className="m-0 p-4.5 text-xs text-muted-foreground">
+              {relatedCount > 0
+                ? 'No related items match these filters.'
+                : `This item has no ${noun} ${node.name}.`}
+            </p>
+          }
+          renderExpandedRow={(item) => (
+            <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">
+              {node.children.map((child) => (
+                <NestedTable
+                  key={child.id}
+                  {...props}
+                  node={child}
+                  parentNode={node}
+                  parentItemId={item.id}
+                />
+              ))}
+            </div>
+          )}
+        />
+      )}
     </section>
   );
 }
