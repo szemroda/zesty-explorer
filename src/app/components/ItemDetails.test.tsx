@@ -19,8 +19,9 @@ const schema: CollectionSchema = {
   modelZuid: '6-model',
   label: 'Articles',
   fields: [
-    { id: '12-title', name: 'title', label: 'Title', kind: 'text' },
     { id: '12-author', name: 'author', label: 'Written by', kind: 'relationship' },
+    // Names the item, so it leads the fields as it leads the table.
+    { id: '12-title', name: 'title', label: 'Title', kind: 'text' },
   ],
 };
 
@@ -265,7 +266,6 @@ describe('ItemDetails', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Compare published with latest' }));
     expect(screen.getByRole('heading', { name: 'Version 1 → 3' })).toBeInTheDocument();
   });
-});
 
   it('shows and hides unchanged lines without losing focus', async () => {
     const raw = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 };
@@ -288,3 +288,4 @@ describe('ItemDetails', () => {
     fireEvent.click(toggle);
     expect(diff).not.toHaveTextContent('"a": 1');
   });
+});

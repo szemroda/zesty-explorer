@@ -270,7 +270,7 @@ export interface ItemFieldPresentation {
   readonly label: (name: string) => string | undefined;
   /** The text a table cell shows when it differs from the stored value, from cellText. */
   readonly text: (name: string, value: unknown) => string | undefined;
-  /** Sorts by field: the schema's order, then the fields it lacks. */
+  /** Sorts by field as the table does: the item's name, the schema's order, then unknown fields. */
   readonly inOrder: <Value>(values: readonly Value[], nameOf: (value: Value) => string) => Value[];
 }
 
@@ -278,7 +278,11 @@ export function itemFieldPresentation(
   schema: Pick<CollectionSchema, 'fields'> | undefined,
   loadedItems: () => ReadonlyMap<string, ContentItem>,
 ): ItemFieldPresentation {
-  const fields = schema?.fields ?? [];
+  const schemaFields = schema?.fields ?? [];
+  const labelField = labelFieldOf(schemaFields);
+  const fields = labelField
+    ? [labelField, ...schemaFields.filter((field) => field !== labelField)]
+    : schemaFields;
   const columns = new Map(fields.map((field) => [field.name, fieldColumn(field)]));
   const positions = new Map(fields.map((field, index) => [field.name, index]));
   const position = (name: string) => positions.get(name) ?? fields.length;
