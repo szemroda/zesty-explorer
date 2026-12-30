@@ -88,6 +88,7 @@ V1 assumes one open tab: multiple tabs can multiply the request rate, and a cool
 - When a related collection fails to load, or loads only in part, the root table names it and offers `Retry`. Filters on it stay in place until it loads.
 - Tables start with the column that names an item, such as `Title` or `Name`, then `Status`, the other fields, and `ZUID`.
 - A table is one tab stop. Arrow keys, `Home`, `End`, `Page Up`, and `Page Down` move between its cells and their buttons, and `Escape` returns from a related table to the row it belongs to.
+- `Columns` chooses what a table shows. Type to find a column; `Show all content` adds every content field, and `Reset to default` restores the content fields, `Status`, and `ZUID`.
 - Hover or click a cut off cell, or press `Enter` on it, to read all of it.
 - Pinned columns stay in place while a table scrolls sideways, as long as 240 pixels remain for the other columns.
 - A collection node shares its filters, columns, widths, and sorting across every rendered occurrence. Nested page numbers and expanded rows remain local UI state.

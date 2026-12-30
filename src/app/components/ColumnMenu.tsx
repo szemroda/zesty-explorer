@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Check, ChevronDown, EyeOff, Pin, PinOff } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { columnsMenuAttribute } from '../content-table-model';
 import { cn } from '../lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
@@ -34,7 +35,7 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
       [cell?.nextElementSibling, cell?.previousElementSibling]
         .map((sibling) => sibling?.querySelector('button'))
         .find((button) => button) ??
-      cell?.closest('section')?.querySelector<HTMLButtonElement>('[data-columns-menu]');
+      cell?.closest('section')?.querySelector<HTMLButtonElement>(`[${columnsMenuAttribute}]`);
     setOpen(false);
     header.hide();
     requestAnimationFrame(() => neighbor?.focus());

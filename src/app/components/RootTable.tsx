@@ -49,7 +49,8 @@ import {
 } from '../load-view';
 import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
-import { ContentColumnsMenu, ContentTableGrid, HiddenSortNote } from './ContentTable';
+import { ContentColumnsMenu } from './ContentColumnsMenu';
+import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { formatCount, plural, shownCount } from '../lib/utils';
 import { AddFilterButton, FilterChipRow } from './FilterEditor';
 import { IncompleteViewNotice } from './IncompleteViewNotice';
@@ -448,6 +449,7 @@ export function RootTable({
             <div hidden={resultsPending}>
               <ContentTableGrid
                 table={table}
+                columns={itemColumnDefinitions}
                 label={title}
                 reference={reference}
                 canExpand={canExpand}

@@ -20,7 +20,11 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ContentItem } from '../domain';
 import type { ContentItemColumn, ContentValueColumn } from './content-item-presentation';
-import { columnWidthLimits, defaultContentColumnWidth } from './content-item-presentation';
+import {
+  columnWidthLimits,
+  defaultContentColumnWidth,
+  initialColumnVisibility,
+} from './content-item-presentation';
 
 const contentTableFeatures = tableFeatures({
   columnPinningFeature,
@@ -213,3 +217,14 @@ export function useContentTable({
 }
 
 export type ContentTableInstance = ReturnType<typeof useContentTable>;
+
+/** Marks a table's Columns button, which takes focus once the table has no column to focus. */
+export const columnsMenuAttribute = 'data-columns-menu';
+
+/** Shows the content fields, Status, and ZUID, as a view's tables start out. */
+export function showDefaultColumns(
+  table: ContentTableInstance,
+  columns: readonly ContentItemColumn[],
+) {
+  table.setColumnVisibility(initialColumnVisibility(columns, ['*']));
+}

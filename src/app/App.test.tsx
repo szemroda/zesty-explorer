@@ -841,7 +841,10 @@ describe('opening a collection', () => {
     );
     expect(zestyLink).toHaveAttribute('target', '_blank');
     fireEvent.click(screen.getByRole('button', { name: 'Choose visible columns', hidden: true }));
-    expect(screen.getByRole('menuitemcheckbox', { name: 'workflowStatus' })).not.toBeChecked();
+    expect(screen.getByRole('option', { name: 'workflowStatus' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
   });
 
   it('reveals and copies safe technical details for a root load failure', async () => {

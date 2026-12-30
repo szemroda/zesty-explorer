@@ -866,7 +866,7 @@ test.describe('laptop layout', () => {
   }) => {
     await openRoot(page);
     await page.getByRole('button', { name: 'Choose visible columns' }).click();
-    await page.getByRole('menuitemcheckbox', { name: 'Raw JSON' }).click();
+    await page.getByRole('option', { name: 'Raw JSON' }).click();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Export 6-rootmodel' }).focus();
 

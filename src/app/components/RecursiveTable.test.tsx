@@ -160,7 +160,7 @@ describe('recursive collection tables', () => {
 
     expect(within(rootRegion()).getByRole('columnheader', { name: 'Status' })).toBeVisible();
     fireEvent.click(within(rootRegion()).getByRole('button', { name: 'Choose visible columns' }));
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Status' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Status' }));
     expect(onPresentationChange).toHaveBeenLastCalledWith(
       root.id,
       expect.objectContaining({ statusColumnHidden: true }),
@@ -634,8 +634,8 @@ describe('recursive collection tables', () => {
       name: 'Choose visible columns',
     });
     fireEvent.click(columnsButton);
-    const zuid = await screen.findByRole('menuitemcheckbox', { name: 'ZUID' });
-    expect(zuid).toBeChecked();
+    const zuid = await screen.findByRole('option', { name: 'ZUID' });
+    expect(zuid).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(zuid);
     expect(within(rootRegion()).queryByRole('columnheader', { name: 'ZUID' })).toBeNull();
     expect(columnsButton).toHaveAttribute('aria-expanded', 'true');
@@ -644,7 +644,7 @@ describe('recursive collection tables', () => {
     const nestedTable = await expandFirstParent();
     expect(headerNames(nestedTable).slice(1)).toEqual(['Title', 'Status', 'Parent key', 'ZUID']);
     fireEvent.click(within(nestedTable).getByRole('button', { name: 'Choose Children columns' }));
-    expect((await screen.findAllByRole('menuitemcheckbox'))[0]).toHaveAccessibleName('Title');
+    expect((await screen.findAllByRole('option'))[0]).toHaveAccessibleName('Title');
   });
 
   it('preserves an explicit choice to hide every data column', async () => {
@@ -655,8 +655,11 @@ describe('recursive collection tables', () => {
     );
     expect(screen.queryByRole('columnheader', { name: 'Title' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Choose visible columns' }));
-    expect(await screen.findByRole('menuitemcheckbox', { name: 'Title' })).not.toBeChecked();
-    expect(screen.getByRole('menuitemcheckbox', { name: 'ZUID' })).not.toBeChecked();
+    expect(await screen.findByRole('option', { name: 'Title' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+    expect(screen.getByRole('option', { name: 'ZUID' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('does not guess a Manager item URL for an unrecognized collection type', () => {

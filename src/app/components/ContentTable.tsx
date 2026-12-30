@@ -1,11 +1,4 @@
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  ExternalLink,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Eye, ExternalLink } from 'lucide-react';
 import {
   Fragment,
   memo,
@@ -20,8 +13,10 @@ import {
 import type { CollectionReference, ContentItem } from '../../domain';
 import {
   actionsColumnId,
+  columnsMenuAttribute,
   hasPagination,
   paginationHeight,
+  showDefaultColumns,
   stickyColumnCount,
   type ContentTableInstance,
 } from '../content-table-model';
@@ -38,18 +33,14 @@ import { cn, formatCount } from '../lib/utils';
 import { ColumnMenuHeader } from './ColumnMenu';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from './ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { TooltipTrigger } from './ui/tooltip';
 
 interface ContentTableGridProps {
   readonly table: ContentTableInstance;
+  /** Every column the table has, shown or not. */
+  readonly columns: readonly ContentItemColumn[];
   /** Names the table's collection, e.g. for its docked scrollbar. */
   readonly label: string;
   readonly reference: CollectionReference;
@@ -226,6 +217,7 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
 
 export function ContentTableGrid({
   table,
+  columns,
   label,
   reference,
   canExpand,
@@ -288,6 +280,8 @@ export function ContentTableGrid({
   const pinnedColumns = table.getStartVisibleLeafColumns();
   const visibleColumns = [...pinnedColumns, ...table.getCenterVisibleLeafColumns()];
   const visibleColumnCount = visibleColumns.length;
+  const allHidden = visibleColumns.every((column) => column.id === actionsColumnId);
+  const { rows } = table.getRowModel();
   const pinnedWidths = pinnedColumns.map((column) => column.getSize());
   const stickyCount = stickyColumnCount(pinnedWidths, scrollerWidth);
   const stickyWidth = pinnedWidths.slice(0, stickyCount).reduce((sum, width) => sum + width, 0);
@@ -390,14 +384,20 @@ export function ContentTableGrid({
             </TableHeader>
             <TableBody className="[&_tr:last-child_td]:border-b-0">
               {/* Headers stay while nothing matches, so a filtered header still shows its filter. */}
-              {table.getRowModel().rows.length === 0 ? (
+              {allHidden || rows.length === 0 ? (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={visibleColumnCount} className="p-0">
-                    <div className="sticky left-0 w-[100cqw]">{emptyContent}</div>
+                    <div className="sticky left-0 w-[100cqw]">
+                      {allHidden ? (
+                        <AllColumnsHidden onReset={() => showDefaultColumns(table, columns)} />
+                      ) : (
+                        emptyContent
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ) : null}
-              {table.getRowModel().rows.map((row) => (
+              {(allHidden ? [] : rows).map((row) => (
                 <ContentTableBodyRow
                   key={row.original.id}
                   table={table}
@@ -435,6 +435,27 @@ export function ContentTableGrid({
         onChange={(change) => showRowsAfter('page', change)}
       />
     </>
+  );
+}
+
+function AllColumnsHidden({ onReset }: { readonly onReset: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-2 p-7 text-center text-sm">
+      <p className="m-0 font-medium">All columns are hidden.</p>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={(event) => {
+          event.currentTarget
+            .closest('section')
+            ?.querySelector<HTMLButtonElement>(`[${columnsMenuAttribute}]`)
+            ?.focus();
+          onReset();
+        }}
+      >
+        Reset columns
+      </Button>
+    </div>
   );
 }
 
@@ -512,12 +533,6 @@ export function ContentItemActions({
   );
 }
 
-interface ContentColumnsMenuProps {
-  readonly table: ContentTableInstance;
-  readonly columns: readonly ContentItemColumn[];
-  readonly label: string;
-}
-
 /**
  * " · sorted by Modified ↓" when the table is sorted by a hidden column, like the default
  * Modified, which otherwise gives the order no visible reason. Nothing otherwise.
@@ -542,34 +557,6 @@ export function HiddenSortNote({
       {label} <span aria-hidden="true">{sort.desc ? '↓' : '↑'}</span>
       <span className="sr-only">{sort.desc ? 'descending' : 'ascending'}</span>
     </>
-  );
-}
-
-export function ContentColumnsMenu({ table, columns, label }: ContentColumnsMenuProps) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button variant="outline" size="sm" aria-label={label} data-columns-menu>
-            <SlidersHorizontal size={14} /> Columns
-          </Button>
-        }
-      />
-      <DropdownMenuContent align="end" className="min-w-56">
-        {table
-          .getAllLeafColumns()
-          .filter((column) => column.getCanHide())
-          .map((column) => (
-            <DropdownMenuCheckboxItem
-              key={column.id}
-              checked={column.getIsVisible()}
-              onCheckedChange={(checked) => column.toggleVisibility(checked)}
-            >
-              {columns.find((definition) => definition.id === column.id)?.label ?? column.id}
-            </DropdownMenuCheckboxItem>
-          ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

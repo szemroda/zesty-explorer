@@ -43,7 +43,8 @@ import {
 } from '../content-item-presentation';
 import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
-import { ContentColumnsMenu, ContentTableGrid, HiddenSortNote } from './ContentTable';
+import { ContentColumnsMenu } from './ContentColumnsMenu';
+import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { cn, shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { AddFilterButton, FilterChipRow } from './FilterEditor';
@@ -516,6 +517,7 @@ function NestedTableContent(props: NestedTableProps) {
       {nothingRelated ? null : (
         <ContentTableGrid
           table={table}
+          columns={columns}
           label={node.name}
           reference={node.reference}
           canExpand={canExpand}
