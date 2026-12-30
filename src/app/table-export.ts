@@ -7,7 +7,14 @@ import {
   type ContentItemColumn,
   type ContentValueColumn,
 } from './content-item-presentation';
-import { loadedItemsById, loadedSnapshot, namedSortValue, type LoadedView } from './load-view';
+import {
+  flattenCollectionNodes,
+  loadedItemsById,
+  loadedSnapshot,
+  namedSortValue,
+  nodesByLoadState,
+  type LoadedView,
+} from './load-view';
 import { richTextLines } from './rich-text';
 
 export type ExportCell = string | number | null;
@@ -65,6 +72,36 @@ export function inTableOrder<Column extends { readonly id: string }>(
     return index === -1 ? pinnedColumnIds.length : index;
   };
   return columns.toSorted((left, right) => rank(left) - rank(right));
+}
+
+/**
+ * The relationship columns that a file would hold as ZUIDs, because the collections that name
+ * their items are still loading or failed to load.
+ */
+export function unnamedColumns(
+  view: ExportView,
+  root: CollectionNode,
+  node: CollectionNode,
+  columns: readonly ContentValueColumn[],
+): { readonly loading: readonly string[]; readonly failed: readonly string[] } {
+  const relatedModel = new Map(
+    view.loadedView.schemas
+      .get(node.id)
+      ?.fields.map((field) => [field.name, field.relatedModelZuid]),
+  );
+  const { loading, failed } = nodesByLoadState(
+    flattenCollectionNodes(root),
+    view.loadedView,
+    view.scope,
+  );
+  const namedBy = (nodes: readonly CollectionNode[]) => {
+    const models = new Set(nodes.map(({ reference }) => reference.modelZuid));
+    return columns.flatMap(({ id, label, relationship }) => {
+      const model = relatedModel.get(id);
+      return relationship && model && models.has(model) ? [label] : [];
+    });
+  };
+  return { loading: namedBy(loading), failed: namedBy(failed) };
 }
 
 /** Builds the file's table. Cells read like the table shows them, with rich text as plain lines. */

@@ -739,6 +739,7 @@ async function savedFile(download: () => void): Promise<{ name: string; text: st
   });
   try {
     download();
+    await vi.waitFor(() => expect(blob, 'the downloaded file').toBeDefined());
   } finally {
     click.mockRestore();
     Reflect.deleteProperty(URL, 'createObjectURL');

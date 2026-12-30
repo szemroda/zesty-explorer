@@ -17,9 +17,14 @@ export function plural(count: number, one: string, many: string): string {
 
 const conjunction = new Intl.ListFormat('en', { type: 'conjunction' });
 
-/** The names of collections or fields in a sentence, e.g. "Authors, Categories, and Tags". */
+/** Words in a sentence, e.g. "Authors, Categories, and Tags". Repeated ones count once. */
+export function listText(words: readonly string[]): string {
+  return conjunction.format(new Set(words));
+}
+
+/** The names of collections in a sentence. */
 export function listNames(entries: readonly { readonly name: string }[]): string {
-  return conjunction.format(new Set(entries.map(({ name }) => name)));
+  return listText(entries.map(({ name }) => name));
 }
 
 /** "12 items", or "3 of 12 items" when only some are shown. */

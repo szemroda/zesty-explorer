@@ -9,13 +9,14 @@ import {
 } from '../domain';
 import { nodePath } from '../explorer-core';
 import { collectionNode, latestScope } from '../test/fixtures';
-import { snapshotQueryKey } from '../zesty-api';
+import { snapshotQueryKey, type SnapshotLoadState } from '../zesty-api';
 import { contentItemColumns } from './content-item-presentation';
 import { buildLoadedViewGraph, type LoadedView } from './load-view';
 import {
   exportableColumns,
   exportTable,
   rowsUnderEveryParent,
+  unnamedColumns,
   type ExportView,
 } from './table-export';
 
@@ -124,6 +125,30 @@ describe('table export', () => {
         ['First', 'Hello world.\nOne\nTwo', 'Yes', 120, '7-a1', 'Ann', 1],
         ['Second', null, 'No', 80, '7-a2', 'Cid', 1],
       ],
+    });
+  });
+
+  it('names the relationship columns a file would hold as ZUIDs', () => {
+    const author = field('author', 'relationship', { relatedModelZuid: '6-comments' });
+    const schema = { ...articleSchema, fields: [author] };
+    const unnamed = (state?: SnapshotLoadState) => {
+      const snapshots = new Map(loadedView.snapshots.snapshots);
+      const key = snapshotQueryKey(commentNode.reference, latestScope);
+      if (state) snapshots.set(key, state);
+      else snapshots.delete(key);
+      const partly = {
+        ...loadedView,
+        schemas: new Map([[root.id, schema]]),
+        snapshots: { snapshots, totalItems: 2 },
+      };
+      const columns = columnsOf(schema, articles, ['author', '$id']);
+      return unnamedColumns({ ...view, loadedView: partly }, root, root, columns);
+    };
+
+    expect(unnamed()).toEqual({ loading: ['Author'], failed: [] });
+    expect(unnamed({ status: 'failed', error: { kind: 'network', message: 'Offline' } })).toEqual({
+      loading: [],
+      failed: ['Author'],
     });
   });
 

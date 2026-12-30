@@ -1,18 +1,25 @@
-import { Download } from 'lucide-react';
+import { Download, LoaderCircle } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type { CollectionNode, ContentItem, ItemZuid } from '../../domain';
 import { nodePath } from '../../explorer-core';
-import type { ContentItemColumn } from '../content-item-presentation';
-import { exportBaseName, exportFile, saveFile, type ExportFormat } from '../export-file';
+import type { ContentItemColumn, ContentValueColumn } from '../content-item-presentation';
+import {
+  excelCellLimit,
+  exportBaseName,
+  exportFile,
+  saveFile,
+  type ExportFormat,
+} from '../export-file';
 import { loadedItemsById, loadedSnapshot, nodesByLoadState } from '../load-view';
-import { listNames, plural } from '../lib/utils';
+import { formatCount, listNames, listText, plural } from '../lib/utils';
 import {
   exportableColumns,
   exportHeaders,
   exportTable,
   inTableOrder,
   rowsUnderEveryParent,
+  unnamedColumns,
   type ExportRequest,
   type ExportView,
   type RelatedSummary,
@@ -46,7 +53,7 @@ interface RootTableExportProps extends ColumnsShown {
 export function RootTableExport(props: RootTableExportProps) {
   return (
     <ExportPopover label={`Export ${props.title}`}>
-      <RootExportPanel {...props} />
+      {(close) => <RootExportPanel {...props} onExported={close} />}
     </ExportPopover>
   );
 }
@@ -71,7 +78,7 @@ interface NestedTableExportProps extends ColumnsShown {
 export function NestedTableExport(props: NestedTableExportProps) {
   return (
     <ExportPopover label={`Export ${props.node.name}`}>
-      <NestedExportPanel {...props} />
+      {(close) => <NestedExportPanel {...props} onExported={close} />}
     </ExportPopover>
   );
 }
@@ -81,18 +88,28 @@ function ExportPopover({
   children,
 }: {
   readonly label: string;
-  readonly children: ReactNode;
+  /** The panel, given what closes it. */
+  readonly children: (close: () => void) => ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={<Button variant="outline" size="sm" aria-label={label} />}>
         <Download size={14} aria-hidden="true" /> Export
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[22rem] overflow-hidden" aria-label={label}>
-        {children}
+      <PopoverContent
+        align="end"
+        className="flex max-h-(--available-height) w-[22rem] flex-col overflow-hidden"
+        aria-label={label}
+      >
+        {children(() => setOpen(false))}
       </PopoverContent>
     </Popover>
   );
+}
+
+interface PanelProps {
+  readonly onExported: () => void;
 }
 
 function RootExportPanel({
@@ -104,7 +121,8 @@ function RootExportPanel({
   columns,
   columnVisibility,
   pinnedColumns,
-}: RootTableExportProps) {
+  onExported,
+}: RootTableExportProps & PanelProps) {
   const [rows, setRows] = useState<'filtered' | 'all'>('filtered');
   const [columnChoice, setColumnChoice] = useState<'visible' | 'all'>('visible');
   const [format, setFormat] = useState<ExportFormat>('csv');
@@ -127,7 +145,7 @@ function RootExportPanel({
 
   return (
     <>
-      <div className="grid gap-1.5 p-3.5">
+      <div className="grid min-h-0 gap-1.5 overflow-y-auto p-3.5">
         <p className="m-0 text-sm font-semibold">Export {title}</p>
         {filteredItems.length !== allItemIds.length ? (
           <Choice
@@ -188,9 +206,16 @@ function RootExportPanel({
           </fieldset>
         ) : null}
         <IncompleteNote view={view} nodes={[node, ...related.map((column) => column.node)]} />
+        <UnnamedColumnsNote view={view} root={node} node={node} columns={request.columns} />
         <StatusNote columnVisibility={columnVisibility} />
       </div>
-      <ExportFooter subject={title} view={view} format={format} request={request} />
+      <ExportFooter
+        subject={title}
+        view={view}
+        format={format}
+        request={request}
+        onExported={onExported}
+      />
     </>
   );
 }
@@ -206,7 +231,8 @@ function NestedExportPanel({
   columns,
   columnVisibility,
   pinnedColumns,
-}: NestedTableExportProps) {
+  onExported,
+}: NestedTableExportProps & PanelProps) {
   const [format, setFormat] = useState<ExportFormat>('csv');
   // An item with nothing related has nothing of its own to export.
   const [scope, setScope] = useState<'item' | 'all'>(items.length > 0 ? 'item' : 'all');
@@ -223,7 +249,7 @@ function NestedExportPanel({
 
   return (
     <>
-      <div className="grid gap-1.5 p-3.5">
+      <div className="grid min-h-0 gap-1.5 overflow-y-auto p-3.5">
         <p className="m-0 text-sm font-semibold">Export {node.name}</p>
         <Choice
           label="Rows"
@@ -242,9 +268,16 @@ function NestedExportPanel({
           </Note>
         ) : null}
         <IncompleteNote view={view} nodes={scope === 'item' ? [node] : path} />
+        <UnnamedColumnsNote view={view} root={root} node={node} columns={request.columns} />
         <StatusNote columnVisibility={columnVisibility} />
       </div>
-      <ExportFooter subject={node.name} view={view} format={format} request={request} />
+      <ExportFooter
+        subject={node.name}
+        view={view}
+        format={format}
+        request={request}
+        onExported={onExported}
+      />
     </>
   );
 }
@@ -356,6 +389,30 @@ function IncompleteNote({
   return <Note>{problems.join(' ')} The file may miss related items or rows.</Note>;
 }
 
+function UnnamedColumnsNote({
+  view,
+  root,
+  node,
+  columns,
+}: {
+  readonly view: ExportView;
+  readonly root: CollectionNode;
+  readonly node: CollectionNode;
+  readonly columns: readonly ContentValueColumn[];
+}) {
+  const { loading, failed } = unnamedColumns(view, root, node, columns);
+  return (
+    <>
+      {loading.length > 0 ? (
+        <Note>Names for {listText(loading)} are still loading, so the file would hold ZUIDs.</Note>
+      ) : null}
+      {failed.length > 0 ? (
+        <Note>Names for {listText(failed)} couldn’t load, so the file would hold ZUIDs.</Note>
+      ) : null}
+    </>
+  );
+}
+
 function Note({ children }: { readonly children: ReactNode }) {
   return (
     <p className="m-0 rounded-md border border-border bg-surface-control px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -364,45 +421,92 @@ function Note({ children }: { readonly children: ReactNode }) {
   );
 }
 
+/** Settles once the browser has painted what React just rendered. */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+}
+
+function cutCellsNote(count: number): readonly string[] {
+  if (count === 0) return [];
+  const cells = count === 1 ? '1 cell was' : `${formatCount(count)} cells were`;
+  return [
+    `${cells} cut to Excel’s ${formatCount(excelCellLimit)}-character limit. CSV and JSON keep the full text.`,
+  ];
+}
+
 function ExportFooter({
   subject,
   view,
   format,
   request,
+  onExported,
 }: {
   readonly subject: string;
   readonly view: ExportView;
   readonly format: ExportFormat;
   readonly request: ExportRequest;
-}) {
+} & PanelProps) {
   const baseName = exportBaseName(subject, view.scope, new Date());
   const rowCount = request.rows.length;
   const columnCount = exportHeaders(request).length;
+  const formatLabel = formats.find((option) => option.value === format)?.label;
+  const [preparing, setPreparing] = useState(false);
+  const [problem, setProblem] = useState<string>();
   const summary = `${plural(rowCount, 'row', 'rows')}, ${plural(columnCount, 'column', 'columns')}`;
 
-  // The file is built here, on download, because a large one takes a while.
-  function download() {
+  // The file is built here, on download, because a large one takes a while. Building it holds the
+  // page, so the button says so first.
+  async function download() {
+    if (preparing) return;
+    setPreparing(true);
+    setProblem(undefined);
+    await nextPaint();
     try {
       const file = exportFile(exportTable(view, request), format, subject, baseName);
       saveFile(file);
-      toast.success(`Downloaded ${file.name}`, { description: summary });
-    } catch (error) {
-      toast.error('The file could not be created', {
-        description: `${error instanceof Error ? error.message : String(error)}. Try fewer rows or columns, or CSV.`,
+      toast.success(`Downloaded ${file.name}`, {
+        description: [summary, ...cutCellsNote(file.cutCells)].join('. '),
       });
+      onExported();
+    } catch (error) {
+      setProblem(
+        `The file could not be created: ${error instanceof Error ? error.message : String(error)}. Try fewer rows or columns, or CSV.`,
+      );
     }
+    setPreparing(false);
   }
 
   return (
-    <div className="grid gap-2 border-t border-border bg-surface-subtle p-3.5">
-      <p className="m-0 text-xs text-muted-foreground tabular-nums">{summary}</p>
+    <div className="grid shrink-0 gap-2 border-t border-border bg-surface-subtle p-3.5">
+      <p className="m-0 text-xs text-muted-foreground tabular-nums">
+        {rowCount === 0
+          ? 'No rows to export.'
+          : columnCount === 0
+            ? 'No columns to export.'
+            : summary}
+      </p>
       <p className="m-0 truncate font-mono text-[11px] text-content-subtle">
         {baseName}.{format}
       </p>
-      <Button disabled={rowCount === 0 || columnCount === 0} onClick={download}>
-        <Download size={15} aria-hidden="true" /> Download{' '}
-        {formats.find((option) => option.value === format)?.label}
+      <Button
+        disabled={rowCount === 0 || columnCount === 0}
+        aria-disabled={preparing}
+        onClick={() => void download()}
+      >
+        {preparing ? (
+          <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" />
+        ) : (
+          <Download size={15} aria-hidden="true" />
+        )}{' '}
+        {preparing ? `Preparing ${formatLabel}…` : `Download ${formatLabel}`}
       </Button>
+      {problem ? (
+        <p className="m-0 text-xs text-destructive" role="alert">
+          {problem}
+        </p>
+      ) : null}
     </div>
   );
 }
