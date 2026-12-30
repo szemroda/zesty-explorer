@@ -260,6 +260,35 @@ export function cellText(
   return undefined;
 }
 
+/** How a collection's fields read outside its table: their labels, order, and shown values. */
+export interface ItemFieldPresentation {
+  /** Undefined for a field the schema lacks, e.g. one that only old versions hold. */
+  readonly label: (name: string) => string | undefined;
+  /** The text a table cell shows when it differs from the stored value, from cellText. */
+  readonly text: (name: string, value: unknown) => string | undefined;
+  /** Sorts by field: the schema's order, then the fields it lacks. */
+  readonly inOrder: <Value>(values: readonly Value[], nameOf: (value: Value) => string) => Value[];
+}
+
+export function itemFieldPresentation(
+  schema: Pick<CollectionSchema, 'fields'> | undefined,
+  loadedItems: () => ReadonlyMap<string, ContentItem>,
+): ItemFieldPresentation {
+  const fields = schema?.fields ?? [];
+  const columns = new Map(fields.map((field) => [field.name, fieldColumn(field)]));
+  const positions = new Map(fields.map((field, index) => [field.name, index]));
+  const position = (name: string) => positions.get(name) ?? fields.length;
+  return {
+    label: (name) => columns.get(name)?.label,
+    text: (name, value) => {
+      const column = columns.get(name);
+      return column && cellText(column, value, loadedItems);
+    },
+    inOrder: (values, nameOf) =>
+      values.toSorted((left, right) => position(nameOf(left)) - position(nameOf(right))),
+  };
+}
+
 // Zesty Manager editor page for an item; collections outside content and blocks have none.
 export function managerItemUrl(
   reference: Pick<CollectionReference, 'managerBaseUrl' | 'area' | 'modelZuid'>,

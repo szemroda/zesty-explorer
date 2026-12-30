@@ -15,7 +15,9 @@ import {
   type ValuePath,
   type VersionPair,
 } from '../item-version-comparison';
+import type { ItemFieldPresentation } from '../content-item-presentation';
 import type { SavedVersionOption } from '../item-version-preview';
+import { FieldName, ShownFieldValue } from './ItemField';
 
 type Side = 'before' | 'after';
 
@@ -125,13 +127,19 @@ function ValueContent({ value }: { readonly value: unknown }) {
 function ValueText({
   value,
   typeChanged,
+  shown,
 }: {
   readonly value: unknown;
   readonly typeChanged: boolean;
+  readonly shown: string | undefined;
 }) {
   return (
     <>
-      <ValueContent value={value} />
+      {shown === undefined ? (
+        <ValueContent value={value} />
+      ) : (
+        <ShownFieldValue shown={shown} stored={value} />
+      )}
       {typeChanged ? (
         <span className="ml-2 rounded border border-border px-1 align-top text-[10px] leading-4 text-muted-foreground">
           {jsonType(value)}
@@ -217,26 +225,32 @@ function TextDiff({
 function ChangeValues({
   change,
   pair,
+  shownText,
 }: {
   readonly change: ValueChange;
   readonly pair: VersionPair;
+  /** The text the table shows for a whole field value, when it differs from the stored one. */
+  readonly shownText: ((value: unknown) => string | undefined) | undefined;
 }) {
   if (change.kind === 'added') {
     return (
       <VersionRow side="after" version={pair.after.number}>
-        <ValueText value={change.after} typeChanged={false} />
+        <ValueText value={change.after} typeChanged={false} shown={shownText?.(change.after)} />
       </VersionRow>
     );
   }
   if (change.kind === 'removed') {
     return (
       <VersionRow side="before" version={pair.before.number}>
-        <ValueText value={change.before} typeChanged={false} />
+        <ValueText value={change.before} typeChanged={false} shown={shownText?.(change.before)} />
       </VersionRow>
     );
   }
+  const shown = { before: shownText?.(change.before), after: shownText?.(change.after) };
   // Empty text is shown as a literal, so only non-empty text is diffed.
   if (
+    shown.before === undefined &&
+    shown.after === undefined &&
     typeof change.before === 'string' &&
     typeof change.after === 'string' &&
     change.before &&
@@ -248,10 +262,10 @@ function ChangeValues({
   return (
     <div className="space-y-px">
       <VersionRow side="before" version={pair.before.number}>
-        <ValueText value={change.before} typeChanged={typeChanged} />
+        <ValueText value={change.before} typeChanged={typeChanged} shown={shown.before} />
       </VersionRow>
       <VersionRow side="after" version={pair.after.number}>
-        <ValueText value={change.after} typeChanged={typeChanged} />
+        <ValueText value={change.after} typeChanged={typeChanged} shown={shown.after} />
       </VersionRow>
     </div>
   );
@@ -282,16 +296,18 @@ function formatPath(name: string, path: ValuePath): string {
 function ChangedValueRow({
   value,
   pair,
+  fields,
 }: {
   readonly value: ChangedValue;
   readonly pair: VersionPair;
+  readonly fields: ItemFieldPresentation | undefined;
 }) {
   const [first] = value.changes;
   const wholeValue = value.changes.length === 1 && first?.path.length === 0 ? first : undefined;
   return (
     <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-4 px-3 py-3">
-      <dt className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        {value.name}
+      <dt className="min-w-0 text-xs leading-5 [overflow-wrap:anywhere]">
+        <FieldName name={value.name} label={fields?.label(value.name)} />
         {wholeValue ? <KindTag kind={wholeValue.kind} /> : null}
       </dt>
       <dd className="m-0 min-w-0 space-y-3 text-xs leading-5 text-foreground">
@@ -304,7 +320,11 @@ function ChangedValueRow({
                   <KindTag kind={change.kind} />
                 </div>
               )}
-              <ChangeValues change={change} pair={pair} />
+              <ChangeValues
+                change={change}
+                pair={pair}
+                shownText={wholeValue && fields && ((stored) => fields.text(value.name, stored))}
+              />
             </div>
           );
         })}
@@ -318,11 +338,13 @@ function ChangedValuesGroup({
   emptyMessage,
   values,
   pair,
+  fields,
 }: {
   readonly title: string;
   readonly emptyMessage: string;
   readonly values: readonly ChangedValue[];
   readonly pair: VersionPair;
+  readonly fields?: ItemFieldPresentation;
 }) {
   return (
     <section className="mt-3 first:mt-0" aria-label={title}>
@@ -339,7 +361,7 @@ function ChangedValuesGroup({
       ) : (
         <dl className="m-0 divide-y divide-border border-y border-border">
           {values.map((value) => (
-            <ChangedValueRow key={value.name} value={value} pair={pair} />
+            <ChangedValueRow key={value.name} value={value} pair={pair} fields={fields} />
           ))}
         </dl>
       )}
@@ -351,17 +373,20 @@ function ChangedValuesGroup({
 export function FieldsComparison({
   comparison,
   pair,
+  fields,
 }: {
   readonly comparison: ContentItemComparison;
   readonly pair: VersionPair;
+  readonly fields: ItemFieldPresentation;
 }) {
   return (
     <div className="mt-3 space-y-6">
       <ChangedValuesGroup
         title="Content fields"
         emptyMessage="No content field differences between these versions."
-        values={comparison.fields}
+        values={fields.inOrder(comparison.fields, ({ name }) => name)}
         pair={pair}
+        fields={fields}
       />
       <ChangedValuesGroup
         title="Technical metadata"

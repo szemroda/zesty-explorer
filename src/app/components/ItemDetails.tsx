@@ -1,8 +1,13 @@
 import { Copy, ExternalLink, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import type { ContentItem, ContentItemReference } from '../../domain';
+import type { CollectionSchema, ContentItem, ContentItemReference } from '../../domain';
 import type { ItemVersionApi } from '../../zesty-api';
-import { itemDisplayLabel, managerItemUrl } from '../content-item-presentation';
+import {
+  itemDisplayLabel,
+  itemFieldPresentation,
+  managerItemUrl,
+  type ItemFieldPresentation,
+} from '../content-item-presentation';
 import { copyText } from '../copy-text';
 import { useItemVersionPreview } from '../hooks/useItemVersionPreview';
 import {
@@ -17,6 +22,7 @@ import {
   matchesVersionPreviewOption,
   savedDescription,
 } from '../item-version-preview';
+import { FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
   HistoryPaneHeader,
@@ -42,6 +48,10 @@ interface ItemDetailsProps {
   readonly sessionToken: string;
   readonly credentialRevision: string;
   readonly item: ContentItem | undefined;
+  /** The item's collection, which names and orders its fields. */
+  readonly schema: CollectionSchema | undefined;
+  /** Every item the view holds, to name related ones. */
+  readonly loadedItems: () => ReadonlyMap<string, ContentItem>;
   readonly onClose: () => void;
   readonly onAuthenticationFailure: () => void;
   readonly finalFocus: ComponentProps<typeof DialogContent>['finalFocus'];
@@ -74,9 +84,17 @@ const htmlTag = /<\/?[a-z][^>]*>/i;
 
 /**
  * One value as it reads best: HTML formatted like the table's rich text preview, text with its
- * line breaks, structures as indented JSON, and empty values named. Copy still copies the source.
+ * line breaks, structures as indented JSON, and empty values named. `shown` replaces a value the
+ * table shows otherwise, like a related item's name. Copy still copies the source.
  */
-function FieldValue({ value }: { readonly value: unknown }) {
+function FieldValue({
+  value,
+  shown,
+}: {
+  readonly value: unknown;
+  readonly shown?: string | undefined;
+}) {
+  if (shown !== undefined) return <ShownFieldValue shown={shown} stored={value} />;
   if (value === null || value === undefined) {
     return <span className="text-muted-foreground italic">null</span>;
   }
@@ -102,14 +120,24 @@ function FieldValue({ value }: { readonly value: unknown }) {
   return formatted(value);
 }
 
-function ValuesList({ values }: { readonly values: Readonly<Record<string, unknown>> }) {
+function ValuesList({
+  values,
+  fields,
+}: {
+  readonly values: Readonly<Record<string, unknown>>;
+  /** Set for content fields; technical metadata has only names. */
+  readonly fields?: ItemFieldPresentation;
+}) {
+  const entries = Object.entries(values);
   return (
     <dl className="m-0 divide-y divide-border border-y border-border">
-      {Object.entries(values).map(([name, value]) => (
+      {(fields?.inOrder(entries, ([name]) => name) ?? entries).map(([name, value]) => (
         <div className="group relative grid grid-cols-[150px_1fr] gap-4 px-3 py-3 pr-10" key={name}>
-          <dt className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{name}</dt>
+          <dt className="min-w-0 text-xs leading-5 [overflow-wrap:anywhere]">
+            <FieldName name={name} label={fields?.label(name)} />
+          </dt>
           <dd className="m-0 min-w-0 text-xs leading-5 text-foreground [overflow-wrap:anywhere]">
-            <FieldValue value={value} />
+            <FieldValue value={value} shown={fields?.text(name, value)} />
           </dd>
           <CopyValue name={name} value={value} />
         </div>
@@ -124,6 +152,8 @@ function ItemDetailsPanel({
   sessionToken,
   credentialRevision,
   item,
+  schema,
+  loadedItems,
   onClose,
   onAuthenticationFailure,
   finalFocus,
@@ -144,6 +174,7 @@ function ItemDetailsPanel({
     sessionToken,
     credentialRevision,
   });
+  const fields = useMemo(() => itemFieldPresentation(schema, loadedItems), [schema, loadedItems]);
   const authenticationFailed = [preview.history, preview.publishings, preview.authors].some(
     (resource) => resource.error?.kind === 'authentication',
   );
@@ -370,7 +401,7 @@ function ItemDetailsPanel({
                       <h3 className="mt-3 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
                         Content fields
                       </h3>
-                      <ValuesList values={preview.selectedItem.fields} />
+                      <ValuesList values={preview.selectedItem.fields} fields={fields} />
                       <h3 className="mt-6 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
                         Technical metadata
                       </h3>
@@ -380,6 +411,7 @@ function ItemDetailsPanel({
                     <FieldsComparison
                       key={`${pair.before.number}-${pair.after.number}`}
                       comparison={comparison}
+                      fields={fields}
                       pair={pair}
                     />
                   ) : null}

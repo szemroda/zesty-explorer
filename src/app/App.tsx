@@ -101,7 +101,7 @@ import {
   clearSavedVersionsOutsideScope,
   refreshActiveSavedVersions,
 } from './hooks/publication-status-query';
-import { flattenCollectionNodes } from './load-view';
+import { flattenCollectionNodes, loadedItemsById } from './load-view';
 import { RefreshButton } from './components/RefreshButton';
 import { Button } from './components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader } from './components/ui/card';
@@ -598,12 +598,16 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           ...node.reference,
           itemZuid: item.id,
         };
-        return { item, reference: itemReference };
+        return { item, reference: itemReference, schema: loadedView.schemas.get(node.id) };
       }
     }
     return undefined;
   }, [contentScope, loadedView, selectedItemId, treeRoot]);
 
+  const loadedItems = useCallback(
+    () => (loadedView ? loadedItemsById(loadedView) : new Map<string, ContentItem>()),
+    [loadedView],
+  );
   const descendantResultsPending = loadStatus.kind === 'loading-related-data';
   const loadRelationshipSchema = useMemo(
     () => schemaLoader(api, activeToken, relationshipSchemaSemaphore),
@@ -1627,6 +1631,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         api={api}
         item={selectedItemContext?.item}
         reference={selectedItemContext?.reference}
+        schema={selectedItemContext?.schema}
+        loadedItems={loadedItems}
         sessionToken={activeToken}
         credentialRevision={credentialRevision}
         onAuthenticationFailure={() => setPreviewAuthenticationFailureRevision(credentialRevision)}

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { Effect } from 'effect';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ContentItem } from '../../domain';
+import type { CollectionSchema, ContentItem } from '../../domain';
 import { choose, itemReference } from '../../test/app-helpers';
 import type { ItemVersionApi } from '../../zesty-api';
 import { ItemDetails } from './ItemDetails';
@@ -13,6 +13,15 @@ const currentItem: ContentItem = {
   fields: { title: 'Current title' },
   metadata: { version: 1 },
   raw: { title: 'Current raw title' },
+};
+
+const schema: CollectionSchema = {
+  modelZuid: '6-model',
+  label: 'Articles',
+  fields: [
+    { id: '12-title', name: 'title', label: 'Title', kind: 'text' },
+    { id: '12-author', name: 'author', label: 'Written by', kind: 'relationship' },
+  ],
 };
 
 // A saved version of the item with `title` and `raw` content.
@@ -47,6 +56,10 @@ function renderDetails(api: Partial<ItemVersionApi>, onAuthenticationFailure = v
         sessionToken="session-token"
         credentialRevision="test-credentials"
         item={currentItem}
+        schema={schema}
+        loadedItems={() =>
+          new Map([['7-ada', { ...currentItem, id: '7-ada', fields: { name: 'Ada' } }]])
+        }
         finalFocus={createRef<HTMLElement>()}
         onClose={vi.fn()}
         onAuthenticationFailure={onAuthenticationFailure}
@@ -101,6 +114,27 @@ describe('ItemDetails', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Raw JSON' }));
     expect(screen.getByText(/Historical raw title/)).toBeInTheDocument();
     expect(screen.queryByText(/Current raw title/)).not.toBeInTheDocument();
+  });
+
+  it('names, orders, and shows fields like the table, in one version and in a comparison', async () => {
+    const saved = (number: number, author: string) => {
+      const { item, ...rest } = version(number);
+      return { ...rest, item: { ...item, fields: { legacy: 'x', author, title: 'Same' } } };
+    };
+    renderDetails({
+      loadItemVersions: () => Effect.succeed([saved(3, '7-ada'), saved(2, '7-gone')]),
+    });
+    fireEvent.click(await screen.findByRole('radio', { name: /Version 3/ }));
+
+    const terms = () => screen.getAllByRole('term').map((term) => term.textContent);
+    expect(terms().slice(0, 3)).toEqual(['Titletitle', 'Written byauthor', 'legacy']);
+    expect(screen.getByText('7-ada').parentElement).toHaveTextContent('Ada 7-ada');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(terms()[0]).toBe('Written byauthor');
+    expect(screen.getByRole('region', { name: 'Content fields' })).toHaveTextContent(
+      'v27-gonev3Ada 7-ada',
+    );
   });
 
   it('shows safe diagnostics for a failed source and reports authentication failures', async () => {
