@@ -80,6 +80,16 @@ function collectionQueryKey(
   ] as const;
 }
 
+/** A view's query key without the time its root loaded, which a refresh changes. */
+function viewIdentity(queryKey: readonly unknown[]): readonly unknown[] {
+  return queryKey.toSpliced(1, 1);
+}
+
+function isTokenRejected(error: Error | null | undefined): boolean {
+  const failure = error instanceof ViewLoadError ? error.failure : explorerFailure(error ?? null);
+  return failure?.kind === 'authentication';
+}
+
 /**
  * An inactive view always leaves, because it holds on to the collections it was built from and
  * can be rebuilt from the cache. Small earlier collections stay cached for a quick return. Large
@@ -244,20 +254,27 @@ export function useLoadedView({
     },
   });
 
+  const viewQueryKey =
+    root && contentScope
+      ? [
+          'view',
+          rootQuery.dataUpdatedAt,
+          credentials.revision,
+          contentScope,
+          ...viewLoadKey(root, contentScope),
+        ]
+      : ['view', 'closed'];
+  const viewHash = hashKey(viewIdentity(viewQueryKey));
   const viewQuery = useQuery<LoadedView, Error>({
-    queryKey:
-      root && contentScope
-        ? [
-            'view',
-            credentials.revision,
-            rootQuery.dataUpdatedAt,
-            contentScope,
-            ...viewLoadKey(root, contentScope),
-          ]
-        : ['view', 'closed'],
+    queryKey: viewQueryKey,
     enabled: enabled && Boolean(rootQuery.data),
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
+    // A refreshed root rebuilds the same view; related items stay on screen until it is ready.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && hashKey(viewIdentity(previousQuery.queryKey)) === viewHash
+        ? previous
+        : undefined,
     queryFn: async ({ signal }) => {
       if (!root || !contentScope || !credentials.sessionToken || !rootQuery.data) {
         throw new Error('Collection request is not ready.');
@@ -265,9 +282,10 @@ export function useLoadedView({
       return loadView(root, contentScope, rootQuery.data, async (node, itemLimit) => {
         signal.throwIfAborted();
         // The next view may wait for the same download, so a view that ends doesn't stop it.
+        const queryKey = collectionQueryKey(credentials.revision, node, contentScope);
         const load = (staleTime: number) =>
           queryClient.fetchQuery({
-            queryKey: collectionQueryKey(credentials.revision, node, contentScope),
+            queryKey,
             staleTime,
             // Nothing observes it, so by default it would download again after five minutes.
             gcTime: Number.POSITIVE_INFINITY,
@@ -282,18 +300,34 @@ export function useLoadedView({
                 collectionSignal,
               ),
           });
-        const loaded = await load(Number.POSITIVE_INFINITY);
+        // A failed refresh leaves the items loaded before, which are better than none.
+        const kept = () => {
+          const state = queryClient.getQueryState<LoadedCollection>(queryKey);
+          return isTokenRejected(state?.error) || state?.status !== 'error'
+            ? undefined
+            : state.data;
+        };
+        const loaded =
+          kept() ??
+          (await load(Number.POSITIVE_INFINITY).catch((error: unknown) => {
+            const earlier = kept();
+            if (earlier) return earlier;
+            throw error;
+          }));
         return fillsItemLimit(loaded, itemLimit) ? loaded : load(0);
       });
     },
   });
 
   const loadedView = useMemo(() => {
-    if (viewQuery.data) return viewQuery.data;
-    if (!root || !contentScope || !rootQuery.data) return undefined;
-    return rootLoadedView(root, contentScope, rootQuery.data);
-  }, [contentScope, root, rootQuery.data, viewQuery.data]);
-  const rootFailure = languagesFailure ?? explorerFailure(rootQuery.error);
+    if (!root || !contentScope || !rootQuery.data) return viewQuery.data;
+    if (viewQuery.data && !viewQuery.isPlaceholderData) return viewQuery.data;
+    return rootLoadedView(root, contentScope, rootQuery.data, viewQuery.data);
+  }, [contentScope, root, rootQuery.data, viewQuery.data, viewQuery.isPlaceholderData]);
+  // A root that only failed to refresh keeps the items it loaded before.
+  const refreshFailed = rootQuery.data !== undefined && !isTokenRejected(rootQuery.error);
+  const rootFailure =
+    languagesFailure ?? (refreshFailed ? undefined : explorerFailure(rootQuery.error));
 
   const currentKeys = useMemo(
     () =>
@@ -359,7 +393,7 @@ export function useLoadedView({
       enabled,
       Boolean(rootQuery.data),
       rootFailure,
-      viewQuery.isFetching,
+      viewQuery.isFetching && !viewQuery.isPlaceholderData,
       requiresCompleteView,
       // Progress belongs to the running load, not to a root that is still waiting to start.
       rootQuery.isFetching ? rootProgress : undefined,

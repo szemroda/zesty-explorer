@@ -1,3 +1,4 @@
+import { LoaderCircle } from 'lucide-react';
 import {
   type ColumnSizingState,
   type ColumnVisibilityState,
@@ -95,6 +96,34 @@ export function RootTableSkeleton({
       </div>
       <TableSkeleton label={`Loading ${title}`} rows={8} />
     </section>
+  );
+}
+
+/** Floats over the previous items while the ones replacing them load. */
+export function ReplacingItemsStatus({
+  label,
+  progress,
+}: {
+  readonly label: string;
+  readonly progress?: CollectionLoadProgress | undefined;
+}) {
+  return (
+    // No height of its own, so the items below stay where they are.
+    <div className="sticky top-[84px] z-20 flex h-0 justify-center" role="status">
+      <span className="flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-4 text-sm whitespace-nowrap shadow-xl">
+        <LoaderCircle
+          size={14}
+          className="text-primary motion-safe:animate-spin"
+          aria-hidden="true"
+        />
+        {label}
+        {progress ? (
+          <span className="text-muted-foreground tabular-nums" aria-hidden="true">
+            {formatCount(progress.loaded)}
+          </span>
+        ) : null}
+      </span>
+    </div>
   );
 }
 

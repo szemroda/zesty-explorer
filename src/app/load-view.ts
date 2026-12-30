@@ -123,14 +123,17 @@ export async function loadCollection(
   return { schema: result.success[0], snapshot: result.success[1], itemLimit };
 }
 
+/** A view of the loaded root, with the related collections of `earlier` until its own load. */
 export function rootLoadedView(
   root: CollectionNode,
   scope: ContentScope,
   loaded: LoadedCollection,
+  earlier?: LoadedView,
 ): LoadedView {
   return {
     snapshots: {
       snapshots: new Map([
+        ...(earlier?.snapshots.snapshots ?? []),
         [
           snapshotQueryKey(root.reference, scope),
           loaded.snapshot.partial
@@ -140,8 +143,8 @@ export function rootLoadedView(
       ]),
       totalItems: loaded.snapshot.items.length,
     },
-    schemas: new Map([[root.id, loaded.schema]]),
-    schemaErrors: new Map(),
+    schemas: new Map([...(earlier?.schemas ?? []), [root.id, loaded.schema]]),
+    schemaErrors: new Map(earlier?.schemaErrors),
   };
 }
 

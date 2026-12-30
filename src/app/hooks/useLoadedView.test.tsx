@@ -16,6 +16,7 @@ import { collectionNode, queryClientWrapper } from '../../test/fixtures';
 import type { CollectionApi } from '../../zesty-api';
 import type { LoadedCollection } from '../load-view';
 import { useLoadedView } from './useLoadedView';
+import { useShownView } from './useShownView';
 
 const generated = generateRelationshipGraph(2);
 const root = collectionNode('node-root', '6-root');
@@ -212,6 +213,72 @@ describe('loaded view query', () => {
     loads.length = 0;
     rerender({ contentState: 'latest' });
     await waitFor(() => expect(loads.toSorted()).toEqual(['6-child latest', '6-root latest']));
+  });
+
+  it('keeps the items loaded before when a refresh fails', async () => {
+    let online = true;
+    const { result } = renderLoadedView(
+      collectionApi({
+        loadCollectionSnapshot: (reference, scope) =>
+          online
+            ? loadSnapshot(reference, scope, '')
+            : Effect.fail({ kind: 'network', message: 'Unreachable' }),
+      }),
+      { root: collectionNode('node-root', '6-root', [collectionNode('node-child', '6-child')]) },
+    );
+    const statuses = () =>
+      [...(result.current.loadedView?.snapshots.snapshots.values() ?? [])].map((s) => s.status);
+    await waitFor(() => expect(statuses()).toEqual(['complete', 'complete']));
+
+    online = false;
+    let refreshed: boolean | undefined;
+    await act(async () => {
+      refreshed = await result.current.refresh();
+    });
+    expect(refreshed).toBe(false);
+    expect(result.current.status).toEqual({ kind: 'ready' });
+    expect(statuses()).toEqual(['complete', 'complete']);
+  });
+
+  it('shows the view of the open root until its other content state loads', async () => {
+    let finishLoad = () => {};
+    const published = new Promise<void>((resolve) => {
+      finishLoad = resolve;
+    });
+    const api = collectionApi({
+      loadCollectionSnapshot: (reference, scope) =>
+        Effect.promise(async () => {
+          if (scope.state === 'published') await published;
+          return { ...collectionSnapshot(reference.modelZuid), state: scope.state };
+        }),
+    });
+    const { result, rerender } = renderHook(
+      ({ contentState, shownRoot }: { contentState: ContentState; shownRoot: CollectionNode }) =>
+        useShownView(
+          shownRoot,
+          useLoadedView({
+            api,
+            root: shownRoot,
+            contentState,
+            language: 'en-US',
+            sessionToken: 'session-token',
+            enabled: true,
+            requiresCompleteView: false,
+          }),
+        )?.rootSnapshot.state,
+      {
+        initialProps: { contentState: 'latest', shownRoot: root },
+        wrapper: queryClientWrapper(new QueryClient()),
+      },
+    );
+    await waitFor(() => expect(result.current).toBe('latest'));
+
+    rerender({ contentState: 'published', shownRoot: root });
+    expect(result.current).toBe('latest');
+    rerender({ contentState: 'published', shownRoot: collectionNode('node-other', '6-other') });
+    expect(result.current).toBeUndefined();
+    finishLoad();
+    await waitFor(() => expect(result.current).toBe('published'));
   });
 
   it('retries only the collections that failed', async () => {

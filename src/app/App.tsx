@@ -67,7 +67,7 @@ import { InstanceDialog, InstanceSwitcherButton } from './components/InstanceSwi
 import { RootPicker } from './components/RootPicker';
 import { ErrorTechnicalDetails } from './components/ErrorTechnicalDetails';
 import { ItemDetails } from './components/ItemDetails';
-import { RootTable, RootTableSkeleton } from './components/RootTable';
+import { RootTable, ReplacingItemsStatus, RootTableSkeleton } from './components/RootTable';
 import { PublicationStatusProvider } from './components/PublicationStatusCell';
 import {
   clearModelPublicationsOutsideScope,
@@ -88,6 +88,7 @@ import { codeStateLabels, shareableFileFilter } from './code-presentation';
 import { copyText } from './copy-text';
 import { describeExplorerError } from './error-message';
 import { useLoadedView } from './hooks/useLoadedView';
+import { useShownView } from './hooks/useShownView';
 import { LanguagePicker } from './components/LanguagePicker';
 import { useCollectionCatalog } from './hooks/useCollectionCatalog';
 import { useRelatedBuild } from './hooks/useRelatedBuild';
@@ -297,9 +298,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     initialView?.root.reference,
   );
   const [treeRoot, setTreeRoot] = useState<CollectionNode | undefined>(initialView?.root);
-  // The view's height while other content of the same root loads, so the page keeps its scroll.
-  const [reservedHeight, setReservedHeight] = useState<number>();
-  const viewContent = useRef<HTMLElement>(null);
   const [contentState, setContentState] = useState<ContentState>(
     initialView?.contentState ?? 'latest',
   );
@@ -471,7 +469,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     languages,
     loadedView,
     rootSnapshot,
-    rootSchema,
     status: loadStatus,
     authenticationFailed,
     isIncomplete: viewIsIncomplete,
@@ -550,6 +547,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     },
     [catalogQuery, isRefreshing, queryClient, refreshCollections],
   );
+  const shownView = useShownView(treeRoot, loadedViewQuery);
+  const replacingView = loadStatus.kind === 'loading-root' && shownView !== undefined;
   const rootFailure = loadStatus.kind === 'failed' ? loadStatus.failure : undefined;
   const queryErrorMessage = rootFailure
     ? describeExplorerError(rootFailure, window.location.origin)
@@ -885,15 +884,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     );
   }
 
-  /** Before other content of the open root loads. */
-  function keepHeightWhileLoading() {
-    setReservedHeight(viewContent.current?.offsetHeight);
-  }
-
   /** Another root starts from its top. */
   function forgetPlace() {
     tabScroll.current.delete('explorer');
-    setReservedHeight(undefined);
     if (visibleTab === 'explorer') window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
@@ -1290,7 +1283,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 value={[contentState]}
                 onValueChange={([next]) => {
                   if (!next) return;
-                  keepHeightWhileLoading();
                   setContentState(next);
                 }}
               >
@@ -1302,7 +1294,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   languages={languages}
                   value={contentScope.language}
                   onChange={(language) => {
-                    keepHeightWhileLoading();
                     setLanguageChoice(
                       language.isDefault
                         ? undefined
@@ -1389,11 +1380,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           </aside>
         ) : null}
 
-        <section
-          ref={viewContent}
-          className="min-w-0 p-4 lg:p-6"
-          style={{ minHeight: loadStatus.kind === 'loading-root' ? reservedHeight : undefined }}
-        >
+        <section className="min-w-0 p-4 lg:p-6">
           {encodedView && encodedView.length > 8_000 ? (
             <p
               className="border-border bg-muted mb-4 rounded-md border px-3 py-2 text-sm"
@@ -1495,7 +1482,13 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
             </Card>
           ) : null}
 
-          {screen === 'view' && loadStatus.kind === 'loading-root' ? (
+          {screen === 'view' && loadStatus.kind === 'loading-root' && replacingView ? (
+            <ReplacingItemsStatus
+              label={`Loading ${contentState} ${contentScope?.language ?? ''} items…`}
+              progress={loadStatus.progress}
+            />
+          ) : null}
+          {screen === 'view' && loadStatus.kind === 'loading-root' && !replacingView ? (
             <RootTableSkeleton title={rootName} progress={loadStatus.progress} />
           ) : null}
           {screen === 'view' && rootFailure ? (
@@ -1522,13 +1515,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               </CardFooter>
             </Card>
           ) : null}
-          {screen === 'view' &&
-          loadedView &&
-          treeRoot &&
-          contentScope &&
-          rootSnapshot &&
-          rootSchema ? (
-            <>
+          {screen === 'view' && treeRoot && shownView ? (
+            <div
+              className="transition-opacity delay-150 duration-150 inert:opacity-60"
+              inert={replacingView}
+            >
               {descendantResultsPending ? (
                 <p
                   className="border-amber-500/40 bg-amber-500/10 mb-4 rounded-md border px-3 py-2 text-sm"
@@ -1553,17 +1544,17 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 api={api}
                 sessionToken={activeToken}
                 credentialRevision={credentialRevision}
-                contentState={contentState}
+                contentState={shownView.contentScope.state}
               >
                 <RootTable
                   key={`${treeRoot.reference.instanceZuid}:${treeRoot.reference.modelZuid}:${treeRoot.id}`}
                   title={rootName}
-                  schema={rootSchema}
-                  snapshot={rootSnapshot}
+                  schema={shownView.rootSchema}
+                  snapshot={shownView.rootSnapshot}
                   reference={treeRoot.reference}
                   treeRoot={treeRoot}
-                  loadedView={loadedView}
-                  contentScope={contentScope}
+                  loadedView={shownView.loadedView}
+                  contentScope={shownView.contentScope}
                   resultsPending={descendantResultsPending || viewPublications.kind === 'loading'}
                   publishedVersion={
                     viewPublications.kind === 'ready'
@@ -1579,7 +1570,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   headingRef={focusOpenedView}
                 />
               </PublicationStatusProvider>
-            </>
+            </div>
           ) : null}
         </section>
       </div>
