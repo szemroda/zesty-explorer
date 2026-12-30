@@ -1,8 +1,9 @@
 // The saved versions list and version pickers shared by item history and code history.
 import { Check, Clock3, History, LoaderCircle, Search } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { ExplorerError } from '../../domain';
 import { describeExplorerError } from '../error-message';
+import type { VersionPreviewResource } from '../hooks/useItemVersionPreview';
 import type { VersionNumberPair, VersionPair } from '../item-version-comparison';
 import { authorLabel, formattedDate, type SavedVersionOption } from '../item-version-preview';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
@@ -147,31 +148,84 @@ function PublishSchedule({ option }: { readonly option: SavedVersionOption }) {
   );
 }
 
-/** A failed history source with its recovery advice and a retry. `recovery` replaces the advice. */
+/**
+ * The failure of one history source, with its recovery advice and a Retry that keeps focus while it
+ * runs; nothing while the source is fine. `staleLabel` says that what loaded before still shows.
+ */
 export function ResourceNotice({
+  resource,
   label,
+  staleLabel = label,
   recovery,
-  error,
-  retry,
 }: {
+  readonly resource: VersionPreviewResource;
   readonly label: string;
-  readonly recovery?: string;
-  readonly error: ExplorerError;
-  readonly retry: () => Promise<void>;
+  readonly staleLabel?: string;
+  /** Replaces the advice for the kind of failure. */
+  readonly recovery?: string | undefined;
 }) {
-  const advice = recovery ?? describeExplorerError(error, window.location.origin).recovery;
+  // A retried query forgets its failure, so the notice holds it until the retry settles.
+  const [retried, setRetried] = useState<ExplorerError>();
+  const button = useRef<HTMLButtonElement>(null);
+  const error = resource.error ?? retried;
+  if (!error) return null;
+  const retry = async () => {
+    setRetried(error);
+    const recovered = await resource.retry();
+    if (recovered && document.activeElement === button.current) {
+      button.current
+        ?.closest('aside')
+        ?.querySelector<HTMLElement>('input, [role="combobox"]')
+        ?.focus();
+    }
+    setRetried(undefined);
+  };
   return (
     <div
-      className="rounded-md border border-destructive/35 bg-destructive/10 p-2 text-xs"
+      className="rounded-md border border-destructive/35 bg-destructive/10 px-2.5 py-2 text-xs"
       role="alert"
     >
-      <p>{label}</p>
-      <p className="mt-1 text-muted-foreground">{advice}</p>
-      <ErrorTechnicalDetails error={error} />
-      <Button className="mt-2 h-7" size="sm" variant="outline" onClick={() => void retry()}>
-        Retry
-      </Button>
+      <div className="flex items-start justify-between gap-2">
+        <p className="m-0">{resource.isLoaded ? staleLabel : label}</p>
+        <Button
+          ref={button}
+          className="-my-0.5 -mr-1 h-6 shrink-0 px-2 text-xs"
+          size="sm"
+          variant="outline"
+          disabled={retried !== undefined}
+          focusableWhenDisabled
+          onClick={() => void retry()}
+        >
+          {retried ? 'Retrying…' : 'Retry'}
+        </Button>
+      </div>
+      <p className="m-0 mt-1 text-[11px] leading-4 text-muted-foreground">
+        {recovery ?? describeExplorerError(error, window.location.origin).recovery}
+      </p>
+      <ErrorTechnicalDetails className="mt-2" error={error} />
     </div>
+  );
+}
+
+/** Says that a search found no version, or that it cannot tell while authors or statuses load. */
+export function NoVersionsFound({
+  sources,
+}: {
+  /** What else the search reads besides version numbers, by name. */
+  readonly sources: readonly (readonly [name: string, resource: VersionPreviewResource])[];
+}) {
+  const names = (matches: (resource: VersionPreviewResource) => boolean) =>
+    sources.filter(([, resource]) => matches(resource)).map(([name]) => name);
+  const pending = names((resource) => resource.isLoading);
+  const unavailable = names((resource) => !resource.isLoading && !resource.isLoaded);
+  return (
+    <p className="px-2 py-6 text-center text-xs text-muted-foreground" role="status">
+      {pending.length > 0
+        ? `No match yet. Still checking ${pending.join(' and ')}…`
+        : unavailable.length > 0
+          ? `No version number matches. Search cannot check ${unavailable.join(' and ')}, which could not load.`
+          : 'No saved versions match this search.'}
+    </p>
   );
 }
 
@@ -378,6 +432,7 @@ export function SavedVersionsSidebar({
   search,
   onSearchChange,
   searchRef,
+  checking,
   children,
 }: {
   readonly isLoading: boolean;
@@ -390,6 +445,8 @@ export function SavedVersionsSidebar({
   readonly onSearchChange: (search: string) => void;
   /** The search field, which the dialog focuses when it opens. */
   readonly searchRef?: Ref<HTMLInputElement>;
+  /** What still loads about the listed versions, e.g. "Checking publication status…". */
+  readonly checking?: string | undefined;
   readonly children: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -412,9 +469,11 @@ export function SavedVersionsSidebar({
             <History className="text-primary" size={14} aria-hidden="true" /> Saved versions
           </span>
           <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
-            {search && !isLoading && total !== undefined
-              ? `${found} of ${total}`
-              : `${isLoading ? '…' : (total ?? '—')} total`}
+            {isLoading || total === undefined
+              ? ''
+              : search
+                ? `${found} of ${total}`
+                : `${total} total`}
           </span>
         </div>
         {search === undefined ? null : (
@@ -461,6 +520,16 @@ export function SavedVersionsSidebar({
         ) : null}
         {children}
       </div>
+      {/* Below the list, so it never moves the versions when it goes. */}
+      {checking ? (
+        <p
+          className="m-0 flex items-center gap-2 border-t border-border px-5 py-2 text-[11px] text-muted-foreground"
+          role="status"
+        >
+          <LoaderCircle className="motion-safe:animate-spin" size={12} aria-hidden="true" />
+          {checking}
+        </p>
+      ) : null}
     </aside>
   );
 }

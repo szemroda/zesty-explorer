@@ -307,7 +307,7 @@ export function useCodeFileHistory({
   return {
     options,
     total: list?.total ?? 0,
-    versions: historyResource(versionsQuery),
+    versions: { ...historyResource(versionsQuery), isLoaded: list !== undefined },
     authors: historyResource(authorsQuery),
   };
 }

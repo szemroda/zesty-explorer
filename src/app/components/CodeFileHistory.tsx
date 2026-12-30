@@ -27,6 +27,7 @@ import { SideBySideComparison } from './ItemVersionComparison';
 import {
   HistoryPaneHeader,
   ModeToggle,
+  NoVersionsFound,
   ResourceNotice,
   VersionBadges,
   VersionCardList,
@@ -102,7 +103,7 @@ export function CodeFileHistory({
   const { options } = history;
   const visibleOptions = useMemo(() => searchVersionOptions(options, search), [options, search]);
   const selected = options.find((option) => option.number === selectedNumber) ?? options[0];
-  const historyLoaded = !history.versions.isLoading && !history.versions.error;
+  const historyLoaded = history.versions.isLoaded;
   const pair = useMemo(
     () =>
       mode === 'compare' && historyLoaded
@@ -140,7 +141,7 @@ export function CodeFileHistory({
     ) : null;
   const comparisonUnavailable = history.versions.isLoading
     ? 'Saved versions are loading…'
-    : history.versions.error
+    : !historyLoaded
       ? 'Saved versions could not load.'
       : options.length < 2
         ? 'This file has only one saved version.'
@@ -209,29 +210,26 @@ export function CodeFileHistory({
             onSearchChange={setSearch}
             searchRef={searchInput}
           >
-            {history.versions.error ? (
-              <ResourceNotice
-                label={history.versions.error.message}
-                {...(history.versions.error.kind === 'missing-resource'
-                  ? { recovery: 'Refresh the Code tab to update its file list.' }
-                  : {})}
-                error={history.versions.error}
-                retry={history.versions.retry}
-              />
-            ) : null}
+            <ResourceNotice
+              resource={history.versions}
+              label={history.versions.error?.message ?? 'Saved versions could not load.'}
+              recovery={
+                history.versions.error?.kind === 'missing-resource'
+                  ? 'Refresh the Code tab to update its file list.'
+                  : undefined
+              }
+            />
             {history.total > options.length ? (
               <p className="px-2 text-xs text-muted-foreground" role="status">
                 Zesty returned only the newest {options.length} of {history.total} saved versions.
                 Older versions are not listed.
               </p>
             ) : null}
-            {history.authors.error ? (
-              <ResourceNotice
-                label="Authors could not load."
-                error={history.authors.error}
-                retry={history.authors.retry}
-              />
-            ) : null}
+            <ResourceNotice
+              resource={history.authors}
+              label="Authors could not load."
+              staleLabel="Couldn't refresh authors. Showing previously loaded names."
+            />
             {mode === 'compare' ? (
               pair ? (
                 <VersionPairSelect options={options} pair={pair} onChange={setChosenPair} />
@@ -244,9 +242,7 @@ export function CodeFileHistory({
                   onSelect={previewVersion}
                 />
                 {options.length > 0 && visibleOptions.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                    No saved versions match this search.
-                  </p>
+                  <NoVersionsFound sources={[['authors', history.authors]]} />
                 ) : null}
               </>
             )}

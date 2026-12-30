@@ -161,6 +161,36 @@ describe('ItemDetails', () => {
     await waitFor(() => expect(onAuthenticationFailure).toHaveBeenCalled());
   });
 
+  it('keeps focus through Retry and says what a search cannot check yet', async () => {
+    let online = false;
+    renderDetails({
+      loadItemVersions: () =>
+        Effect.suspend(() =>
+          online
+            ? Effect.succeed([version(3), version(2)])
+            : Effect.fail({ kind: 'network' as const, message: 'Offline.' }),
+        ),
+      loadItemPublishings: () => Effect.never,
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved versions could not load.');
+
+    online = true;
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveTextContent('Retrying…');
+    expect(retry).toHaveFocus();
+    const search = screen.getByRole('searchbox', { name: 'Search saved versions' });
+    await waitFor(() => expect(search).toHaveFocus());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    expect(screen.getByText('Checking publication status…')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'published' } });
+    expect(
+      screen.getByText('No match yet. Still checking publication status…'),
+    ).toBeInTheDocument();
+  });
+
   it('lists saved versions before their statuses load and moves through them with arrow keys from one Tab stop', async () => {
     renderDetails({
       loadItemVersions: () => Effect.succeed([version(3), version(2)]),

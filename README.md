@@ -90,6 +90,7 @@ V1 assumes one open tab: multiple tabs can multiply the request rate, and a cool
 - Pinned columns stay in place while a table scrolls sideways, as long as 240 pixels remain for the other columns.
 - A collection node shares its filters, columns, widths, and sorting across every rendered occurrence. Nested page numbers and expanded rows remain local UI state.
 - An item's name, or its details button, opens read-only item history. Choose any saved version to inspect its content fields, technical metadata, and raw JSON together; status badges identify the latest saved, currently published, and scheduled versions when Zesty returns that information. Save times use the browser's locale and time zone, and authors appear when the active session can resolve them.
+- `Compare` shows what changed between two saved versions; `Compare published with latest` picks that pair. Search saved versions by number (`v7` finds only version 7), author, or status.
 - Closing item history resets its selected version. Responses remain cached for five minutes while inactive, then refresh in the background when reopened. The external-link button opens the same item in the matching Zesty Manager deployment.
 - Content HTML is shown as inert text; it is never executed.
 
@@ -105,7 +106,7 @@ Zesty's validation rules are not public, so row findings are predictions. The ch
 
 A view supports at most 20 collection nodes and five levels.
 
-Item history remains usable when publishing status or author information fails to load. Each failed source has its own retry.
+Item history remains usable when publishing status or author information fails to load. Each failed source has its own retry, and versions loaded before a failed refresh stay on screen.
 
 Code history, opened with `History` beside a Code tab file, previews and compares the file's saved versions. Zesty returns at most the newest 1,000 versions of a file; when older ones exist, code history says so.
 

@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import type { ExplorerError, ExplorerRequestOperation } from '../../domain';
+import { cn } from '../lib/utils';
 import { CopyButton } from './CopyButton';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
 
@@ -44,13 +45,14 @@ function technicalDetailsLines(error: ExplorerError): readonly string[] {
 
 interface ErrorTechnicalDetailsProps {
   readonly error: ExplorerError;
+  readonly className?: string;
 }
 
-export function ErrorTechnicalDetails({ error }: ErrorTechnicalDetailsProps) {
+export function ErrorTechnicalDetails({ error, className }: ErrorTechnicalDetailsProps) {
   const details = technicalDetailsLines(error).join('\n');
 
   return (
-    <Collapsible className="mt-3 rounded-lg border border-border bg-background/35">
+    <Collapsible className={cn('mt-3 rounded-lg border border-border bg-background/35', className)}>
       <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 [&[data-panel-open]>svg]:rotate-180">
         Technical details
         <ChevronDown aria-hidden="true" className="size-3.5 transition-transform" />

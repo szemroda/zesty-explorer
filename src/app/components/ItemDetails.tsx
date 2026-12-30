@@ -27,6 +27,7 @@ import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
   HistoryPaneHeader,
   ModeToggle,
+  NoVersionsFound,
   ResourceNotice,
   VersionBadges,
   VersionCardList,
@@ -184,7 +185,7 @@ function ItemDetailsPanel({
     [preview.history.isLoading, preview.options, search],
   );
   const selected = preview.selectedOption;
-  const historyLoaded = !preview.history.isLoading && !preview.history.error;
+  const historyLoaded = preview.history.isLoaded;
   const pair =
     mode === 'compare' && historyLoaded
       ? resolveVersionPair(preview.options, selected?.number, chosenPair)
@@ -192,7 +193,7 @@ function ItemDetailsPanel({
   const comparison = pair ? compareContentItems(pair.before.item, pair.after.item) : undefined;
   const comparisonUnavailable = preview.history.isLoading
     ? 'Saved versions are loading…'
-    : preview.history.error
+    : !historyLoaded
       ? 'Saved versions could not load.'
       : preview.options.length < 2
         ? 'This item has only one saved version.'
@@ -265,33 +266,32 @@ function ItemDetailsPanel({
         <div className="grid min-h-0 grid-cols-[285px_minmax(0,1fr)]">
           <SavedVersionsSidebar
             isLoading={preview.history.isLoading}
-            total={preview.history.error ? undefined : preview.options.length}
+            total={historyLoaded ? preview.options.length : undefined}
             searchRef={searchInput}
             found={visibleOptions.length}
             search={mode === 'view' ? search : undefined}
             onSearchChange={setSearch}
+            checking={
+              historyLoaded && preview.publishings.isLoading
+                ? 'Checking publication status…'
+                : undefined
+            }
           >
-            {preview.history.error ? (
-              <ResourceNotice
-                label="Saved versions could not load."
-                error={preview.history.error}
-                retry={preview.history.retry}
-              />
-            ) : null}
-            {preview.publishings.error ? (
-              <ResourceNotice
-                label="Publishing statuses could not load."
-                error={preview.publishings.error}
-                retry={preview.publishings.retry}
-              />
-            ) : null}
-            {preview.authors.error ? (
-              <ResourceNotice
-                label="Authors could not load."
-                error={preview.authors.error}
-                retry={preview.authors.retry}
-              />
-            ) : null}
+            <ResourceNotice
+              resource={preview.history}
+              label="Saved versions could not load."
+              staleLabel="Couldn't refresh saved versions. Showing previously loaded versions."
+            />
+            <ResourceNotice
+              resource={preview.publishings}
+              label="Publication status could not load."
+              staleLabel="Couldn't refresh publication status. Showing the one loaded before."
+            />
+            <ResourceNotice
+              resource={preview.authors}
+              label="Authors could not load."
+              staleLabel="Couldn't refresh authors. Showing previously loaded names."
+            />
             {mode === 'compare' ? (
               pair ? (
                 <VersionPairSelect options={preview.options} pair={pair} onChange={setChosenPair} />
@@ -308,9 +308,12 @@ function ItemDetailsPanel({
                   onSelect={previewVersion}
                 />
                 {!preview.history.isLoading && visibleOptions.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                    No saved versions match this search.
-                  </p>
+                  <NoVersionsFound
+                    sources={[
+                      ['authors', preview.authors],
+                      ['publication status', preview.publishings],
+                    ]}
+                  />
                 ) : null}
               </>
             )}
