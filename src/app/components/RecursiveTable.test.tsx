@@ -309,6 +309,51 @@ describe('recursive collection tables', () => {
     expect(onViewFiltersChange).toHaveBeenLastCalledWith([]);
   });
 
+  it('moves between cells with arrow keys, as one tab stop per table', async () => {
+    render(
+      rootTable({
+        treeRoot: {
+          ...root,
+          presentation: {
+            ...root.presentation,
+            sort: { fieldPath: ['fields', 'title'], direction: 'asc' as const },
+          },
+        },
+      }),
+    );
+    const nested = await expandFirstParent();
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    const inTabOrder = (table: HTMLElement) =>
+      [...table.querySelectorAll('button, a, [tabindex]')].filter(
+        (element) =>
+          element.closest('[role="grid"]') === table &&
+          element.closest('[data-grid-row]') &&
+          element.getAttribute('tabindex') !== '-1',
+      );
+    const [rootGrid] = within(rootRegion()).getAllByRole('grid');
+
+    within(rootGrid!)
+      .getAllByRole('button', { name: /^Title/ })[0]!
+      .focus();
+    press('ArrowDown');
+    expect(document.activeElement).toHaveTextContent(/^Parent 0$/);
+    press('ArrowLeft');
+    expect(document.activeElement).toHaveAccessibleName('Open Parent 0 in Zesty Manager');
+    press('ArrowLeft');
+    // The next row is Parent 1; the related tables between them are left to Tab.
+    press('ArrowDown');
+    expect(document.activeElement).toHaveAccessibleName('Open details for Parent 1');
+    expect(inTabOrder(rootGrid!)).toEqual([document.activeElement]);
+
+    within(nested)
+      .getByRole('button', { name: /^Title/ })
+      .focus();
+    press('ArrowDown');
+    expect(document.activeElement).toHaveTextContent(/^Child 0$/);
+    press('Escape');
+    expect(document.activeElement).toHaveAccessibleName(/^Collapse relationships/);
+  });
+
   it('keeps the open page when data reloads, and falls back to the last page left', () => {
     const long = generateRelationshipGraph(130);
     const table = (snapshot: CollectionSnapshot) =>
@@ -500,7 +545,7 @@ describe('recursive collection tables', () => {
     const pinnedHeader = within(collection).getByRole('columnheader', { name: /^Child key/ });
     expect(pinnedHeader.style.left).toBe('var(--pinned-start-1)');
     // The row actions of an expandable table with Manager links are 108px wide.
-    expect(within(collection).getByRole('table').style.getPropertyValue('--pinned-start-1')).toBe(
+    expect(within(collection).getByRole('grid').style.getPropertyValue('--pinned-start-1')).toBe(
       '108px',
     );
 

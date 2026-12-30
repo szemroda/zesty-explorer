@@ -123,7 +123,7 @@ const versionLooks: Readonly<
 };
 
 // Only the version number, with the color and glyph of its role; the tooltip and accessible name
-// say what it is. A tab stop, so keyboard users can reach the tooltip.
+// say what it is. The table's arrow keys stop at it, so keyboard users can reach the tooltip.
 function StatusBadge({
   version,
   description,
@@ -141,7 +141,7 @@ function StatusBadge({
         <Badge
           role="img"
           aria-label={description}
-          tabIndex={0}
+          tabIndex={-1}
           className={cn('gap-1 px-1.5', className)}
         />
       }
@@ -268,6 +268,7 @@ function ConnectedPublicationStatusCell({
           <Button
             variant="ghost"
             size="sm"
+            tabIndex={-1}
             onClick={() => void Promise.all(failed.map((query) => query.refetch()))}
           >
             Retry

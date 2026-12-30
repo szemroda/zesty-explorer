@@ -8,8 +8,33 @@ function isOnScreen(element: Element | null): boolean {
 }
 
 /**
+ * Scrolls a cell the keyboard reached clear of the pinned columns, of the window's sticky footer,
+ * and of the table's header stuck at `line`.
+ */
+function revealCell(scroller: HTMLElement, cell: HTMLTableCellElement, line: number) {
+  const head = cell.closest('table')?.tHead;
+  const rect = cell.getBoundingClientRect();
+  if (!head?.contains(cell)) {
+    // An expanded row sticks over the header, so it needs no room below it.
+    const top = cell.closest('.sticky-to-window')
+      ? line
+      : line + (head?.getBoundingClientRect().height ?? 0);
+    const covered = Number.parseFloat(document.documentElement.style.scrollPaddingBottom) || 0;
+    const below = Math.max(0, rect.bottom - (window.innerHeight - covered));
+    window.scrollBy({ top: rect.top < top ? rect.top - top : below, behavior: 'instant' });
+  }
+  if (getComputedStyle(cell).position === 'sticky') return;
+  const frame = scroller.getBoundingClientRect();
+  const left = frame.left + (Number.parseFloat(scroller.style.scrollPaddingInlineStart) || 0);
+  const alignsLeft = rect.left < left || rect.width > frame.right - left;
+  const beyond = Math.max(0, rect.right - frame.right);
+  scroller.scrollBy({ left: alignsLeft ? rect.left - left : beyond, behavior: 'instant' });
+}
+
+/**
  * Keeps the reader oriented when a table's rows change under them. Each function is called before
- * the change it is about and acts once React has rendered it, before the browser paints.
+ * the change it is about and acts once React has rendered it, before the browser paints; `reveal`
+ * acts at once.
  */
 export function useReadingPlace(scroller: RefObject<HTMLElement | null>, dock: ScrollDock) {
   const afterRender = useRef<(table: HTMLTableElement, line: number) => void>(undefined);
@@ -42,5 +67,9 @@ export function useReadingPlace(scroller: RefObject<HTMLElement | null>, dock: S
     };
   }, []);
 
-  return { startAtTop, keepRow };
+  const reveal = (cell: HTMLTableCellElement) => {
+    if (scroller.current) revealCell(scroller.current, cell, dock.headerLine(scroller.current));
+  };
+
+  return { startAtTop, keepRow, reveal };
 }

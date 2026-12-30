@@ -44,6 +44,7 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         ref={trigger}
+        tabIndex={-1}
         className={cn(
           'group/menu relative -mx-3 -my-2 flex w-[calc(100%+1.5rem)] min-w-0 cursor-pointer items-center gap-1 px-3 py-2 text-left uppercase outline-none hover:text-content-hover focus-visible:ring-2 focus-visible:ring-ring/45 focus-visible:ring-inset',
           header.numeric && 'flex-row-reverse text-right',

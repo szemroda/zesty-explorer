@@ -13,6 +13,7 @@ import {
   type ReactNode,
   use,
   useCallback,
+  useId,
   useRef,
   useState,
 } from 'react';
@@ -30,6 +31,7 @@ import {
   managerItemUrl,
   type ContentItemColumn,
 } from '../content-item-presentation';
+import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
 import { cn, formatCount } from '../lib/utils';
 import { ColumnMenuHeader } from './ColumnMenu';
@@ -102,6 +104,10 @@ function edgeStateUpdater(scroller: HTMLElement, frame: HTMLElement) {
   };
 }
 
+/** Marks a cell the arrow keys stop at because it only shows text. */
+const gridCellFocus =
+  'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+
 interface ContentTableBodyRowProps {
   readonly table: ContentTableInstance;
   readonly row: ContentTableRowModel;
@@ -133,6 +139,7 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
       {/* Expanded, the row sticks over the table's header while its related tables scroll by, so it
           stacks above the header and its cells are opaque. */}
       <TableRow
+        {...gridRowAttribute}
         className={`group hover:bg-transparent ${expanded ? 'sticky-to-window sticky z-8' : ''}`}
       >
         {row.getVisibleCells().map((cell, index) => {
@@ -141,6 +148,7 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
             <TableCell
               key={cell.id}
               className={cn(
+                gridCellFocus,
                 'h-10 max-w-[520px] border-b border-divider-subtle px-3 py-1 align-middle whitespace-nowrap group-hover:bg-surface-hover',
                 cell.column.columnDef.meta?.lead ? 'font-medium' : 'text-foreground/80',
                 cell.column.columnDef.meta?.numeric && 'text-right tabular-nums',
@@ -200,7 +208,9 @@ export function ContentTableGrid({
   const dock = use(ScrollDockContext);
   if (!dock) throw new Error('Table grids render inside a ScrollDockProvider.');
   const scroller = useRef<HTMLDivElement>(null);
-  const { startAtTop, keepRow } = useReadingPlace(scroller, dock);
+  const { startAtTop, keepRow, reveal } = useReadingPlace(scroller, dock);
+  const navigation = useGridNavigation(scroller, reveal);
+  const hintId = useId();
   // Set once the user pages or sorts, so only the table they used announces its rows.
   const [announced, setAnnounced] = useState<'page' | 'sort'>();
   const showRowsAfter = (kind: 'page' | 'sort', change: () => void) => {
@@ -269,7 +279,10 @@ export function ContentTableGrid({
         >
           <Table
             aria-label={label}
+            aria-describedby={hintId}
+            role="grid"
             tabIndex={-1}
+            {...navigation}
             className="border-separate border-spacing-0 text-xs outline-none"
             style={{
               width: `max(100%, ${table.getTotalSize()}px)`,
@@ -291,14 +304,14 @@ export function ContentTableGrid({
               an inset, `sticky` never moves it, but unlike `relative` WebKit honors it on a thead. */}
             <TableHeader className="sticky-to-window sticky z-7">
               {table.getHeaderGroups().map((group) => (
-                <TableRow className="hover:bg-transparent" key={group.id}>
+                <TableRow className="hover:bg-transparent" key={group.id} {...gridRowAttribute}>
                   {group.headers.map((header, index) => {
                     const placement = pinnedCellPlacement(index, stickyCount);
                     return (
                       <TableHead
                         key={header.id}
                         aria-sort={ariaSort(header.column.getIsSorted())}
-                        className={`group/head h-9 max-w-[520px] border-b border-divider-subtle bg-surface-header px-3 py-2 text-left align-middle text-[11px] font-bold tracking-[0.045em] whitespace-nowrap text-foreground/75 uppercase ${
+                        className={`${gridCellFocus} group/head h-9 max-w-[520px] border-b border-divider-subtle bg-surface-header px-3 py-2 text-left align-middle text-[11px] font-bold tracking-[0.045em] whitespace-nowrap text-foreground/75 uppercase ${
                           index < stickyCount ? `z-4 ${placement.className}` : 'relative'
                         }`}
                         style={placement.style}
@@ -378,6 +391,9 @@ export function ContentTableGrid({
           style={{ opacity: 'var(--grid-more-right, 0)' }}
         />
       </div>
+      <span id={hintId} hidden>
+        Use arrow keys to move between cells and actions. Tab leaves this grid.
+      </span>
       <span className="sr-only" role="status">
         {announced ? rowsAnnouncement(table, label, itemCount, announced) : ''}
       </span>
@@ -421,6 +437,7 @@ export function ContentItemActions({
             <Button
               variant="ghost"
               size="icon-xs"
+              tabIndex={-1}
               aria-label={`${expanded ? 'Collapse' : 'Expand'} relationships for ${item.id}`}
               aria-expanded={expanded}
               onClick={(event) => onToggleExpanded(event.currentTarget)}
@@ -436,6 +453,7 @@ export function ContentItemActions({
           <Button
             variant="ghost"
             size="icon-xs"
+            tabIndex={-1}
             aria-label={`Open details for ${itemLabel}`}
             onClick={(event) => onOpenDetails(item, event.currentTarget)}
           />
@@ -449,6 +467,7 @@ export function ContentItemActions({
           render={
             <a
               className={buttonVariants({ variant: 'ghost', size: 'icon-xs' })}
+              tabIndex={-1}
               aria-label={`Open ${itemLabel} in Zesty Manager`}
               href={managerUrl}
               target="_blank"

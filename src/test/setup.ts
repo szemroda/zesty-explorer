@@ -5,6 +5,7 @@ import { afterEach } from 'vitest';
 // jsdom has no layout, so there is nothing to scroll.
 window.scrollTo = () => undefined;
 window.scrollBy = () => undefined;
+Element.prototype.scrollBy = () => undefined;
 
 // Vitest globals are off, so Testing Library cannot register its own cleanup.
 afterEach(cleanup);

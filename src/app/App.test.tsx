@@ -1002,12 +1002,12 @@ describe('shared views', () => {
       ),
     ).toHaveAttribute('role', 'status');
     expect(screen.getByRole('status', { name: 'Loading related results' })).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('grid')).not.toBeInTheDocument();
     const chip = screen.getByRole('button', { name: 'Edit filter Any field contains “First”' });
     await waitFor(() => expect(linkedView()?.root.presentation.freeText).toBe('First'));
 
     await settle(childItems, { ...snapshot, modelZuid: '6-child123' });
-    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(await screen.findByRole('grid')).toBeInTheDocument();
     expect(chip).toBeInTheDocument();
   });
 

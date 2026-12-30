@@ -265,7 +265,7 @@ async function addNativeChild(page: Page, name = 'Children') {
 const expandFirstRoot = (page: Page) =>
   page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
 
-const rootRows = (page: Page) => page.getByRole('table').first().locator(':scope > tbody > tr');
+const rootRows = (page: Page) => page.getByRole('grid').first().locator(':scope > tbody > tr');
 
 const childrenRegion = (page: Page) =>
   page.getByRole('region', { name: 'Children related items', exact: true });
@@ -335,7 +335,7 @@ test('reads the view in a language that keeps its picker width and survives a re
   await expect(page.getByRole('option')).toHaveText([/English \(US\)/, /German \(Germany\)/]);
   await page.getByRole('option', { name: /German/ }).click();
 
-  await expect(page.getByRole('cell', { name: 'DE Story 1 with', exact: false })).toBeVisible();
+  await expect(page.getByRole('gridcell', { name: 'DE Story 1 with', exact: false })).toBeVisible();
   await expect(language).toContainText('de-DE');
   expect((await language.boundingBox())?.width).toBe(width);
 
@@ -679,7 +679,7 @@ test.describe('laptop layout', () => {
     await expect(children).toBeVisible();
 
     // Sideways: the root table is the first table on the page, inside its horizontal scroller.
-    const rootTable = page.getByRole('table').first();
+    const rootTable = page.getByRole('grid').first();
     const scroller = rootTable.locator('..');
     expect(await scroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
       true,
@@ -705,7 +705,7 @@ test.describe('laptop layout', () => {
     // Down: the expanded row sticks over the root header, the nested header below it.
     const rootHead = rootTable.locator(':scope > thead > tr');
     const itemRow = rootRows(page).first();
-    const childTable = children.getByRole('table');
+    const childTable = children.getByRole('grid');
     const edges = async () => ({
       pageHeader: await verticalEdges(page.locator('main > header')),
       rootHead: await verticalEdges(rootHead),
@@ -813,7 +813,7 @@ test.describe('laptop layout', () => {
       name: 'Grandchildren related items',
       exact: true,
     });
-    await expect(grandchildren.getByRole('table')).toBeVisible();
+    await expect(grandchildren.getByRole('grid')).toBeVisible();
     // Scrolls the table's first rows under the stuck rows.
     const scrollIntoBody = (table: Locator) =>
       table.evaluate((element) => {
@@ -835,35 +835,61 @@ test.describe('laptop layout', () => {
         });
       });
 
-    await scrollIntoBody(grandchildren.getByRole('table'));
+    await scrollIntoBody(grandchildren.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 
     // Sorting moves the expanded rows, and the tables inside them, without resizing anything.
     await page
-      .getByRole('table')
+      .getByRole('grid')
       .first()
       .getByRole('button', { name: /^Category/ })
       .click();
     await page.getByRole('button', { name: 'Sort descending', exact: true }).click();
-    await scrollIntoBody(grandchildren.getByRole('table'));
+    await scrollIntoBody(grandchildren.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 
     await grandchildren.getByRole('button', { name: 'Next page' }).click();
     await expect(grandchildren.getByRole('group', { name: /pages$/ })).toContainText('26–');
-    await scrollIntoBody(grandchildren.getByRole('table'));
+    await scrollIntoBody(grandchildren.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 
     await children
       .getByRole('button', { name: 'Collapse relationships for 7-child-000000' })
       .click();
     await expect(grandchildren).toHaveCount(0);
-    await scrollIntoBody(children.getByRole('table'));
+    await scrollIntoBody(children.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1]);
+  });
+
+  test('reads a cut off cell from the keyboard, scrolled clear of the pinned actions', async ({
+    page,
+  }) => {
+    await openRoot(page);
+    await page.getByRole('button', { name: 'Choose visible columns' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Raw JSON' }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Export 6-rootmodel' }).focus();
+
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('End');
+    const cell = page.locator('td:focus');
+    await expect(cell).toContainText('{');
+    await expect(cell).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    const preview = page.getByRole('dialog', { name: 'Cell preview' });
+    await expect(preview).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(cell).toContainText('{');
+
+    // Every other control of the table is an arrow key away, so Tab leaves it.
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[role="grid"] :focus')).toHaveCount(0);
   });
 
   test('keeps pinned columns in place while the table scrolls sideways', async ({ page }) => {
     await openRoot(page);
-    const table = page.getByRole('table').first();
+    const table = page.getByRole('grid').first();
     const scroller = table.locator('..');
     const actions = page.getByRole('group', { name: 'Item actions' }).first();
     // Each data column's header is its menu button; the row actions header has none.
