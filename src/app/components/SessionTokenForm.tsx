@@ -1,5 +1,5 @@
-import { ChevronRight, ExternalLink, Eye, EyeOff } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ChevronRight, ExternalLink, Eye, EyeOff, LoaderCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { deploymentLabels, type Deployment, type InstanceZuid } from '../../domain';
 import { useFieldProblem } from '../hooks/useFieldProblem';
 import { Button } from './ui/button';
@@ -26,6 +26,10 @@ interface SessionTokenFormProps {
   readonly deployment: Deployment;
   readonly savedToken: string;
   readonly rejected: boolean;
+  /** Zesty is being asked whether it accepts the submitted token. */
+  readonly checking: boolean;
+  /** The user asked to replace a working token, rather than being asked for one. */
+  readonly changing?: boolean;
   readonly instance: InstanceZuid | undefined;
   readonly onDeploymentChange: ((deployment: Deployment) => void) | undefined;
   readonly onSubmit: (token: string) => void;
@@ -36,6 +40,8 @@ export function SessionTokenForm({
   deployment,
   savedToken,
   rejected,
+  checking,
+  changing = false,
   instance,
   onDeploymentChange,
   onSubmit,
@@ -43,6 +49,7 @@ export function SessionTokenForm({
 }: SessionTokenFormProps) {
   const [draft, setDraft] = useState(savedToken);
   const [draftSource, setDraftSource] = useState({ deployment, savedToken });
+  const [helpOpen, setHelpOpen] = useState(!savedToken);
   const [showToken, setShowToken] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
   const problem = useFieldProblem({ 'session-token': tokenInput });
@@ -50,19 +57,33 @@ export function SessionTokenForm({
     setDraftSource({ deployment, savedToken });
     if (!draft || draft === draftSource.savedToken) setDraft(savedToken);
     setShowToken(false);
+    setHelpOpen(!savedToken);
     problem.clear();
   }
+  const [wasRejected, setWasRejected] = useState(rejected);
+  if (rejected !== wasRejected) {
+    setWasRejected(rejected);
+    // The alert points at the steps.
+    if (rejected) setHelpOpen(true);
+  }
+  // A rejected token stays in the field, selected, so a paste replaces it.
+  useEffect(() => {
+    if (!rejected) return;
+    tokenInput.current?.focus();
+    tokenInput.current?.select();
+  }, [rejected]);
   const label = deploymentLabels[deployment];
   const { cookie, signInUrl } = tokenSources[deployment];
 
   return (
-    <Card className="mx-auto my-[8vh] w-full max-w-xl py-0">
+    <Card className="mx-auto my-[clamp(0rem,calc(30vh-200px),4.5rem)] w-full max-w-xl py-0">
       <form
         className="grid gap-4 p-6"
         aria-labelledby="start-title"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          if (checking) return;
           const token = draft.trim();
           if (!token) {
             problem.report('session-token', `Enter the ${label} session token.`);
@@ -71,20 +92,24 @@ export function SessionTokenForm({
           onSubmit(token);
         }}
       >
-        <p className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
-          {rejected
-            ? 'Token rejected'
-            : instance
-              ? 'Session token needed'
-              : 'Step 1 of 2 · Sign in'}
-        </p>
-        <h2 className="text-xl font-semibold" id="start-title">
-          {rejected
-            ? 'Replace your session token'
-            : instance
-              ? `Enter your ${label} session token`
-              : 'Open a Zesty collection'}
-        </h2>
+        <div className="grid gap-1">
+          <h2 className="text-xl font-semibold" id="start-title">
+            {rejected
+              ? 'Replace your session token'
+              : changing
+                ? 'Change session token'
+                : instance
+                  ? `Enter your ${label} session token`
+                  : 'Connect to Zesty'}
+          </h2>
+          {rejected ? null : (
+            <p className="text-muted-foreground text-sm">
+              {instance
+                ? `Paste a session token that can read ${instance}.`
+                : 'Paste your session token from Zesty to browse your instances.'}
+            </p>
+          )}
+        </div>
         {rejected ? (
           <p
             role="alert"
@@ -103,6 +128,7 @@ export function SessionTokenForm({
             <ToggleGroup<Deployment>
               className="justify-self-start"
               aria-label="Zesty deployment"
+              disabled={checking}
               value={[deployment]}
               onValueChange={(values) => {
                 const next = values[0];
@@ -131,6 +157,7 @@ export function SessionTokenForm({
               type={showToken ? 'text' : 'password'}
               value={draft}
               autoComplete="off"
+              readOnly={checking}
               onChange={(event) => {
                 setDraft(event.target.value);
                 problem.clear('session-token');
@@ -148,12 +175,34 @@ export function SessionTokenForm({
             </Button>
           </div>
           <FieldDescription>
-            It carries your Zesty permissions. Explorer keeps it in this browser tab only and never
-            puts it in a view link.
+            Uses your Zesty permissions. Kept in this browser tab only and left out of view links.
           </FieldDescription>
         </Field>
-        {/* Keyed so each deployment opens the steps exactly when it has no saved token. */}
-        <Collapsible key={deployment} defaultOpen={!savedToken}>
+        <div className="flex flex-wrap justify-end gap-2">
+          {onBack ? (
+            <Button variant="outline" type="button" onClick={onBack}>
+              Back
+            </Button>
+          ) : null}
+          {/* Keeps its width and focus while it checks. */}
+          <Button type="submit" className="min-w-28" disabled={checking} focusableWhenDisabled>
+            {checking ? (
+              <>
+                <LoaderCircle className="animate-spin" aria-hidden="true" /> Checking…
+              </>
+            ) : (
+              'Continue'
+            )}
+          </Button>
+          <span className="sr-only" role="status">
+            {checking ? 'Checking the session token' : ''}
+          </span>
+        </div>
+        <Collapsible
+          className="border-border -mx-6 border-t px-6 pt-4"
+          open={helpOpen}
+          onOpenChange={setHelpOpen}
+        >
           <CollapsibleTrigger className="group text-muted-foreground hover:text-foreground focus-visible:ring-ring/45 -mx-1 inline-flex items-center gap-1 rounded-sm px-1 text-left text-sm font-medium outline-none focus-visible:ring-2">
             <ChevronRight
               size={14}
@@ -191,19 +240,13 @@ export function SessionTokenForm({
                 </code>{' '}
                 in the filter box and select its row.
               </li>
-              <li>Copy the whole value under Cookie Value. The table can cut it short.</li>
-              <li>Come back here and paste it above.</li>
+              <li>
+                Copy the whole value under Cookie Value, as the table can cut it short, and paste it
+                above.
+              </li>
             </ol>
           </CollapsibleContent>
         </Collapsible>
-        <div className="flex flex-wrap justify-end gap-2">
-          {onBack ? (
-            <Button variant="outline" type="button" onClick={onBack}>
-              Back
-            </Button>
-          ) : null}
-          <Button type="submit">Continue</Button>
-        </div>
       </form>
     </Card>
   );

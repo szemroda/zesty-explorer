@@ -196,9 +196,14 @@ function tokenField() {
   return screen.getByLabelText('Zesty session token');
 }
 
-function startSession(token = 'fixture-session-token') {
+// Submits a token and waits until Zesty answered, or until the form stopped waiting for it.
+async function startSession(token = 'fixture-session-token') {
   fireEvent.change(tokenField(), { target: { value: token } });
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  await waitFor(
+    () => expect(screen.queryByRole('button', { name: 'Checking…' })).not.toBeInTheDocument(),
+    { timeout: 3_000 },
+  );
 }
 
 async function expectTokenRequest() {
@@ -216,8 +221,8 @@ function pasteUrl(value: string) {
   fireEvent.input(urlSearch(), { target: { value }, inputType: 'insertFromPaste' });
 }
 
-function loadCollections(collectionUrl: string, token = 'fixture-session-token') {
-  if (screen.queryByLabelText('Zesty session token')) startSession(token);
+async function loadCollections(collectionUrl: string, token = 'fixture-session-token') {
+  if (screen.queryByLabelText('Zesty session token')) await startSession(token);
   pasteUrl(collectionUrl);
 }
 
@@ -225,7 +230,7 @@ async function submitStartForm(
   collectionUrl: string,
   { token = 'fixture-session-token', addRelated = false } = {},
 ) {
-  loadCollections(collectionUrl, token);
+  await loadCollections(collectionUrl, token);
   await waitFor(() =>
     expect(
       screen.queryByRole('status', { name: 'Loading collection catalog' }),
@@ -282,7 +287,7 @@ async function searchFor(text: string) {
 }
 
 async function openCodeFile() {
-  loadCollections(instanceUrl);
+  await loadCollections(instanceUrl);
   fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
   fireEvent.click(await screen.findByRole('button', { name: /\/8-abc123\.json/ }));
 }
@@ -324,7 +329,7 @@ describe('session tokens and the instance list', () => {
       Effect.succeed(catalog),
     );
     renderApp({ loadInstances: () => Effect.never, loadCollectionCatalog });
-    startSession();
+    await startSession();
     pasteUrl(storiesUrl);
     expect(await screen.findByRole('option', { name: /^Stories/, selected: true })).toBeVisible();
     expect(loadCollectionCatalog.mock.calls[0]?.[0]).toEqual({
@@ -358,7 +363,7 @@ describe('session tokens and the instance list', () => {
     );
     renderApp({ loadInstances });
     expect(loadInstances).not.toHaveBeenCalled();
-    startSession();
+    await startSession();
     fireEvent.change(urlSearch(), { target: { value: 'acme' } });
     fireEvent.click(await screen.findByRole('option', { name: /Acme.*8-abc123/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Open Stories' }));
@@ -411,8 +416,12 @@ describe('session tokens and the instance list', () => {
         : Effect.succeed({ deployment, instances: [] }),
     );
     renderApp({ loadInstances }, store);
-    startSession('expired-token');
+    await startSession('expired-token');
     await expectTokenRequest();
+    // The rejected token stays, selected, so a paste replaces it.
+    const field = tokenField() as HTMLInputElement;
+    expect(field).toHaveValue('expired-token');
+    expect(field.selectionEnd).toBe('expired-token'.length);
     expect(store.read('production')).toBeNull();
     expect(store.read('stage')).toBe('saved-stage-token');
     expect(screen.getByRole('alert')).toHaveTextContent(
@@ -435,7 +444,7 @@ describe('session tokens and the instance list', () => {
     renderApp({
       loadInstances: () => Effect.fail({ kind: 'network', message: 'List unavailable.' }),
     });
-    startSession();
+    await startSession();
     expect(
       await screen.findByText('Paste a Zesty URL above to open an instance directly.'),
     ).toBeInTheDocument();
@@ -459,7 +468,7 @@ describe('session tokens and the instance list', () => {
       screen.getByRole('heading', { name: 'Enter your Stage session token' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Production' })).not.toBeInTheDocument();
-    startSession('stage-token');
+    await startSession('stage-token');
     expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
     expect(store.read('stage')).toBe('stage-token');
   });
@@ -469,7 +478,7 @@ describe('session tokens and the instance list', () => {
       Effect.succeed(catalog),
     );
     renderApp({ loadCollectionCatalog });
-    startSession();
+    await startSession();
     fireEvent.click(
       await screen.findByRole('button', { name: 'Use another session token or deployment' }),
     );
@@ -500,7 +509,7 @@ describe('session tokens and the instance list', () => {
       Effect.succeed(catalog),
     );
     renderApp({ loadCollectionCatalog }, memoryTokenStore([['stage', 'saved-stage-token']]));
-    startSession();
+    await startSession();
     pasteUrl('https://8-abc123.manager.stage.zesty.io/content/6-model123');
     await waitFor(() =>
       expect(loadCollectionCatalog).toHaveBeenCalledWith(
@@ -539,7 +548,7 @@ describe('session tokens and the instance list', () => {
     });
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Clear token' }));
     await waitFor(() => expect(tokenField()).toHaveFocus());
-    startSession('second-token');
+    await startSession('second-token');
     await waitFor(() => expect(usedTokens).toEqual(['first-token', 'second-token']));
   });
 
@@ -631,7 +640,7 @@ describe('session tokens and the instance list', () => {
       await expectTokenRequest();
       expect(store.read('production')).toBeNull();
       expect(screen.queryByLabelText('Zesty deployment')).not.toBeInTheDocument();
-      startSession('replacement-token');
+      await startSession('replacement-token');
       await waitFor(() => expect(attempts).toBe(2));
       expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
     },
@@ -684,7 +693,7 @@ describe('switching instance from the top bar', () => {
     expect(screen.getByRole('button', { name: 'Switch instance, Acme is open' })).toBeVisible();
 
     await askForAnotherToken();
-    startSession('stage-token');
+    await startSession('stage-token');
     expect(await screen.findByRole('heading', { name: 'Choose an instance' })).toBeVisible();
     await waitFor(() => expect(loadInstances).toHaveBeenCalledWith('stage', 'stage-token'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -693,7 +702,7 @@ describe('switching instance from the top bar', () => {
 
   it('takes a collection URL pasted on the Code tab to the root picker in Explorer', async () => {
     renderApp({ loadInstances: listed });
-    loadCollections(instanceUrl);
+    await loadCollections(instanceUrl);
     fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
     fireEvent.click(screen.getByRole('button', { name: 'Switch instance, Acme is open' }));
     await screen.findByRole('dialog', { name: 'Switch instance' });
@@ -711,7 +720,7 @@ describe('opening a collection', () => {
       Deferred.await(rootItems),
     );
     renderApp({ loadCollectionSnapshot });
-    loadCollections(storiesUrl);
+    await loadCollections(storiesUrl);
 
     expect(await screen.findByRole('option', { name: /^Stories/, selected: true })).toBeVisible();
     expect(loadCollectionSnapshot).not.toHaveBeenCalled();
@@ -728,7 +737,7 @@ describe('opening a collection', () => {
       loadCollectionCatalog: () =>
         Effect.fail({ kind: 'network', message: 'Catalog is unavailable.' }),
     });
-    loadCollections('https://8-abc123.api.zesty.io/v1/content/models/6-model123');
+    await loadCollections('https://8-abc123.api.zesty.io/v1/content/models/6-model123');
     expect(await screen.findByRole('alert')).toHaveTextContent('Catalog is unavailable.');
     fireEvent.click(screen.getByRole('button', { name: 'Open 6-model123' }));
 
@@ -926,7 +935,7 @@ describe('shared views', () => {
       screen.getByRole('heading', { name: 'Shared view could not be restored' }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset view' }));
-    expect(screen.getByRole('heading', { name: 'Open a Zesty collection' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Connect to Zesty' })).toBeInTheDocument();
     expect(window.location.hash).toBe('');
     expect(screen.queryByText('View reset')).not.toBeInTheDocument();
   });
@@ -1175,7 +1184,7 @@ describe('related collections', () => {
   it('adds related collections once the catalog of a root opened before it loads', async () => {
     const catalogReady = pending<CollectionCatalog>();
     renderApp(relatedApi({ loadCollectionCatalog: () => Deferred.await(catalogReady) }));
-    loadCollections(storiesUrl);
+    await loadCollections(storiesUrl);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Add related collections/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Open 6-model123' }));
 
@@ -1445,16 +1454,16 @@ describe('confirmations and undo', () => {
 });
 
 describe('form errors', () => {
-  it('focuses an empty token and reports invalid URLs on their field', () => {
+  it('focuses an empty token and reports invalid URLs on their field', async () => {
     renderApp();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     const token = tokenField();
     expect(token).toHaveAttribute('aria-invalid', 'true');
     expect(token).toHaveAccessibleDescription(
-      'It carries your Zesty permissions. Explorer keeps it in this browser tab only and never puts it in a view link. Enter the Production session token.',
+      'Uses your Zesty permissions. Kept in this browser tab only and left out of view links. Enter the Production session token.',
     );
     expect(token).toHaveFocus();
-    startSession();
+    await startSession();
     const input = urlSearch();
     expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: 'https://example.com/content/6-model123' } });
@@ -1608,7 +1617,7 @@ describe('Code tab', () => {
 
   it('clears the saved token from the Code tab without an Explorer view', async () => {
     const store = renderApp(codeFiles);
-    loadCollections(instanceUrl);
+    await loadCollections(instanceUrl);
     fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
     fireEvent.click(screen.getByRole('button', { name: 'View options' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear saved token' }));
@@ -1630,7 +1639,7 @@ describe('Code tab', () => {
     expect(await screen.findByRole('heading', { name: 'Choose an instance' })).toBeInTheDocument();
     expect(window.location.hash).toBe('');
     expect(screen.queryByLabelText('Zesty session token')).not.toBeInTheDocument();
-    loadCollections(instanceUrl);
+    await loadCollections(instanceUrl);
     fireEvent.click(await screen.findByRole('tab', { name: 'Code' }));
     expect(await screen.findByRole('heading', { name: 'Choose a file' })).toBeInTheDocument();
   });

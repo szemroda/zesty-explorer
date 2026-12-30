@@ -122,6 +122,8 @@ interface ExplorerProps {
 const defaultApi = createZestyApi(fetchZestyTransport);
 // Toasts with an action stay long enough to reach the button.
 const actionToastDuration = 8_000;
+// How long the token form waits for Zesty to accept a token before moving on without an answer.
+const tokenCheckPatience = 1_500;
 const noNodeSchemas: ReadonlyMap<CollectionNodeId, CollectionSchema> = new Map();
 
 type ExplorerStep = 'credentials' | 'picker' | 'view';
@@ -344,7 +346,30 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   );
   const deployment = instance?.deployment ?? chosenDeployment;
   const activeToken = sessionTokens.read(deployment);
-  const screen: ExplorerStep = activeToken ? step : 'credentials';
+  const instanceList = useInstanceList({
+    api,
+    deployment,
+    sessionToken: activeToken,
+    enabled: step !== 'credentials',
+  });
+  // The instance list is the first thing a new token reads, so the token form waits for it and a
+  // rejected token never leaves the form. Any other failure, and a list slower than the patience
+  // below, shows in the instance picker, which also takes a pasted URL meanwhile.
+  const [tokenSubmitted, setTokenSubmitted] = useState(false);
+  const checkingToken =
+    tokenSubmitted &&
+    Boolean(activeToken) &&
+    step === 'picker' &&
+    !catalogInstance &&
+    // A rejected token is cleared a moment after the answer; the form stays until then.
+    (instanceList.isLoading || instanceList.error?.kind === 'authentication');
+  if (tokenSubmitted && !checkingToken) setTokenSubmitted(false);
+  useEffect(() => {
+    if (!checkingToken) return;
+    const timer = window.setTimeout(() => setTokenSubmitted(false), tokenCheckPatience);
+    return () => window.clearTimeout(timer);
+  }, [checkingToken]);
+  const screen: ExplorerStep = activeToken && !checkingToken ? step : 'credentials';
   const credentialRevision = useMemo(
     () => (activeToken ? crypto.randomUUID() : 'no-credentials'),
     [activeToken],
@@ -464,12 +489,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     reference: catalogInstance,
     sessionToken: activeToken,
     enabled: Boolean(catalogInstance && activeToken),
-  });
-  const instanceList = useInstanceList({
-    api,
-    deployment,
-    sessionToken: activeToken,
-    enabled: screen !== 'credentials',
   });
 
   useEffect(() => {
@@ -615,6 +634,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
 
   function saveSessionToken(token: string) {
     sessionTokens.save(deployment, token);
+    setTokenSubmitted(true);
     setRejectedDeployment(undefined);
     setStep((current) => (current === 'credentials' ? 'picker' : current));
   }
@@ -692,6 +712,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
 
   function saveChangedToken(change: TokenChange, token: string) {
     sessionTokens.save(change.deployment, token);
+    setTokenSubmitted(true);
     setRejectedDeployment(undefined);
     setTokenChange(undefined);
     if (change.deployment === deployment) {
@@ -983,6 +1004,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
 
   // Tabs belong to a selected instance and appear after credentials are available.
   const showTabs = Boolean(instance) && !viewDecodeError && screen !== 'credentials';
+  // The token form has the page to itself, also when a view waits behind it.
+  const showTree = treeRoot !== undefined && screen !== 'credentials';
   const visibleTab: WorkspaceTab = showTabs ? activeTab : 'explorer';
 
   // Removes the node straight away; the toast offers to restore the previous tree.
@@ -1124,6 +1147,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               <RefreshButton {...importRefresh} />
               {sharedActions}
             </>
+          ) : reference && screen === 'credentials' ? (
+            // Resetting is the way out of a shared view for someone without a token for it.
+            viewOptions
           ) : reference ? (
             <>
               <ToggleGroup
@@ -1164,11 +1190,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       <div
         className={cn(
           'grid min-h-0 flex-1 grid-cols-1',
-          treeRoot && 'lg:grid-cols-[16rem_minmax(0,1fr)]',
+          showTree && 'lg:grid-cols-[16rem_minmax(0,1fr)]',
         )}
         hidden={visibleTab !== 'explorer'}
       >
-        {treeRoot ? (
+        {showTree ? (
           <aside
             className="border-border bg-card max-h-64 min-h-0 overflow-auto border-b p-3 lg:sticky lg:top-[72px] lg:h-[calc(100vh-72px)] lg:max-h-[calc(100vh-72px)] lg:self-start lg:border-r lg:border-b-0"
             aria-label="Collection tree"
@@ -1255,6 +1281,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           ) : screen === 'credentials' && tokenChange ? (
             <SessionTokenForm
               key="token-change"
+              changing
+              checking={false}
               deployment={tokenChange.deployment}
               savedToken={sessionTokens.read(tokenChange.deployment)}
               rejected={rejectedDeployment === tokenChange.deployment}
@@ -1268,6 +1296,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               deployment={deployment}
               savedToken={activeToken}
               rejected={rejectedDeployment === deployment}
+              checking={checkingToken}
               instance={instance?.instanceZuid}
               onDeploymentChange={
                 instance
