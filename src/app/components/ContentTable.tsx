@@ -1,4 +1,11 @@
-import { ChevronDown, ChevronRight, Eye, ExternalLink, SlidersHorizontal } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  ExternalLink,
+  SlidersHorizontal,
+} from 'lucide-react';
 import {
   Fragment,
   memo,
@@ -6,17 +13,24 @@ import {
   type ReactNode,
   use,
   useCallback,
+  useRef,
   useState,
 } from 'react';
 import type { CollectionReference, ContentItem } from '../../domain';
-import { actionsColumnId, type ContentTableInstance } from '../content-table-model';
+import {
+  actionsColumnId,
+  hasPagination,
+  paginationHeight,
+  type ContentTableInstance,
+} from '../content-table-model';
 import { ScrollDockContext } from '../scroll-dock';
 import {
   itemDisplayLabel,
   managerItemUrl,
   type ContentItemColumn,
 } from '../content-item-presentation';
-import { cn } from '../lib/utils';
+import { useReadingPlace } from '../hooks/useReadingPlace';
+import { cn, formatCount } from '../lib/utils';
 import { ColumnMenuHeader } from './ColumnMenu';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
@@ -40,6 +54,9 @@ interface ContentTableGridProps {
   readonly renderExpandedRow: (item: ContentItem) => ReactNode;
   /** Shown under the headers while no rows match. */
   readonly emptyContent: ReactNode;
+  readonly itemCount: number;
+  /** Keeps the pagination at the window's bottom edge while the table is on screen. */
+  readonly stickyPagination?: boolean;
 }
 
 type ContentTableRowModel = ReturnType<ContentTableInstance['getRowModel']>['rows'][number];
@@ -93,7 +110,7 @@ interface ContentTableBodyRowProps {
   readonly visibleColumnCount: number;
   /** How many leading cells stay in place: the row actions and every pinned column. */
   readonly pinnedCount: number;
-  readonly toggleExpanded: (itemId: ContentItem['id']) => void;
+  readonly toggleExpanded: (itemId: ContentItem['id'], collapsing: HTMLElement | null) => void;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
   readonly renderExpandedRow: (item: ContentItem) => ReactNode;
 }
@@ -139,7 +156,9 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
                   reference={reference}
                   canExpand={canExpand}
                   expanded={expanded}
-                  onToggleExpanded={() => toggleExpanded(row.original.id)}
+                  onToggleExpanded={(trigger) =>
+                    toggleExpanded(row.original.id, expanded ? trigger.closest('tr') : null)
+                  }
                   onOpenDetails={onOpenDetails}
                 />
               ) : (
@@ -174,32 +193,49 @@ export function ContentTableGrid({
   onOpenDetails,
   renderExpandedRow,
   emptyContent,
+  itemCount,
+  stickyPagination = false,
 }: ContentTableGridProps) {
+  const dock = use(ScrollDockContext);
+  if (!dock) throw new Error('Table grids render inside a ScrollDockProvider.');
+  const scroller = useRef<HTMLDivElement>(null);
+  const { startAtTop, keepRow } = useReadingPlace(scroller, dock);
+  // Set once the user pages or sorts, so only the table they used announces its rows.
+  const [announced, setAnnounced] = useState<'page' | 'sort'>();
+  const showRowsAfter = (kind: 'page' | 'sort', change: () => void) => {
+    startAtTop();
+    setAnnounced(kind);
+    change();
+  };
   const [expanded, setExpanded] = useState<ReadonlySet<ContentItem['id']>>(new Set());
-  const toggleExpanded = useCallback((itemId: ContentItem['id']) => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(itemId)) next.delete(itemId);
-      else next.add(itemId);
-      return next;
-    });
-  }, []);
-  const registerScroller = use(ScrollDockContext);
+  const toggleExpanded = useCallback(
+    (itemId: ContentItem['id'], collapsing: HTMLElement | null) => {
+      if (collapsing) keepRow(collapsing);
+      setExpanded((current) => {
+        const next = new Set(current);
+        if (next.has(itemId)) next.delete(itemId);
+        else next.add(itemId);
+        return next;
+      });
+    },
+    [keepRow],
+  );
   // Stable, so the scroller registers once rather than on every render.
   const scrollerRef = useCallback(
-    (scroller: HTMLDivElement | null) => {
-      const frame = scroller?.parentElement;
-      if (!scroller || !frame) return;
-      const updateEdges = edgeStateUpdater(scroller, frame);
+    (element: HTMLDivElement | null) => {
+      scroller.current = element;
+      const frame = element?.parentElement;
+      if (!element || !frame) return;
+      const updateEdges = edgeStateUpdater(element, frame);
       updateEdges();
-      scroller.addEventListener('scroll', updateEdges, { passive: true });
-      const unregister = registerScroller(scroller, label, updateEdges);
+      element.addEventListener('scroll', updateEdges, { passive: true });
+      const unregister = dock.register(element, label, updateEdges);
       return () => {
-        scroller.removeEventListener('scroll', updateEdges);
+        element.removeEventListener('scroll', updateEdges);
         unregister();
       };
     },
-    [label, registerScroller],
+    [dock, label],
   );
   // Pinning moves the actions and pinned columns ahead of the rest, as headers and cells render.
   const stickyColumns = table.getStartVisibleLeafColumns();
@@ -213,114 +249,130 @@ export function ContentTableGrid({
   );
 
   return (
-    <div className="relative isolate w-full min-w-0">
-      <div
-        ref={scrollerRef}
-        className="@container w-full min-w-0 overflow-x-auto"
-        // Keeps a focused cell or header from scrolling into view underneath the sticky columns.
-        style={{ scrollPaddingInlineStart: table.getStartTotalSize() }}
-      >
-        <Table
-          aria-label={label}
-          className="border-separate border-spacing-0 text-xs"
-          style={{
-            width: `max(100%, ${table.getTotalSize()}px)`,
-            tableLayout: 'fixed',
-            ...pinnedOffsets,
-          }}
+    <>
+      <div className="relative isolate w-full min-w-0">
+        <div
+          ref={scrollerRef}
+          className="@container w-full min-w-0 overflow-x-auto has-[>table:focus-visible]:outline-2 has-[>table:focus-visible]:-outline-offset-2 has-[>table:focus-visible]:outline-ring/60"
+          // Keeps a focused cell or header from scrolling into view underneath the sticky columns.
+          style={{ scrollPaddingInlineStart: table.getStartTotalSize() }}
         >
-          <colgroup>
-            {visibleColumns.map((column, index) => (
-              <col
-                key={column.id}
-                style={
-                  index === visibleColumns.length - 1 ? undefined : { width: column.getSize() }
-                }
-              />
-            ))}
-          </colgroup>
-          {/* Above body rows, pinned actions, and nested tables while it sticks over them. Without
+          <Table
+            aria-label={label}
+            tabIndex={-1}
+            className="border-separate border-spacing-0 text-xs outline-none"
+            style={{
+              width: `max(100%, ${table.getTotalSize()}px)`,
+              tableLayout: 'fixed',
+              ...pinnedOffsets,
+            }}
+          >
+            <colgroup>
+              {visibleColumns.map((column, index) => (
+                <col
+                  key={column.id}
+                  style={
+                    index === visibleColumns.length - 1 ? undefined : { width: column.getSize() }
+                  }
+                />
+              ))}
+            </colgroup>
+            {/* Above body rows, pinned actions, and nested tables while it sticks over them. Without
               an inset, `sticky` never moves it, but unlike `relative` WebKit honors it on a thead. */}
-          <TableHeader className="sticky-to-window sticky z-7">
-            {table.getHeaderGroups().map((group) => (
-              <TableRow className="hover:bg-transparent" key={group.id}>
-                {group.headers.map((header, index) => {
-                  const placement = pinnedCellPlacement(index, stickyColumns.length);
-                  return (
-                    <TableHead
-                      key={header.id}
-                      aria-sort={ariaSort(header.column.getIsSorted())}
-                      className={`group/head h-9 max-w-[520px] border-b border-divider-subtle bg-surface-header px-3 py-2 text-left align-middle text-[11px] font-bold tracking-[0.045em] whitespace-nowrap text-foreground/75 uppercase ${
-                        index < stickyColumns.length ? `z-4 ${placement.className}` : 'relative'
-                      }`}
-                      style={placement.style}
-                    >
-                      {header.isPlaceholder ? null : header.column.id === actionsColumnId ? (
-                        <span className="sr-only">
-                          <table.FlexRender header={header} />
-                        </span>
-                      ) : (
-                        <ColumnMenuHeader
-                          header={{
-                            label: <table.FlexRender header={header} />,
-                            numeric: header.column.columnDef.meta?.numeric ?? false,
-                            canSort: header.column.getCanSort(),
-                            sorted: header.column.getIsSorted(),
-                            sort: (direction) => header.column.toggleSorting(direction === 'desc'),
-                            hide: () => header.column.toggleVisibility(false),
-                            pinned: header.column.getIsPinned() === 'start',
-                            setPinned: (pinned) => header.column.pin(pinned ? 'start' : false),
-                          }}
-                        />
-                      )}
-                      {header.column.getCanResize() ? (
-                        <span
-                          data-slot="column-resize-handle"
-                          aria-hidden="true"
-                          className="absolute inset-y-1.5 -right-0.5 w-1.5 cursor-col-resize rounded-full hover:bg-accent/50"
-                          onMouseDown={header.getResizeHandler()}
-                          onTouchStart={header.getResizeHandler()}
-                        />
-                      ) : null}
-                    </TableHead>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody className="[&_tr:last-child_td]:border-b-0">
-            {/* Headers stay while nothing matches, so a filtered header still shows its filter. */}
-            {table.getRowModel().rows.length === 0 ? (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={visibleColumnCount} className="p-0">
-                  <div className="sticky left-0 w-[100cqw]">{emptyContent}</div>
-                </TableCell>
-              </TableRow>
-            ) : null}
-            {table.getRowModel().rows.map((row) => (
-              <ContentTableBodyRow
-                key={row.original.id}
-                table={table}
-                row={row}
-                reference={reference}
-                canExpand={canExpand}
-                expanded={expanded.has(row.original.id)}
-                visibleColumnCount={visibleColumnCount}
-                pinnedCount={stickyColumns.length}
-                toggleExpanded={toggleExpanded}
-                onOpenDetails={onOpenDetails}
-                renderExpandedRow={renderExpandedRow}
-              />
-            ))}
-          </TableBody>
-        </Table>
+            <TableHeader className="sticky-to-window sticky z-7">
+              {table.getHeaderGroups().map((group) => (
+                <TableRow className="hover:bg-transparent" key={group.id}>
+                  {group.headers.map((header, index) => {
+                    const placement = pinnedCellPlacement(index, stickyColumns.length);
+                    return (
+                      <TableHead
+                        key={header.id}
+                        aria-sort={ariaSort(header.column.getIsSorted())}
+                        className={`group/head h-9 max-w-[520px] border-b border-divider-subtle bg-surface-header px-3 py-2 text-left align-middle text-[11px] font-bold tracking-[0.045em] whitespace-nowrap text-foreground/75 uppercase ${
+                          index < stickyColumns.length ? `z-4 ${placement.className}` : 'relative'
+                        }`}
+                        style={placement.style}
+                      >
+                        {header.isPlaceholder ? null : header.column.id === actionsColumnId ? (
+                          <span className="sr-only">
+                            <table.FlexRender header={header} />
+                          </span>
+                        ) : (
+                          <ColumnMenuHeader
+                            header={{
+                              label: <table.FlexRender header={header} />,
+                              numeric: header.column.columnDef.meta?.numeric ?? false,
+                              canSort: header.column.getCanSort(),
+                              sorted: header.column.getIsSorted(),
+                              sort: (direction) =>
+                                showRowsAfter('sort', () =>
+                                  header.column.toggleSorting(direction === 'desc'),
+                                ),
+                              hide: () => header.column.toggleVisibility(false),
+                              pinned: header.column.getIsPinned() === 'start',
+                              setPinned: (pinned) => header.column.pin(pinned ? 'start' : false),
+                            }}
+                          />
+                        )}
+                        {header.column.getCanResize() ? (
+                          <span
+                            data-slot="column-resize-handle"
+                            aria-hidden="true"
+                            className="absolute inset-y-1.5 -right-0.5 w-1.5 cursor-col-resize rounded-full hover:bg-accent/50"
+                            onMouseDown={header.getResizeHandler()}
+                            onTouchStart={header.getResizeHandler()}
+                          />
+                        ) : null}
+                      </TableHead>
+                    );
+                  })}
+                </TableRow>
+              ))}
+            </TableHeader>
+            <TableBody className="[&_tr:last-child_td]:border-b-0">
+              {/* Headers stay while nothing matches, so a filtered header still shows its filter. */}
+              {table.getRowModel().rows.length === 0 ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={visibleColumnCount} className="p-0">
+                    <div className="sticky left-0 w-[100cqw]">{emptyContent}</div>
+                  </TableCell>
+                </TableRow>
+              ) : null}
+              {table.getRowModel().rows.map((row) => (
+                <ContentTableBodyRow
+                  key={row.original.id}
+                  table={table}
+                  row={row}
+                  reference={reference}
+                  canExpand={canExpand}
+                  expanded={expanded.has(row.original.id)}
+                  visibleColumnCount={visibleColumnCount}
+                  pinnedCount={stickyColumns.length}
+                  toggleExpanded={toggleExpanded}
+                  onOpenDetails={onOpenDetails}
+                  renderExpandedRow={renderExpandedRow}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-5 w-14 bg-linear-to-l from-black/70 via-black/30 to-transparent transition-opacity duration-150"
+          style={{ opacity: 'var(--grid-more-right, 0)' }}
+        />
       </div>
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 right-0 z-5 w-14 bg-linear-to-l from-black/70 via-black/30 to-transparent transition-opacity duration-150"
-        style={{ opacity: 'var(--grid-more-right, 0)' }}
+      <span className="sr-only" role="status">
+        {announced ? rowsAnnouncement(table, label, itemCount, announced) : ''}
+      </span>
+      <ContentTablePagination
+        table={table}
+        itemCount={itemCount}
+        label={label}
+        sticky={stickyPagination}
+        onChange={(change) => showRowsAfter('page', change)}
       />
-    </div>
+    </>
   );
 }
 
@@ -329,7 +381,7 @@ interface ContentItemActionsProps {
   readonly reference: CollectionReference;
   readonly canExpand: boolean;
   readonly expanded: boolean;
-  readonly onToggleExpanded: () => void;
+  readonly onToggleExpanded: (trigger: HTMLElement) => void;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
 }
 
@@ -355,7 +407,7 @@ export function ContentItemActions({
               size="icon-xs"
               aria-label={`${expanded ? 'Collapse' : 'Expand'} relationships for ${item.id}`}
               aria-expanded={expanded}
-              onClick={onToggleExpanded}
+              onClick={(event) => onToggleExpanded(event.currentTarget)}
             />
           }
         >
@@ -456,11 +508,6 @@ export function ContentColumnsMenu({ table, columns, label }: ContentColumnsMenu
   );
 }
 
-interface ContentTablePaginationProps {
-  readonly table: ContentTableInstance;
-  readonly itemCount: number;
-}
-
 function ariaSort(sorted: false | 'asc' | 'desc'): 'ascending' | 'descending' | undefined {
   if (!sorted) return undefined;
   return sorted === 'asc' ? 'ascending' : 'descending';
@@ -468,42 +515,99 @@ function ariaSort(sorted: false | 'asc' | 'desc'): 'ascending' | 'descending' | 
 
 const pageSizes = [25, 50, 100] as const;
 
-export function ContentTablePagination({ table, itemCount }: ContentTablePaginationProps) {
-  // The table header shows the count; this row only appears when paging is possible.
-  if (table.getPageCount() <= 1 && itemCount <= pageSizes[0]) return null;
+/** "101–200 of 1,460": the rows on the table's page. */
+function shownRange(table: ContentTableInstance, itemCount: number): string {
+  const { pageIndex, pageSize } = table.state.pagination;
+  const first = pageIndex * pageSize + 1;
+  const last = Math.min(first + pageSize - 1, itemCount);
+  return `${formatCount(first)}–${formatCount(last)} of ${formatCount(itemCount)}`;
+}
+
+function rowsAnnouncement(
+  table: ContentTableInstance,
+  label: string,
+  itemCount: number,
+  change: 'page' | 'sort',
+): string {
+  const items = itemCount === 0 ? 'no items' : `items ${shownRange(table, itemCount)}`;
+  const sort = table.state.sorting[0];
+  const header = sort && table.getColumn(sort.id)?.columnDef.header;
+  if (change === 'page' || !sort || typeof header !== 'string') return `${label}, ${items}`;
+  return `${label}, sorted by ${header} ${sort.desc ? 'descending' : 'ascending'}, ${items}`;
+}
+
+interface ContentTablePaginationProps {
+  readonly table: ContentTableInstance;
+  readonly itemCount: number;
+  readonly label: string;
+  readonly sticky: boolean;
+  /** Runs a change of page or page size. */
+  readonly onChange: (change: () => void) => void;
+}
+
+function ContentTablePagination({
+  table,
+  itemCount,
+  label,
+  sticky,
+  onChange,
+}: ContentTablePaginationProps) {
+  if (!hasPagination(itemCount)) return null;
   return (
-    <div className="flex min-h-12 items-center justify-end gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
+    <div
+      role="group"
+      aria-label={`${label} pages`}
+      className={cn(
+        'flex items-center justify-end gap-2 border-t border-border px-3 text-xs text-muted-foreground',
+        sticky && 'sticky bottom-0 z-10 rounded-b-xl bg-panel',
+      )}
+      style={{ height: paginationHeight }}
+    >
+      <span className="text-foreground/80 tabular-nums">{shownRange(table, itemCount)}</span>
       {table.getPageCount() > 1 ? (
-        <>
-          <Button
-            variant="outline"
-            disabled={!table.getCanPreviousPage()}
-            onClick={() => table.previousPage()}
+        <div className="flex gap-1">
+          <TooltipTrigger
+            text="Previous page"
+            render={
+              <Button
+                variant="outline"
+                size="icon-xs"
+                aria-label="Previous page"
+                disabled={!table.getCanPreviousPage()}
+                focusableWhenDisabled
+                onClick={() => onChange(() => table.previousPage())}
+              />
+            }
           >
-            Previous
-          </Button>
-          <span className="text-foreground/80">
-            Page {table.state.pagination.pageIndex + 1} of {table.getPageCount()}
-          </span>
-          <Button
-            variant="outline"
-            disabled={!table.getCanNextPage()}
-            onClick={() => table.nextPage()}
+            <ChevronLeft size={14} />
+          </TooltipTrigger>
+          <TooltipTrigger
+            text="Next page"
+            render={
+              <Button
+                variant="outline"
+                size="icon-xs"
+                aria-label="Next page"
+                disabled={!table.getCanNextPage()}
+                focusableWhenDisabled
+                onClick={() => onChange(() => table.nextPage())}
+              />
+            }
           >
-            Next
-          </Button>
-        </>
+            <ChevronRight size={14} />
+          </TooltipTrigger>
+        </div>
       ) : null}
-      <label className="flex items-center gap-2">
-        Items
+      <label className="ml-2 flex items-center gap-2">
+        Items per page
         <Select
           items={pageSizes.map((size) => ({ label: String(size), value: String(size) }))}
           value={String(table.state.pagination.pageSize)}
           onValueChange={(size) => {
-            if (size !== null) table.setPageSize(Number(size));
+            if (size !== null) onChange(() => table.setPageSize(Number(size)));
           }}
         >
-          <SelectTrigger className="min-w-20" size="sm" aria-label="Items per page">
+          <SelectTrigger className="h-7 min-w-16" size="sm" aria-label="Items per page">
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="end">

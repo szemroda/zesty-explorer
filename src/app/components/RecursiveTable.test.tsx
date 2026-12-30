@@ -309,6 +309,24 @@ describe('recursive collection tables', () => {
     expect(onViewFiltersChange).toHaveBeenLastCalledWith([]);
   });
 
+  it('keeps the open page when data reloads, and falls back to the last page left', () => {
+    const long = generateRelationshipGraph(130);
+    const table = (snapshot: CollectionSnapshot) =>
+      rootTable({ snapshot, loadedView: viewOf([root, rootSchema, snapshot]) });
+    const { rerender } = render(table(long.parents));
+    const pages = () => screen.getByRole('group', { name: 'Parents pages' });
+
+    fireEvent.click(within(pages()).getByRole('button', { name: 'Next page' }));
+    expect(pages()).toHaveTextContent('101–130 of 130');
+    expect(screen.getByText('Parents, items 101–130 of 130')).toHaveAttribute('role', 'status');
+
+    rerender(table(mapItems(long.parents, (item) => ({ ...item }))));
+    expect(pages()).toHaveTextContent('101–130 of 130');
+
+    rerender(table(generateRelationshipGraph(40).parents));
+    expect(pages()).toHaveTextContent('1–40 of 40');
+  });
+
   it('sorts root and nested collections from their column headers', async () => {
     const onPresentationChange = vi.fn();
     render(rootTable({ onPresentationChange }));

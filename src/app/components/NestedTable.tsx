@@ -42,12 +42,7 @@ import {
   visibleColumnIds,
 } from '../content-item-presentation';
 import { CellValue } from './CellValue';
-import {
-  ContentColumnsMenu,
-  ContentTableGrid,
-  ContentTablePagination,
-  HiddenSortNote,
-} from './ContentTable';
+import { ContentColumnsMenu, ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { tableFilterControls } from './FilterControls';
@@ -472,6 +467,7 @@ export function NestedTable(props: NestedTableProps) {
         reference={node.reference}
         canExpand={canExpand}
         onOpenDetails={onOpenDetails}
+        itemCount={items.length}
         emptyContent={
           <p className="m-0 p-4.5 text-xs text-muted-foreground">
             {relatedCount > 0
@@ -495,7 +491,6 @@ export function NestedTable(props: NestedTableProps) {
           </div>
         )}
       />
-      <ContentTablePagination table={table} itemCount={items.length} />
     </section>
   );
 }

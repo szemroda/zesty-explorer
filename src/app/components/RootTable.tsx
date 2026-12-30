@@ -28,6 +28,8 @@ import type { CollectionLoadProgress } from '../../zesty-api';
 import {
   contentActionColumnWidth,
   createContentTableColumns,
+  hasPagination,
+  paginationHeight,
   useContentTable,
 } from '../content-table-model';
 import {
@@ -45,13 +47,8 @@ import {
   type LoadedView,
 } from '../load-view';
 import { CellValue } from './CellValue';
-import {
-  ContentColumnsMenu,
-  ContentTableGrid,
-  ContentTablePagination,
-  HiddenSortNote,
-} from './ContentTable';
-import { plural, shownCount } from '../lib/utils';
+import { ContentColumnsMenu, ContentTableGrid, HiddenSortNote } from './ContentTable';
+import { formatCount, plural, shownCount } from '../lib/utils';
 import { tableFilterControls } from './FilterControls';
 import { NestedTable, type SharedNodeTableState } from './NestedTable';
 import { RootTableExport } from './TableExport';
@@ -85,7 +82,7 @@ export function RootTableSkeleton({
           </p>
           {progress ? (
             <p className="m-0 text-xs text-muted-foreground tabular-nums">
-              Loaded {progress.loaded.toLocaleString('en-US')} items
+              Loaded {formatCount(progress.loaded)} items
             </p>
           ) : (
             <Skeleton className="h-2.5 w-20" />
@@ -297,6 +294,7 @@ export function RootTable({
     onSortingChange: (updater) => {
       const next = typeof updater === 'function' ? updater(sorting) : updater;
       setSorting(next);
+      setPagination((current) => ({ ...current, pageIndex: 0 }));
     },
     onColumnSizingChange: (next) => {
       setColumnSizing(next);
@@ -340,7 +338,10 @@ export function RootTable({
   }
 
   return (
-    <ScrollDockProvider pageHeader={pageHeader}>
+    <ScrollDockProvider
+      pageHeader={pageHeader}
+      bottomInset={!resultsPending && hasPagination(filteredItems.length) ? paginationHeight : 0}
+    >
       <section
         className={`relative overflow-visible ${panelClassName}`}
         aria-label={`${title} collection`}
@@ -410,6 +411,8 @@ export function RootTable({
                 reference={reference}
                 canExpand={canExpand}
                 onOpenDetails={onOpenDetails}
+                itemCount={filteredItems.length}
+                stickyPagination
                 emptyContent={
                   <div className="flex flex-col items-center gap-2 p-7 text-center text-sm text-muted-foreground">
                     <p className="m-0 font-medium text-foreground">
@@ -445,7 +448,6 @@ export function RootTable({
                   </div>
                 )}
               />
-              <ContentTablePagination table={table} itemCount={filteredItems.length} />
             </div>
           </>
         )}

@@ -467,8 +467,8 @@ test('joins native and custom nodes, flags a stale field path, and reads statuse
   ).toBeVisible();
 
   const children = childrenRegion(page);
-  await children.getByRole('button', { name: 'Next' }).click();
-  await expect(children.getByText('Page 2 of 2')).toBeVisible();
+  await children.getByRole('button', { name: 'Next page' }).click();
+  await expect(children.getByRole('group', { name: /pages$/ })).toContainText('26–');
 
   // Every badge of the latest view, row 40 far below the screen included, comes from one
   // publishing request per model, never one per item.
@@ -637,7 +637,7 @@ test('marks a root that reaches the collection limit as partial', async ({ page 
   test.slow();
   await openRoot(page, { partialRoot: true });
   await expect(page.getByText(/incomplete collection data/i)).toBeVisible();
-  await expect(page.getByText('200000 items', { exact: true })).toBeVisible();
+  await expect(page.getByText('200,000 items', { exact: true })).toBeVisible();
 });
 
 test.describe('laptop layout', () => {
@@ -848,8 +848,8 @@ test.describe('laptop layout', () => {
     await scrollIntoBody(grandchildren.getByRole('table'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 
-    await grandchildren.getByRole('button', { name: 'Next' }).click();
-    await expect(grandchildren.getByText('Page 2 of 2')).toBeVisible();
+    await grandchildren.getByRole('button', { name: 'Next page' }).click();
+    await expect(grandchildren.getByRole('group', { name: /pages$/ })).toContainText('26–');
     await scrollIntoBody(grandchildren.getByRole('table'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 

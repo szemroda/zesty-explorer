@@ -13,9 +13,15 @@ export type RegisterScroller = (
   onResize: () => void,
 ) => () => void;
 
-export const ScrollDockContext = createContext<RegisterScroller>(() => {
-  throw new Error('Table grids render inside a ScrollDockProvider.');
-});
+export interface ScrollDock {
+  readonly register: RegisterScroller;
+  /** The viewport line where the header of a registered scroller's table sticks. */
+  readonly headerLine: (scroller: HTMLElement) => number;
+  /** Places the stuck rows and bars now, for layout read or scrolled in the same frame. */
+  readonly settle: () => void;
+}
+
+export const ScrollDockContext = createContext<ScrollDock | undefined>(undefined);
 
 export interface DockedScroller {
   readonly id: number;
@@ -97,10 +103,11 @@ function nestedInOf(scroller: HTMLElement): NestedIn | undefined {
 
 /**
  * Which scrollers need a docked bar: those that overflow sideways and whose own scrollbar is
- * below the viewport or hidden behind the docked bars of the tables around them.
+ * below `inset` pixels above the window's bottom edge, or hidden behind the docked bars of the
+ * tables around them.
  */
-function measureBars(scrollers: ReadonlyMap<Element, Entry>): readonly DockBar[] {
-  const viewportBottom = document.documentElement.clientHeight;
+function measureBars(scrollers: ReadonlyMap<Element, Entry>, inset: number): readonly DockBar[] {
+  const viewportBottom = document.documentElement.clientHeight - inset;
   const candidates: { entry: Entry; rect: DOMRect; depth: number }[] = [];
   for (const entry of scrollers.values()) {
     if (!entry.overflows) continue;
@@ -133,7 +140,10 @@ function measureBars(scrollers: ReadonlyMap<Element, Entry>): readonly DockBar[]
 function placeStuckRows(
   scrollers: ReadonlyMap<Element, Entry>,
   top: number,
-): ReadonlyMap<HTMLElement, Placement> {
+): {
+  readonly lines: ReadonlyMap<Entry, number>;
+  readonly placements: ReadonlyMap<HTMLElement, Placement>;
+} {
   // The viewport line where each table's header sticks, and its stuck item rows over it.
   const lines = new Map<Entry, number>();
   const placements = new Map<HTMLElement, Placement>();
@@ -149,7 +159,8 @@ function placeStuckRows(
       const expansion = entry.nestedIn.expansion.getBoundingClientRect();
       line = parentLine + item.height - stuckRowTuck;
       placements.set(entry.nestedIn.itemRow, {
-        start: item.top + window.scrollY - parentLine,
+        // The item row may be stuck now; the expansion right below its place never moves.
+        start: expansion.top - item.height + window.scrollY - parentLine,
         travel: expansion.height,
       });
     }
@@ -161,7 +172,7 @@ function placeStuckRows(
       travel: table.height - headHeight,
     });
   }
-  return placements;
+  return { lines, placements };
 }
 
 /**
@@ -208,10 +219,10 @@ let nextScrollerId = 0;
 /**
  * Tracks registered scrollers against the window: reports the bars to dock whenever they change,
  * and keeps each table's header, or the expanded row over it, stuck below `stickyTop`, the
- * viewport line where the page's own sticky header ends. Layout is re-measured at most once per
- * frame, after scrolls, resizes, DOM changes, and size changes of the page or any registered
- * scroller. Nothing is observed until `start`, and `start`'s cleanup releases every listener and
- * observer.
+ * viewport line where the page's own sticky header ends. Bars dock `setBottomInset` pixels above
+ * the window's bottom edge, 0 at first. Layout is re-measured at most once per frame, after
+ * scrolls, resizes, DOM changes, and size changes of the page or any registered scroller. Nothing
+ * is observed until `start`, and `start`'s cleanup releases every listener and observer.
  */
 export function createScrollDock(
   onBarsChange: (bars: readonly DockBar[]) => void,
@@ -221,21 +232,24 @@ export function createScrollDock(
   // Each scroller and its content, observed once for both the dock and the scroller's own use.
   const observed = new Map<Element, Entry>();
   let bars: readonly DockBar[] = [];
+  let bottomInset = 0;
   const placements = new Map<HTMLElement, string>();
   let frame: number | undefined;
   // Stuck row placements depend on layout only, so scrolling alone leaves them as they are.
   let layoutChanged = true;
+  const measure = () => {
+    frame = undefined;
+    const next = measureBars(scrollers, bottomInset);
+    if (layoutChanged) {
+      writePlacements(placeStuckRows(scrollers, stickyTop()).placements, placements);
+    }
+    layoutChanged = false;
+    if (sameBars(bars, next)) return;
+    bars = next;
+    onBarsChange(next);
+  };
   const schedule = () => {
-    if (frame !== undefined) return;
-    frame = requestAnimationFrame(() => {
-      frame = undefined;
-      const next = measureBars(scrollers);
-      if (layoutChanged) writePlacements(placeStuckRows(scrollers, stickyTop()), placements);
-      layoutChanged = false;
-      if (sameBars(bars, next)) return;
-      bars = next;
-      onBarsChange(next);
-    });
+    frame ??= requestAnimationFrame(measure);
   };
   const relayout = () => {
     layoutChanged = true;
@@ -314,5 +328,21 @@ export function createScrollDock(
     };
   };
 
-  return { register, start };
+  const dock: ScrollDock = {
+    register,
+    headerLine: (scroller) => {
+      const entry = scrollers.get(scroller);
+      return (entry && placeStuckRows(scrollers, stickyTop()).lines.get(entry)) ?? stickyTop();
+    },
+    settle: () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      layoutChanged = true;
+      measure();
+    },
+  };
+  const setBottomInset = (inset: number) => {
+    bottomInset = inset;
+    schedule();
+  };
+  return { dock, start, setBottomInset };
 }

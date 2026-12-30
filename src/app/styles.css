@@ -155,3 +155,8 @@
 body:has([data-over-notices]) [data-sonner-toaster] {
   z-index: 40;
 }
+
+/* Notices clear a table's sticky pagination and docked scrollbars. */
+[data-sonner-toaster] {
+  --offset-bottom: var(--notice-inset, 24px) !important;
+}

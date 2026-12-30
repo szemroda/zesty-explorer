@@ -35,6 +35,14 @@ const contentTableFeatures = tableFeatures({
 
 const contentColumnHelper = createColumnHelper<typeof contentTableFeatures, ContentItem>();
 
+/** Height of a table's pagination row, in pixels. */
+export const paginationHeight = 40;
+
+/** Whether a table is long enough to page: more items than its smallest page holds. */
+export function hasPagination(itemCount: number): boolean {
+  return itemCount > 25;
+}
+
 /** The row actions column, always pinned first. */
 export const actionsColumnId = 'actions';
 
@@ -126,6 +134,7 @@ export function useContentTable({
     end: [],
   };
   const [draggedSizing, setDraggedSizing] = useState<ColumnSizingState>();
+  const lastPageIndex = Math.ceil(data.length / pagination.pageSize) - 1;
   const table = useTable({
     features: contentTableFeatures,
     data,
@@ -134,7 +143,11 @@ export function useContentTable({
       sorting,
       columnSizing: draggedSizing ?? columnSizing,
       columnVisibility,
-      pagination,
+      // The last page may be gone after a refresh, or a filter set in another table.
+      pagination: {
+        ...pagination,
+        pageIndex: Math.max(0, Math.min(pagination.pageIndex, lastPageIndex)),
+      },
       columnPinning,
     },
     onSortingChange,
@@ -155,6 +168,8 @@ export function useContentTable({
       const next = typeof updater === 'function' ? updater(columnPinning) : updater;
       onPinnedColumnsChange(next.start.filter((id) => id !== actionsColumnId));
     },
+    // Filters and sorting open page 1 themselves; data that only reloads keeps the page.
+    autoResetPageIndex: false,
     manualSorting: true,
     enableSortingRemoval: false,
     defaultColumn: {

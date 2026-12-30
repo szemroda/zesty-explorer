@@ -7,6 +7,8 @@ interface ScrollDockProviderProps {
   readonly children: ReactNode;
   /** The page's sticky header; table headers stick below it. */
   readonly pageHeader: RefObject<HTMLElement | null>;
+  /** Height of what sticks to the window's bottom edge below the bars, or 0. */
+  readonly bottomInset: number;
 }
 
 /**
@@ -16,20 +18,35 @@ interface ScrollDockProviderProps {
  * above their parents' bars, in the same order as the tables' bottom edges. Header rows stick
  * below the page header the same way, nested tables' headers below their parents'.
  */
-export function ScrollDockProvider({ children, pageHeader }: ScrollDockProviderProps) {
+export function ScrollDockProvider({ children, pageHeader, bottomInset }: ScrollDockProviderProps) {
   const [bars, setBars] = useState<readonly DockBar[]>([]);
-  const [dock] = useState(() =>
+  const [{ dock, start, setBottomInset }] = useState(() =>
     createScrollDock(setBars, () => pageHeader.current?.getBoundingClientRect().bottom ?? 0),
   );
 
-  useEffect(() => dock.start(), [dock]);
+  useEffect(() => start(), [start]);
+  useEffect(() => setBottomInset(bottomInset), [bottomInset, setBottomInset]);
+  // Focus scrolls clear of what sticks to the window's edges, and notices stay above it.
+  const covered = bottomInset + bars.length * dockBarHeight;
+  useEffect(() => {
+    const { style } = document.documentElement;
+    style.scrollPaddingBottom = `${covered}px`;
+    style.setProperty('--notice-inset', `${Math.max(covered + 8, bottomInset > 0 ? 72 : 24)}px`);
+    return () => {
+      style.removeProperty('scroll-padding-bottom');
+      style.removeProperty('--notice-inset');
+    };
+  }, [bottomInset, covered]);
 
   return (
-    <ScrollDockContext value={dock.register}>
+    <ScrollDockContext value={dock}>
       {children}
       {bars.length > 0
         ? createPortal(
-            <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col-reverse items-start">
+            <div
+              className="pointer-events-none fixed inset-x-0 z-20 flex flex-col-reverse items-start"
+              style={{ bottom: bottomInset }}
+            >
               {bars.map((bar) => (
                 <DockedScrollbar key={bar.entry.id} bar={bar} />
               ))}
