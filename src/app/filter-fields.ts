@@ -53,6 +53,8 @@ export interface FilterFields {
   readonly groups: readonly FilterFieldGroup[];
   readonly byKey: ReadonlyMap<string, FilterField>;
   readonly missing: readonly MissingFields[];
+  /** "Any field", the table's free-text search. */
+  readonly search?: FilterField;
 }
 
 function fieldKey(nodePath: readonly CollectionNodeId[], fieldName: string): string {
@@ -132,6 +134,7 @@ export function withSearchField(fields: FilterFields, node: CollectionNode): Fil
   };
   return {
     ...fields,
+    search: field,
     groups: [{ label: 'Search', items: [field] }, ...fields.groups],
     byKey: new Map([[field.key, field], ...fields.byKey]),
   };

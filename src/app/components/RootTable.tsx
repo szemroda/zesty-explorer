@@ -52,7 +52,7 @@ import { CellValue } from './CellValue';
 import { ContentColumnsMenu } from './ContentColumnsMenu';
 import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { formatCount, plural, shownCount } from '../lib/utils';
-import { AddFilterButton, FilterChipRow } from './FilterEditor';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
 import { IncompleteViewNotice } from './IncompleteViewNotice';
 import { NestedTable, type SharedNodeTableState } from './NestedTable';
 import { RootTableExport } from './TableExport';
@@ -93,8 +93,9 @@ export function RootTableSkeleton({
           )}
         </div>
         <div className="flex items-center gap-2 max-lg:w-full">
-          <Skeleton className="h-9 w-20" />
-          <Skeleton className="h-9 w-24" />
+          {['w-24', 'w-18', 'w-24', 'w-20'].map((width, index) => (
+            <Skeleton key={index} className={`h-8 ${width}`} />
+          ))}
         </div>
       </div>
       <TableSkeleton label={`Loading ${title}`} rows={8} />
@@ -404,6 +405,7 @@ export function RootTable({
             </span>
           </div>
           <div className="flex items-center gap-2 max-lg:w-full">
+            <SearchButton {...filterContext} searchLabel={`Search ${title}`} shortcut />
             <AddFilterButton
               {...filterContext}
               addLabel="Add view filter"

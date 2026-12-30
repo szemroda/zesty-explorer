@@ -47,7 +47,7 @@ import { ContentColumnsMenu } from './ContentColumnsMenu';
 import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { cn, shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
-import { AddFilterButton, FilterChipRow } from './FilterEditor';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
 import { PublicationStatusCell } from './PublicationStatusCell';
 import { NestedTableExport } from './TableExport';
 import { TableSkeleton } from './TableSkeleton';
@@ -479,6 +479,7 @@ function NestedTableContent(props: NestedTableProps) {
           </span>
         </div>
         <div className="flex items-center gap-2 max-lg:w-full">
+          <SearchButton {...filterContext} searchLabel={`Search ${node.name}`} />
           <AddFilterButton
             {...filterContext}
             addLabel={`Add ${node.name} filter`}

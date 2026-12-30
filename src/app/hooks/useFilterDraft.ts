@@ -5,6 +5,7 @@ import {
   draftFromFilter,
   emptyDraft,
   filterFromDraft,
+  parseScalar,
   type ConditionId,
   type DraftInput,
   type FilterDraft,
@@ -93,19 +94,21 @@ export function useFilterDraft(
       update({ condition: next });
     },
     /**
-     * Starts the draft over for `next`, which the caller makes the new `field`. The typed value
-     * stays, and so does the condition when `next` offers it.
+     * Starts the draft over for `next`, which the caller makes the new `field`, or with the value
+     * of the filter that `next` edits. The typed value and the condition stay when `next` can
+     * take them.
      */
-    changeField: (next: FilterField) => {
+    changeField: (next: FilterField, edited?: ViewFilter) => {
       focusValue.current = true;
-      const keepsCondition =
-        field !== undefined &&
-        conditionsFor(next.field).some((candidate) => candidate.id === draft.condition);
-      setDraft((current) => ({
-        ...emptyDraft(next),
-        ...(keepsCondition ? { condition: current.condition } : {}),
-        value: current.value,
-      }));
+      const offered = conditionsFor(next.field);
+      const kept = field && offered.find((candidate) => candidate.id === draft.condition);
+      const condition = kept ?? offered[0];
+      const keepsValue = condition !== undefined && parseScalar(draft.value, condition.input).ok;
+      setDraft({
+        ...(edited ? draftFromFilter(edited) : emptyDraft(next)),
+        ...(kept ? { condition: kept.id } : {}),
+        ...(keepsValue && !edited ? { value: draft.value } : {}),
+      });
       problem.clear();
     },
   };

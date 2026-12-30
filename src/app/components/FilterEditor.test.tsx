@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   collectionItemLimit,
@@ -12,7 +12,7 @@ import { choose } from '../../test/app-helpers';
 import { collectionNode, latestScope } from '../../test/fixtures';
 import { buildLoadedViewGraph, rootLoadedView, type LoadedView } from '../load-view';
 import { tableFilterContext } from '../table-filter-context';
-import { AddFilterButton, FilterChipRow } from './FilterEditor';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
 
 const node = { ...collectionNode('node-articles', '6-articles'), name: 'Articles' };
 const schema: CollectionSchema = {
@@ -72,7 +72,7 @@ interface ControlsProps {
 
 // Renders the "Add view filter" toolbar button, or the chip row, of the Articles view filters.
 function renderControls(
-  part: 'toolbarButton' | 'chipRow',
+  part: 'toolbarButton' | 'searchButton' | 'chipRow',
   {
     freeText = '',
     filters = [],
@@ -97,7 +97,9 @@ function renderControls(
   });
   const button = { current: null };
   render(
-    part === 'toolbarButton' ? (
+    part === 'searchButton' ? (
+      <SearchButton {...context} searchLabel="Search Articles" shortcut />
+    ) : part === 'toolbarButton' ? (
       <AddFilterButton {...context} addLabel="Add view filter" buttonRef={button} />
     ) : (
       <FilterChipRow {...context} heading="View filters" filterButton={button} />
@@ -140,6 +142,38 @@ describe('table filter controls', () => {
         value: ['review'],
       }),
     ]);
+  });
+
+  it('keeps a typed value when the field changes only if the new field can hold it', async () => {
+    await addFromToolbar({}, 'Published');
+    fireEvent.change(screen.getByLabelText('View filter value'), {
+      target: { value: '2026-01-31' },
+    });
+    const pick = async (field: string) => {
+      const picker = screen.getByRole('combobox', { name: 'View filter field' });
+      fireEvent.click(screen.getByRole('button', { name: 'Show fields' }));
+      fireEvent.change(picker, { target: { value: field } });
+      choose(await screen.findByRole('option', { name: new RegExp(`^${field}`) }));
+    };
+
+    await pick('Score');
+    expect(screen.getByLabelText('View filter value')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('View filter value'), { target: { value: '12' } });
+    await pick('Any field');
+    expect(screen.getByLabelText('View filter value')).toHaveValue('12');
+  });
+
+  it('edits the search from the Search button', async () => {
+    const onChange = vi.fn();
+    renderControls('searchButton', { freeText: 'bottom', filters: [draftState], onChange });
+    fireEvent.keyDown(document.body, { key: '/' });
+
+    const value = await screen.findByRole('textbox', { name: 'View filter value' });
+    expect(value).toHaveValue('bottom');
+    expect(screen.getByRole('button', { name: 'Update search' })).toBeVisible();
+    fireEvent.change(value, { target: { value: 'top' } });
+    fireEvent.keyDown(value, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('top', [draftState]);
   });
 
   it('counts beside the search and the other filters, not the one being edited', async () => {
@@ -218,7 +252,7 @@ describe('table filter controls', () => {
     expect(onChange).toHaveBeenCalledWith('bottom', [draftState]);
   });
 
-  it('matches field names, not the collection that holds them', async () => {
+  it('finds fields by every typed word, own names before collection names', async () => {
     const sections = { ...collectionNode('node-sections', '6-sections'), name: 'Sections' };
     const tree = { ...node, children: [sections] };
     const view: LoadedView = {
@@ -244,9 +278,15 @@ describe('table filter controls', () => {
       ]),
     };
     await searchFields({ tree, view }, 'section');
+    const options = () => screen.getAllByRole('option').map((option) => option.textContent);
 
-    expect(await screen.findByRole('option', { name: /Section count/ })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /Heading/ })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(options()).toEqual(['Section countnumber', 'Sections › Headingtext']),
+    );
+    fireEvent.change(screen.getByRole('combobox', { name: 'View filter field' }), {
+      target: { value: ' head  sect' },
+    });
+    await waitFor(() => expect(options()).toEqual(['Sections › Headingtext']));
   });
 
   it('opens a legacy date "equals" filter as "on" with its timestamp editable as text', () => {
