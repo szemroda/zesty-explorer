@@ -17,6 +17,7 @@ import {
 } from '../item-version-comparison';
 import type { ItemFieldPresentation } from '../content-item-presentation';
 import type { SavedVersionOption } from '../item-version-preview';
+import { cn } from '../lib/utils';
 import { FieldName, ShownFieldValue } from './ItemField';
 
 type Side = 'before' | 'after';
@@ -53,8 +54,31 @@ const SIDE_STYLE: Readonly<
   },
 };
 
-function unchangedLinesLabel(count: number): string {
-  return `⋯ Show ${count} unchanged ${count === 1 ? 'line' : 'lines'}`;
+/** Shows or hides a run of unchanged lines. Stays above them, so it keeps focus and the place. */
+function UnchangedLinesToggle({
+  count,
+  expanded,
+  onToggle,
+  className,
+}: {
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly className: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      className={cn(
+        'text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30',
+        className,
+      )}
+      onClick={onToggle}
+    >
+      {`⋯ ${expanded ? 'Hide' : 'Show'} ${count} unchanged ${count === 1 ? 'line' : 'lines'}`}
+    </button>
+  );
 }
 
 function Fragments({
@@ -75,26 +99,40 @@ function Fragments({
   );
 }
 
-/** Renders visible sections and a button for each hidden run of unchanged rows. */
+/** Renders the rows, with a toggle above each run of unchanged ones that starts hidden. */
 function CollapsibleRows<Row>({
   sections,
   renderRow,
-  renderExpander,
+  renderToggle,
 }: {
   readonly sections: readonly DiffSection<Row>[];
   readonly renderRow: (row: Row, key: string) => ReactNode;
-  readonly renderExpander: (count: number, expand: () => void, key: string) => ReactNode;
+  readonly renderToggle: (
+    toggle: { readonly count: number; readonly expanded: boolean; readonly onToggle: () => void },
+    key: string,
+  ) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
-  return sections.flatMap((section, sectionIndex) =>
-    section.hidden && !expanded.has(sectionIndex)
-      ? renderExpander(
-          section.rows.length,
-          () => setExpanded(new Set([...expanded, sectionIndex])),
-          `gap-${sectionIndex}`,
-        )
-      : section.rows.map((row, rowIndex) => renderRow(row, `${sectionIndex}-${rowIndex}`)),
-  );
+  return sections.flatMap((section, sectionIndex) => {
+    const rows = () =>
+      section.rows.map((row, rowIndex) => renderRow(row, `${sectionIndex}-${rowIndex}`));
+    if (!section.hidden) return rows();
+    const isExpanded = expanded.has(sectionIndex);
+    const toggle = renderToggle(
+      {
+        count: section.rows.length,
+        expanded: isExpanded,
+        onToggle: () =>
+          setExpanded(
+            isExpanded
+              ? new Set([...expanded].filter((index) => index !== sectionIndex))
+              : new Set([...expanded, sectionIndex]),
+          ),
+      },
+      `gap-${sectionIndex}`,
+    );
+    return isExpanded ? [toggle, ...rows()] : toggle;
+  });
 }
 
 function jsonType(value: unknown): string {
@@ -207,15 +245,12 @@ function TextDiff({
             </VersionRow>
           );
         }}
-        renderExpander={(count, expand, key) => (
-          <button
+        renderToggle={(toggle, key) => (
+          <UnchangedLinesToggle
             key={key}
-            type="button"
-            className="rounded-sm py-0.5 pl-[52px] text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
-            onClick={expand}
-          >
-            {unchangedLinesLabel(count)}
-          </button>
+            {...toggle}
+            className="rounded-sm py-0.5 pr-2 pl-[52px] text-[11px]"
+          />
         )}
       />
     </div>
@@ -516,16 +551,13 @@ export function SideBySideComparison({
                   <RawJsonCells line={row.after} side="after" changed={row.changed} />
                 </tr>
               )}
-              renderExpander={(count, expand, key) => (
+              renderToggle={(toggle, key) => (
                 <tr key={key} className="border-b border-divider-subtle">
                   <td colSpan={6} className="bg-surface-header/60 p-0">
-                    <button
-                      type="button"
-                      className="w-full px-3 py-1 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset"
-                      onClick={expand}
-                    >
-                      {unchangedLinesLabel(count)}
-                    </button>
+                    <UnchangedLinesToggle
+                      {...toggle}
+                      className="w-full px-3 py-1 text-left focus-visible:ring-inset"
+                    />
                   </td>
                 </tr>
               )}

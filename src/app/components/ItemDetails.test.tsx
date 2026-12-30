@@ -266,3 +266,25 @@ describe('ItemDetails', () => {
     expect(screen.getByRole('heading', { name: 'Version 1 → 3' })).toBeInTheDocument();
   });
 });
+
+  it('shows and hides unchanged lines without losing focus', async () => {
+    const raw = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 };
+    renderDetails({
+      loadItemVersions: () =>
+        Effect.succeed([version(3, 'Title', { ...raw, z: 1 }), version(2, 'Title', raw)]),
+    });
+    fireEvent.click(await screen.findByRole('radio', { name: /Version 3/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Raw JSON' }));
+
+    const diff = screen.getByRole('table', { name: 'Raw JSON comparison' });
+    const toggle = screen.getByRole('button', { name: /Show \d+ unchanged lines/ });
+    expect(diff).not.toHaveTextContent('"a": 1');
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(diff).toHaveTextContent('"a": 1');
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveTextContent(/Hide \d+ unchanged lines/);
+    fireEvent.click(toggle);
+    expect(diff).not.toHaveTextContent('"a": 1');
+  });
