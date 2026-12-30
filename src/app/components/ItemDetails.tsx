@@ -19,6 +19,7 @@ import {
 } from '../item-version-preview';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
+  HistoryPaneHeader,
   ModeToggle,
   ResourceNotice,
   VersionBadges,
@@ -168,6 +169,7 @@ function ItemDetailsPanel({
     : preview.history.error
       ? 'Saved versions could not load.'
       : 'This item has only one saved version.';
+  const rawJson = JSON.stringify(preview.selectedItem.raw, null, 2);
   const managerUrl = managerItemUrl(reference, item.id);
   function selectMode(next: HistoryMode) {
     setMode(next);
@@ -269,26 +271,37 @@ function ItemDetailsPanel({
           </SavedVersionsSidebar>
 
           <section
-            className="min-h-0 overflow-y-auto p-5 md:p-6"
+            className="min-h-0"
             aria-label={mode === 'compare' ? 'Version comparison' : 'Version preview'}
           >
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-              {mode === 'compare' ? (
-                <div>
-                  <h2 className="text-2xl font-bold">
-                    {pair
+            <Tabs
+              className="grid h-full grid-rows-[auto_minmax(0,1fr)] gap-0"
+              value={format}
+              onValueChange={(value) => {
+                if (!isDetailFormat(value)) return;
+                setFormat(value);
+              }}
+            >
+              <HistoryPaneHeader
+                title={
+                  mode === 'view'
+                    ? `Version ${selected?.number ?? '—'}`
+                    : pair
                       ? `Version ${pair.before.number} → ${pair.after.number}`
-                      : 'Compare versions'}
-                  </h2>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {comparison ? describeComparison(comparison) : comparisonUnavailable}
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <h2 className="text-2xl font-bold">Version {selected?.number ?? '—'}</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
+                      : 'Compare versions'
+                }
+                badges={
+                  mode === 'view' && selected ? <VersionBadges option={selected} /> : undefined
+                }
+                description={
+                  mode === 'compare' ? (
+                    comparison ? (
+                      describeComparison(comparison)
+                    ) : (
+                      comparisonUnavailable
+                    )
+                  ) : (
+                    <>
                       {savedDescription(selected?.savedAt)} ·{' '}
                       {/* Until history loads, the item in view has no author to name yet. */}
                       {preview.history.isLoading
@@ -302,84 +315,73 @@ function ItemDetailsPanel({
                           · Publishes {formattedDate(selected.scheduledAt)}
                         </span>
                       ) : null}
-                    </p>
-                    {/* A row of their own, so moving between versions never shifts them. */}
-                    {/* Kept one badge tall when empty, so stepping through versions never shifts the
-                        fields below. */}
-                    <div className="mt-2 min-h-5.5">
-                      {selected ? <VersionBadges option={selected} /> : null}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <Tabs
-              value={format}
-              onValueChange={(value) => {
-                if (!isDetailFormat(value)) return;
-                setFormat(value);
-              }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <TabsList aria-label="Item detail format">
-                  <TabsTrigger value="fields">Fields</TabsTrigger>
-                  <TabsTrigger value="raw">Raw JSON</TabsTrigger>
-                </TabsList>
-                <ModeToggle
-                  label="Item history mode"
-                  mode={mode}
-                  onChange={selectMode}
-                  compareDisabled={!historyLoaded || preview.options.length < 2}
-                />
-              </div>
-              <TabsContent value="raw">
-                {mode === 'view' ? (
-                  <div className="grid gap-2">
+                    </>
+                  )
+                }
+                toggle={
+                  <ModeToggle
+                    label="Item history mode"
+                    mode={mode}
+                    onChange={selectMode}
+                    compareDisabled={!historyLoaded || preview.options.length < 2}
+                  />
+                }
+                tabs={
+                  <TabsList aria-label="Item detail format">
+                    <TabsTrigger value="fields">Fields</TabsTrigger>
+                    <TabsTrigger value="raw">Raw JSON</TabsTrigger>
+                  </TabsList>
+                }
+                action={
+                  format === 'raw' && mode === 'view' ? (
                     <Button
                       variant="outline"
                       size="sm"
-                      className="justify-self-end"
-                      onClick={() =>
-                        void copyText(
-                          JSON.stringify(preview.selectedItem.raw, null, 2),
-                          'Raw JSON copied',
-                        )
-                      }
+                      onClick={() => void copyText(rawJson, 'Raw JSON copied')}
                     >
                       <Copy size={13} aria-hidden="true" /> Copy JSON
                     </Button>
-                    <pre className="overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre text-code-content">
-                      {JSON.stringify(preview.selectedItem.raw, null, 2)}
+                  ) : undefined
+                }
+              />
+              {/* Keyed to start at the top, except between versions, to follow one field. */}
+              <div
+                key={`${format} ${mode} ${pair?.before.number} ${pair?.after.number}`}
+                className="min-h-0 overflow-y-auto px-5 pt-2 pb-5 md:px-6 md:pb-6"
+              >
+                <TabsContent value="raw">
+                  {mode === 'view' ? (
+                    <pre className="m-0 rounded-lg border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre-wrap text-code-content [overflow-wrap:anywhere]">
+                      {rawJson}
                     </pre>
-                  </div>
-                ) : pair ? (
-                  <RawJsonComparison
-                    key={`${pair.before.number}-${pair.after.number}`}
-                    pair={pair}
-                  />
-                ) : null}
-              </TabsContent>
-              <TabsContent value="fields">
-                {mode === 'view' ? (
-                  <>
-                    <h3 className="mt-3 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
-                      Content fields
-                    </h3>
-                    <ValuesList values={preview.selectedItem.fields} />
-                    <h3 className="mt-6 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
-                      Technical metadata
-                    </h3>
-                    <ValuesList values={preview.selectedItem.metadata} />
-                  </>
-                ) : pair && comparison ? (
-                  <FieldsComparison
-                    key={`${pair.before.number}-${pair.after.number}`}
-                    comparison={comparison}
-                    pair={pair}
-                  />
-                ) : null}
-              </TabsContent>
+                  ) : pair ? (
+                    <RawJsonComparison
+                      key={`${pair.before.number}-${pair.after.number}`}
+                      pair={pair}
+                    />
+                  ) : null}
+                </TabsContent>
+                <TabsContent value="fields">
+                  {mode === 'view' ? (
+                    <>
+                      <h3 className="mt-3 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                        Content fields
+                      </h3>
+                      <ValuesList values={preview.selectedItem.fields} />
+                      <h3 className="mt-6 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                        Technical metadata
+                      </h3>
+                      <ValuesList values={preview.selectedItem.metadata} />
+                    </>
+                  ) : pair && comparison ? (
+                    <FieldsComparison
+                      key={`${pair.before.number}-${pair.after.number}`}
+                      comparison={comparison}
+                      pair={pair}
+                    />
+                  ) : null}
+                </TabsContent>
+              </div>
             </Tabs>
           </section>
         </div>

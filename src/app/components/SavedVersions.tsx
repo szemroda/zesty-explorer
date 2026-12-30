@@ -254,6 +254,47 @@ export function VersionPairSelect<Option extends SavedVersionOption>({
   );
 }
 
+/**
+ * What a history pane shows and how, above its scrolling body, so it stays in reach: the version
+ * with its badges, `description`, and the pane's `tabs` with an `action` on what they show.
+ */
+export function HistoryPaneHeader({
+  title,
+  badges,
+  description,
+  toggle,
+  tabs,
+  action,
+}: {
+  readonly title: string;
+  readonly badges?: ReactNode;
+  readonly description: ReactNode;
+  readonly toggle: ReactNode;
+  readonly tabs: ReactNode;
+  readonly action?: ReactNode;
+}) {
+  return (
+    <div className="border-b border-border px-5 pt-3.5 pb-3 md:px-6">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-lg leading-7 font-bold">{title}</h2>
+            {badges}
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {description}
+          </p>
+        </div>
+        <div className="shrink-0">{toggle}</div>
+      </div>
+      <div className="mt-3 flex min-h-9 items-center justify-between gap-3">
+        {tabs}
+        {action}
+      </div>
+    </div>
+  );
+}
+
 const HISTORY_MODES: readonly { readonly value: HistoryMode; readonly label: string }[] = [
   { value: 'view', label: 'View' },
   { value: 'compare', label: 'Compare' },

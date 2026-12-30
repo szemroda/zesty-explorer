@@ -28,6 +28,7 @@ import { cn } from '../lib/utils';
 import { IndentGuides, LineTokens, type SourcePresentation } from './CodeSourceView';
 import { SideBySideComparison } from './ItemVersionComparison';
 import {
+  HistoryPaneHeader,
   ModeToggle,
   ResourceNotice,
   VersionBadges,
@@ -242,7 +243,7 @@ export function CodeFileHistory({
           </SavedVersionsSidebar>
 
           <section
-            className="min-h-0 overflow-y-auto p-5 md:p-6"
+            className="min-h-0"
             aria-label={mode === 'compare' ? 'Version comparison' : 'Version preview'}
           >
             {historyLoaded && options.length === 0 ? (
@@ -253,55 +254,54 @@ export function CodeFileHistory({
                 Zesty returned no saved versions of this file.
               </p>
             ) : selected ? (
-              <>
-                <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-                  {mode === 'compare' ? (
-                    <div>
-                      <h2 className="text-2xl font-bold">
-                        {pair
-                          ? `Version ${pair.before.number} → ${pair.after.number}`
-                          : 'Compare versions'}
-                      </h2>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {rows ? describeDiff(rows) : 'This file has only one saved version.'}
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div>
-                        <h2 className="text-2xl font-bold">Version {selected.number}</h2>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {savedDescription(selected.savedAt)} · {authorLabel(selected)}
-                        </p>
-                      </div>
-                      <VersionBadges option={selected} />
-                    </>
-                  )}
-                </div>
-
-                <Tabs
-                  value={presentation}
-                  onValueChange={(value) => {
-                    if (isPresentation(value)) setPresentation(value);
-                  }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <TabsList aria-label="Source presentation">
-                      <TabsTrigger value="formatted">Formatted</TabsTrigger>
-                      <TabsTrigger value="saved">As saved</TabsTrigger>
-                    </TabsList>
+              <Tabs
+                className="grid h-full grid-rows-[auto_minmax(0,1fr)] gap-0"
+                value={presentation}
+                onValueChange={(value) => {
+                  if (isPresentation(value)) setPresentation(value);
+                }}
+              >
+                <HistoryPaneHeader
+                  title={
+                    mode === 'view'
+                      ? `Version ${selected.number}`
+                      : pair
+                        ? `Version ${pair.before.number} → ${pair.after.number}`
+                        : 'Compare versions'
+                  }
+                  badges={mode === 'view' ? <VersionBadges option={selected} /> : undefined}
+                  description={
+                    mode === 'view'
+                      ? `${savedDescription(selected.savedAt)} · ${authorLabel(selected)}`
+                      : rows
+                        ? describeDiff(rows)
+                        : 'This file has only one saved version.'
+                  }
+                  toggle={
                     <ModeToggle
                       label="Code history mode"
                       mode={mode}
                       onChange={selectMode}
                       compareDisabled={!historyLoaded || options.length < 2}
                     />
-                  </div>
+                  }
+                  tabs={
+                    <TabsList aria-label="Source presentation">
+                      <TabsTrigger value="formatted">Formatted</TabsTrigger>
+                      <TabsTrigger value="saved">As saved</TabsTrigger>
+                    </TabsList>
+                  }
+                />
+                {/* Keyed to start at the top, except between versions, to follow one place. */}
+                <div
+                  key={`${presentation} ${mode} ${pair?.before.number} ${pair?.after.number}`}
+                  className="min-h-0 overflow-y-auto px-5 pt-2 pb-5 md:px-6 md:pb-6"
+                >
                   {/* Only the active panel mounts, so both render the chosen presentation. */}
                   <TabsContent value="formatted">{content}</TabsContent>
                   <TabsContent value="saved">{content}</TabsContent>
-                </Tabs>
-              </>
+                </div>
+              </Tabs>
             ) : null}
           </section>
         </div>

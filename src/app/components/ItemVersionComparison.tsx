@@ -451,7 +451,7 @@ export function SideBySideComparison({
           <tr>
             <th
               colSpan={3}
-              className="sticky -top-5 z-10 md:-top-6 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_-1px_-1px_0_var(--color-border)]"
+              className="sticky -top-2 z-10 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_-1px_-1px_0_var(--color-border)]"
             >
               <span className="flex justify-between">
                 Before · version {pair.before.number}
@@ -463,7 +463,7 @@ export function SideBySideComparison({
             </th>
             <th
               colSpan={3}
-              className="sticky -top-5 z-10 md:-top-6 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_0_-1px_0_var(--color-border)]"
+              className="sticky -top-2 z-10 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_0_-1px_0_var(--color-border)]"
             >
               <span className="flex justify-between">
                 After · version {pair.after.number}
