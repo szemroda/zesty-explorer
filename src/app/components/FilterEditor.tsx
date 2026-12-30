@@ -1,12 +1,13 @@
 import { Check, ChevronsUpDown, CornerDownLeft, ListFilter, Search, X } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
-import type { ContentItem, ViewFilter } from '../../domain';
+import type { CollectionNode, ContentItem, ViewFilter } from '../../domain';
 import { isDateOnly } from '../../explorer-core';
 import {
   describeFilter,
   filterOptions,
   isPublicationField,
   isSearchField,
+  lacksRelatedNames,
   optionCounts,
   withFilter,
   type Condition,
@@ -28,6 +29,8 @@ interface FilterContext {
   readonly label: string;
   /** The collection whose rows the filter keeps, e.g. `Articles`, used in the related-items hint. */
   readonly subject: string;
+  /** The view's root collection, whose tree holds the items that relationship fields name. */
+  readonly root: CollectionNode;
   /** Says at the top of the editor what the filter affects, e.g. in a nested table. */
   readonly hint?: string | undefined;
   readonly fields: FilterFields;
@@ -186,6 +189,7 @@ interface FilterEditorProps extends FilterContext {
 function FilterEditor({
   label,
   subject,
+  root,
   hint,
   fields,
   itemsFor,
@@ -210,6 +214,7 @@ function FilterEditor({
     setField(next);
   }
 
+  const zuidsOnly = field !== undefined && lacksRelatedNames(field.field, root);
   // "is, or a related item is" needs a wider condition menu than the other conditions.
   const offersOrBelow = conditions.some((candidate) => candidate.id === 'one-of-or-below');
 
@@ -241,6 +246,12 @@ function FilterEditor({
         <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
           Keeps only {subject} with at least one matching item in{' '}
           <span className="text-foreground/80">{field.scope}</span>.
+        </p>
+      ) : null}
+      {zuidsOnly && condition?.input === 'text' ? (
+        <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
+          This view doesn’t include the collection that names these items, so this matches ZUIDs
+          only. Add that collection to the tree to match names.
         </p>
       ) : null}
       {condition?.id === 'one-of-or-below' ? (
@@ -278,6 +289,7 @@ function FilterEditor({
                 label={label}
                 field={field}
                 condition={condition}
+                zuidsOnly={zuidsOnly}
                 itemsFor={itemsFor}
               />
             ) : null}
@@ -407,7 +419,15 @@ interface ValueControlProps extends DraftValueProps {
   readonly label: string;
   readonly field: FilterField;
   readonly condition: Condition;
+  /** The view lacks the collection that names the related items this field holds. */
+  readonly zuidsOnly: boolean;
   readonly itemsFor: FilterContext['itemsFor'];
+}
+
+function valuePlaceholder(condition: Condition, zuidsOnly: boolean, { field }: FilterField) {
+  if (condition.input === 'number') return 'Number';
+  if (field.kind !== 'relationship') return 'Value';
+  return zuidsOnly ? 'ZUID' : 'Name or ZUID';
 }
 
 /** The value input(s) a condition needs: text, number, date, a range, or option checkboxes. */
@@ -415,6 +435,7 @@ function ValueControl({
   label,
   field,
   condition,
+  zuidsOnly,
   draft,
   problemInput,
   itemsFor,
@@ -523,7 +544,7 @@ function ValueControl({
       inputMode={inputMode}
       aria-label={`${label} value`}
       aria-invalid={invalid}
-      placeholder={condition.input === 'number' ? 'Number' : 'Value'}
+      placeholder={valuePlaceholder(condition, zuidsOnly, field)}
       value={draft.value}
       onChange={(event) => onChange({ value: event.target.value })}
       onKeyDown={onKeyDown}

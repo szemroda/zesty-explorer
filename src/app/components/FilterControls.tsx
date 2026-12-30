@@ -46,6 +46,8 @@ function cachedFilterFields(
 
 export interface TableFilterOptions {
   readonly node: CollectionNode;
+  /** The view's root collection, whose tree holds the items that relationship fields name. */
+  readonly root: CollectionNode;
   /** Names the editor for assistive technology, e.g. `View filter`. */
   readonly label: string;
   /** Accessible name of the toolbar button, e.g. `Add view filter`. */
@@ -84,6 +86,7 @@ export function tableFilterControls(options: TableFilterOptions): TableFilterCon
   const context: FilterListContext = {
     label,
     subject,
+    root: options.root,
     hint,
     fields: cachedFilterFields(node, loadedView.schemas, contentScope.state),
     itemsFor: (field) => {

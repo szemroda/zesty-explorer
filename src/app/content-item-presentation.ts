@@ -222,19 +222,24 @@ export function itemDisplayLabel(item: ContentItem): string {
   return label ?? item.id;
 }
 
+/** The ZUIDs in a relationship value, which Zesty stores as one ZUID or comma-separated ZUIDs. */
+export function relatedItemIds(value: string): readonly string[] {
+  return value
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
 /**
- * Names for a relationship value, which Zesty stores as one ZUID or comma-separated ZUIDs. Items
- * that are not loaded keep their ZUID. Undefined when no item is loaded, so the ZUIDs show as-is.
+ * Names for the items in a relationship value. Items that are not loaded keep their ZUID.
+ * Undefined when no item is loaded, so the ZUIDs show as-is.
  */
 export function relatedItemNames(
   value: unknown,
   items: ReadonlyMap<string, ContentItem>,
 ): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const ids = value
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean);
+  const ids = relatedItemIds(value);
   if (!ids.some((id) => items.has(id))) return undefined;
   return ids
     .map((id) => {

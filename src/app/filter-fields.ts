@@ -7,6 +7,7 @@ import type {
   FieldOption,
   ContentState,
   FilterOperator,
+  ModelZuid,
   PublicationState,
   Scalar,
   ViewFilter,
@@ -191,6 +192,40 @@ export function findFilterField(
 ): FilterField | undefined {
   const key = filterKey(filter);
   return key === undefined ? undefined : fields.byKey.get(key);
+}
+
+/**
+ * Whether the view reads this relationship field by ZUID only, because it lacks the collection
+ * that names the related items.
+ */
+export function lacksRelatedNames(
+  { kind, relatedModelZuid }: CollectionField,
+  root: CollectionNode,
+): boolean {
+  return (
+    kind === 'relationship' && relatedModelZuid !== undefined && !holdsModel(root, relatedModelZuid)
+  );
+}
+
+function holdsModel(node: CollectionNode, modelZuid: ModelZuid): boolean {
+  return (
+    node.reference.modelZuid === modelZuid ||
+    node.children.some((child) => holdsModel(child, modelZuid))
+  );
+}
+
+/** Whether filters on the root's items need its related collections, to test or to name them. */
+export function readsRelatedCollections(
+  root: CollectionNode,
+  schema: CollectionSchema | undefined,
+  filters: readonly ViewFilter[],
+): boolean {
+  if (root.children.length === 0) return false;
+  return filters.some(({ nodePath, fieldPath, operator }) => {
+    if (nodePath.length > 0 || operator === 'one-of-or-below') return true;
+    const field = schema?.fields.find(({ name }) => name === fieldPath[0]);
+    return field?.kind === 'relationship' && !lacksRelatedNames(field, root);
+  });
 }
 
 /** Booleans use the "is" (`one-of`) condition; a single true or false choice saves as that operator. */

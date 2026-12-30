@@ -35,6 +35,16 @@ export function isPublicationFilter(filter: Pick<ViewFilter, 'fieldPath'>): bool
   return filter.fieldPath.length === 1 && filter.fieldPath[0] === publicationFieldPath[0];
 }
 
+/**
+ * Every text a relationship field reads as: the ZUIDs it stores and the names of those items, each
+ * alone and as the whole list. Undefined for any other field, which reads as its stored value.
+ */
+export type RelatedTexts = (
+  nodeId: CollectionNodeId,
+  item: ContentItem,
+  fieldName: string,
+) => readonly string[] | undefined;
+
 export interface ExplorerGraphInput {
   readonly rootNodeId: CollectionNodeId;
   readonly snapshots: ReadonlyMap<CollectionNodeId, CollectionSnapshot>;
@@ -43,6 +53,7 @@ export interface ExplorerGraphInput {
     CollectionNodeId,
     ReadonlyMap<ItemZuid, readonly ItemZuid[]>
   >;
+  readonly relatedTexts?: RelatedTexts;
 }
 
 export interface ExplorerGraph {
@@ -52,6 +63,7 @@ export interface ExplorerGraph {
   relatedItemIds(childNodeId: CollectionNodeId, parentItemId: ItemZuid): readonly ItemZuid[];
   /** Undefined until the publication state of the view's items has loaded. */
   publicationState(item: ContentItem): PublicationState | undefined;
+  readonly relatedTexts: RelatedTexts;
 }
 
 /** The item's state from its latest saved version and the version live now, if any. */
@@ -177,12 +189,36 @@ function comparablePair(
   return undefined;
 }
 
-export function matchesFilter(item: ContentItem, filter: FilterCondition): boolean {
+type TextTest = (text: string, operand: string) => boolean;
+
+const textTests: Partial<Record<FilterCondition['operator'], TextTest>> = {
+  contains: (text, operand) => text.includes(operand),
+  'starts-with': (text, operand) => text.startsWith(operand),
+  equals: (text, operand) => text === operand,
+};
+
+// A relationship matches by any of its texts, and "is not" only when none of them is the operand.
+function matchesRelatedTexts(texts: readonly string[], filter: FilterCondition): boolean {
+  const excludes = filter.operator === 'not-equal';
+  const test = textTests[excludes ? 'equals' : filter.operator];
+  if (!test || typeof filter.value !== 'string') return false;
+  const operand = normalizedText(filter.value);
+  return excludes !== texts.some((text) => test(normalizedText(text), operand));
+}
+
+/** Whether an item passes a filter; `relatedTexts` holds what a relationship field reads as. */
+export function matchesFilter(
+  item: ContentItem,
+  filter: FilterCondition,
+  relatedTexts?: readonly string[],
+): boolean {
   const resolved = resolveFieldPath(item, filter.fieldPath);
   if (filter.operator === 'is-empty') return isEmpty(resolved);
   if (filter.operator === 'is-not-empty') return !isEmpty(resolved);
   // Missing and structured values match neither "is" nor "is not"; "is empty" finds them.
   if (resolved.kind !== 'scalar') return false;
+
+  if (relatedTexts) return matchesRelatedTexts(relatedTexts, filter);
 
   const value = resolved.value;
   // `true` and `false` are the single-choice form of a boolean option filter.
@@ -228,6 +264,7 @@ export function matchesFilter(item: ContentItem, filter: FilterCondition): boole
 }
 
 const noRelatedItems: readonly ItemZuid[] = [];
+const noRelatedTexts: RelatedTexts = () => undefined;
 
 export function createExplorerGraph(input: ExplorerGraphInput): ExplorerGraph {
   return {
@@ -241,6 +278,7 @@ export function createExplorerGraph(input: ExplorerGraphInput): ExplorerGraph {
     relatedItemIds: (childNodeId, parentItemId) =>
       input.relationshipsByChildNode.get(childNodeId)?.get(parentItemId) ?? noRelatedItems,
     publicationState: () => undefined,
+    relatedTexts: input.relatedTexts ?? noRelatedTexts,
   };
 }
 
@@ -274,12 +312,15 @@ function emptyTreeMemo(): TreeMemo {
   return { items: new Map(), relatedLists: new Map() };
 }
 
+/** Tests one item, given the node that shows it. */
+type ItemTest = (item: ContentItem, nodeId: CollectionNodeId) => boolean;
+
 // Whether the item or any related item below it passes `matches`.
 function matchesHereOrBelow(
   graph: ExplorerGraph,
   nodeId: CollectionNodeId,
   itemId: ItemZuid,
-  matches: (item: ContentItem) => boolean,
+  matches: ItemTest,
   memo: TreeMemo,
 ): boolean {
   const nodeMemo = memo.items.get(nodeId) ?? new Map<ItemZuid, boolean>();
@@ -292,7 +333,7 @@ function matchesHereOrBelow(
     nodeMemo.set(itemId, false);
     return false;
   }
-  if (matches(item)) {
+  if (matches(item, nodeId)) {
     nodeMemo.set(itemId, true);
     return true;
   }
@@ -307,24 +348,34 @@ function matchesHereOrBelow(
   return result;
 }
 
-// Each filter's answers, so a new search or another filter doesn't test every item again.
-const answersByFilter = new WeakMap<ViewFilter, WeakMap<ContentItem, boolean>>();
+type Answers = WeakMap<ViewFilter, WeakMap<ContentItem, boolean>>;
 
-function rememberedFilterTest(filter: ViewFilter): (item: ContentItem) => boolean {
-  const answers = answersByFilter.get(filter) ?? new WeakMap<ContentItem, boolean>();
-  answersByFilter.set(filter, answers);
-  return (item) => {
+// Each filter's answers, so a new search or another filter doesn't test every item again. The
+// names a relationship reads as change with the loaded items, so each graph has its own answers.
+const answersByNames = new WeakMap<RelatedTexts, Answers>();
+
+function rememberedFilterTest({ relatedTexts }: ExplorerGraph, filter: ViewFilter): ItemTest {
+  const byFilter: Answers = answersByNames.get(relatedTexts) ?? new WeakMap();
+  answersByNames.set(relatedTexts, byFilter);
+  const answers = byFilter.get(filter) ?? new WeakMap<ContentItem, boolean>();
+  byFilter.set(filter, answers);
+  const [fieldName, ...rest] = filter.fieldPath;
+  return (item, nodeId) => {
     const known = answers.get(item);
     if (known !== undefined) return known;
-    const answer = matchesFilter(item, filter);
+    const texts =
+      fieldName !== undefined && rest.length === 0
+        ? relatedTexts(nodeId, item, fieldName)
+        : undefined;
+    const answer = matchesFilter(item, filter, texts);
     answers.set(item, answer);
     return answer;
   };
 }
 
 // Whether one item passes the filter's own test, before following relationships.
-function itemTest(graph: ExplorerGraph, filter: ViewFilter): (item: ContentItem) => boolean {
-  if (!isPublicationFilter(filter)) return rememberedFilterTest(filter);
+function itemTest(graph: ExplorerGraph, filter: ViewFilter): ItemTest {
+  if (!isPublicationFilter(filter)) return rememberedFilterTest(graph, filter);
   const states: readonly unknown[] = Array.isArray(filter.value) ? filter.value : [];
   return (item) => {
     const state = graph.publicationState(item);
@@ -338,7 +389,7 @@ function matchesPath(
   itemId: ItemZuid,
   nodePath: readonly CollectionNodeId[],
   filter: ViewFilter,
-  matches: (item: ContentItem) => boolean,
+  matches: ItemTest,
   memo: TreeMemo,
 ): boolean {
   if (nodePath.length === 0) {
@@ -346,7 +397,7 @@ function matchesPath(
       return matchesHereOrBelow(graph, nodeId, itemId, matches, memo);
     }
     const item = graph.snapshot(nodeId).itemsById.get(itemId);
-    return item ? matches(item) : false;
+    return item ? matches(item, nodeId) : false;
   }
   const [childNodeId, ...rest] = nodePath;
   if (!childNodeId || !graph.childNodeIds(nodeId).includes(childNodeId)) return false;
@@ -384,13 +435,38 @@ function scalarText(value: unknown): readonly string[] {
 
 const searchableTextByItem = new WeakMap<ContentItem, readonly string[]>();
 
-function itemContains(item: ContentItem, search: string): boolean {
+// The names an item's relationship fields show. They depend on the items the graph's view holds.
+const searchableNames = new WeakMap<RelatedTexts, WeakMap<ContentItem, readonly string[]>>();
+
+function namesIn(
+  { relatedTexts }: ExplorerGraph,
+  nodeId: CollectionNodeId,
+  item: ContentItem,
+): readonly string[] {
+  const byItem = searchableNames.get(relatedTexts) ?? new WeakMap<ContentItem, readonly string[]>();
+  searchableNames.set(relatedTexts, byItem);
+  const known = byItem.get(item);
+  if (known) return known;
+  const names = Object.keys(item.fields).flatMap((name) =>
+    (relatedTexts(nodeId, item, name) ?? []).map(normalizedText),
+  );
+  byItem.set(item, names);
+  return names;
+}
+
+function itemContains(
+  graph: ExplorerGraph,
+  nodeId: CollectionNodeId,
+  item: ContentItem,
+  search: string,
+): boolean {
   let values = searchableTextByItem.get(item);
   if (!values) {
     values = Object.values(item.fields).flatMap(scalarText);
     searchableTextByItem.set(item, values);
   }
-  return values.some((value) => value.includes(search));
+  const matches = (text: string) => text.includes(search);
+  return values.some(matches) || namesIn(graph, nodeId, item).some(matches);
 }
 
 export function filterNodeItemIds(
@@ -403,7 +479,7 @@ export function filterNodeItemIds(
   const search = normalizedText(freeText);
   if (filters.length === 0 && !search) return itemIds;
   const searchMemo = emptyTreeMemo();
-  const containsSearch = (item: ContentItem) => itemContains(item, search);
+  const containsSearch: ItemTest = (item, owner) => itemContains(graph, owner, item, search);
   const filterChecks = filters.map((filter) => {
     const memo = emptyTreeMemo();
     const matches = itemTest(graph, filter);

@@ -16,9 +16,10 @@ import {
   joinRelatedItems,
   sortableValue,
   type ExplorerGraph,
+  type RelatedTexts,
   type SortValue,
 } from '../explorer-core';
-import { relatedItemNames } from './content-item-presentation';
+import { itemDisplayLabel, relatedItemNames, relatedItemIds } from './content-item-presentation';
 import {
   snapshotQueryKey,
   type CollectionApi,
@@ -75,6 +76,30 @@ export function namedSortValue(view: LoadedView): SortValue {
   };
   namedSortValues.set(view, valueOf);
   return valueOf;
+}
+
+// Reads relationship fields by the names their cells show, once the related items have loaded.
+function relatedTextsIn(view: LoadedView): RelatedTexts {
+  const relationshipFields = new Map(
+    [...view.schemas].map(([nodeId, schema]) => [
+      nodeId,
+      new Set(schema.fields.filter(({ kind }) => kind === 'relationship').map(({ name }) => name)),
+    ]),
+  );
+  return (nodeId, item, fieldName) => {
+    const value = item.fields[fieldName];
+    if (typeof value !== 'string' || !relationshipFields.get(nodeId)?.has(fieldName)) {
+      return undefined;
+    }
+    const items = loadedItemsById(view);
+    const ids = relatedItemIds(value);
+    const names = ids.flatMap((id) => {
+      const related = items.get(id);
+      return related ? [itemDisplayLabel(related)] : [];
+    });
+    const shown = relatedItemNames(value, items);
+    return [value, ...ids, ...names, ...(shown === undefined ? [] : [shown])];
+  };
 }
 
 export class ViewLoadError extends Error {
@@ -308,6 +333,7 @@ export function buildLoadedViewGraph(
     snapshots,
     childrenByNode,
     relationshipsByChildNode,
+    relatedTexts: relatedTextsIn(loaded),
   });
   const entries = graphCache.get(loaded) ?? new Map<string, ExplorerGraph>();
   entries.set(key, graph);

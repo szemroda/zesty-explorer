@@ -410,6 +410,7 @@ function NestedTableContent(props: NestedTableProps) {
 
   const filterControls = tableFilterControls({
     node,
+    root,
     label: `${node.name} table filter`,
     addLabel: `Add ${node.name} filter`,
     subject: node.name,

@@ -40,7 +40,8 @@ interface LoadedViewQueryOptions {
   readonly language: LanguageCode | undefined;
   readonly sessionToken: string;
   readonly enabled: boolean;
-  readonly requiresCompleteView: boolean;
+  /** Whether results need the related collections too, given the root's schema once it loads. */
+  readonly requiresCompleteView: (rootSchema: CollectionSchema | undefined) => boolean;
 }
 
 export type LoadedViewQueryStatus =
@@ -394,7 +395,7 @@ export function useLoadedView({
       Boolean(rootQuery.data),
       rootFailure,
       viewQuery.isFetching && !viewQuery.isPlaceholderData,
-      requiresCompleteView,
+      requiresCompleteView(rootQuery.data?.schema),
       // Progress belongs to the running load, not to a root that is still waiting to start.
       rootQuery.isFetching ? rootProgress : undefined,
     ),

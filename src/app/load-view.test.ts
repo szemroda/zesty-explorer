@@ -2,15 +2,25 @@ import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import {
   collectionItemLimit,
+  fixtureField,
   fixtureItem as item,
   fixtureSnapshot as snapshot,
   generateRelationshipGraph,
   viewItemLimit,
   type CollectionSchema,
+  type ViewFilter,
 } from '../domain';
-import { sortItemIds } from '../explorer-core';
+import { filterNodeItemIds, sortItemIds } from '../explorer-core';
 import { collectionNode as node, latestScope } from '../test/fixtures';
-import { loadCollection, loadedSnapshot, loadView, namedSortValue } from './load-view';
+import {
+  buildLoadedViewGraph,
+  loadCollection,
+  loadedSnapshot,
+  loadView,
+  namedSortValue,
+  rootLoadedView,
+  type LoadedView,
+} from './load-view';
 
 const { parents, children } = generateRelationshipGraph(3);
 const schema: CollectionSchema = { modelZuid: '6-root', label: 'Root', fields: [] };
@@ -89,6 +99,71 @@ describe('view loading', () => {
 
     await expect(pending).rejects.toThrow();
     expect(onInterrupt).toHaveBeenCalledOnce();
+  });
+});
+
+describe('filters on a relationship field', () => {
+  const tag = (value: unknown) => ({ tags: value });
+  const articles = snapshot('6-articles', [
+    item('7-art-1', tag('7-tag-a')),
+    item('7-art-2', tag('7-tag-b,7-tag-a')),
+    item('7-art-3', tag('7-tag-gone')),
+    item('7-art-4', tag(null)),
+  ]);
+  const root = node('node-root', '6-articles', [node('node-tags', '6-tags')]);
+  const loadedRoot = {
+    schema: {
+      modelZuid: '6-articles',
+      label: 'Articles',
+      fields: [fixtureField('tags', 'relationship')],
+    },
+    snapshot: articles,
+    itemLimit: collectionItemLimit,
+  } as const;
+  const tagsSnapshot = snapshot('6-tags', [
+    item('7-tag-a', { title: 'Winter, snow' }),
+    item('7-tag-b', { title: 'Repair' }),
+  ]);
+  const matching = (view: LoadedView, filters: readonly ViewFilter[], search?: string) =>
+    filterNodeItemIds(
+      buildLoadedViewGraph(root, view, latestScope),
+      root.id,
+      articles.items.map(({ id }) => id),
+      filters,
+      search,
+    ).map((id) => id.slice(-1));
+  const on = (operator: ViewFilter['operator'], value?: string): ViewFilter => ({
+    id: 'f',
+    nodePath: [],
+    fieldPath: ['tags'],
+    operator,
+    value,
+  });
+
+  it.each<[ViewFilter['operator'], string | undefined, string[]]>([
+    ['contains', 'winter', ['1', '2']],
+    ['equals', 'winter, snow', ['1', '2']],
+    ['equals', '7-tag-b', ['2']],
+    ['starts-with', 'rep', ['2']],
+    ['contains', 'tag-gone', ['3']],
+    ['not-equal', 'Repair', ['1', '3']],
+    ['is-empty', undefined, ['4']],
+  ])('%s %j matches a name or a ZUID', async (operator, value, expected) => {
+    const view = await loadView(root, latestScope, loadedRoot, () =>
+      Promise.resolve({ schema, snapshot: tagsSnapshot, itemLimit: collectionItemLimit }),
+    );
+    expect(matching(view, [on(operator, value)])).toEqual(expected);
+  });
+
+  it('answers again once the related items load', async () => {
+    const filter = on('contains', 'repair');
+    const before = rootLoadedView(root, latestScope, loadedRoot);
+    expect([matching(before, [filter]), matching(before, [], 'repair')]).toEqual([[], []]);
+
+    const after = await loadView(root, latestScope, loadedRoot, () =>
+      Promise.resolve({ schema, snapshot: tagsSnapshot, itemLimit: collectionItemLimit }),
+    );
+    expect([matching(after, [filter]), matching(after, [], 'repair')]).toEqual([['2'], ['2']]);
   });
 });
 

@@ -84,6 +84,7 @@ function renderControls(
   const Controls = () =>
     tableFilterControls({
       node: tree,
+      root: tree,
       label: 'View filter',
       addLabel: 'Add view filter',
       subject: 'Articles',

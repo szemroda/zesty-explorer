@@ -5,6 +5,7 @@ import {
   type CollectionField,
   type CollectionNodeId,
   type CollectionSchema,
+  type ModelZuid,
   type ViewFilter,
 } from '../domain';
 import { matchesFilter } from '../explorer-core';
@@ -18,6 +19,7 @@ import {
   filterFromDraft,
   optionCounts,
   parseScalar,
+  readsRelatedCollections,
   withPublicationField,
   type FilterDraft,
   type FilterField,
@@ -183,6 +185,23 @@ describe('filter fields', () => {
   ] as const)('parses %j typed into a %s input', (text, input, expected) => {
     expect(parseScalar(text, input)).toEqual(expected);
   });
+});
+
+it('reads related collections only for filters that test or name their items', () => {
+  const relation = (name: string, relatedModelZuid: ModelZuid) =>
+    fixtureField(name, 'relationship', { relatedModelZuid });
+  const schema: CollectionSchema = {
+    modelZuid: '6-articles',
+    label: 'Articles',
+    fields: [relation('section', '6-sections'), relation('author', '6-authors')],
+  };
+  const reads = (target: ViewFilter) => readsRelatedCollections(root, schema, [target]);
+
+  expect(reads(filter(['section'], 'contains', 'a'))).toBe(true);
+  expect(reads({ ...filter(['type'], 'is-empty'), nodePath: [sections.id] })).toBe(true);
+  // The view holds no authors, so the filter can only read their ZUIDs.
+  expect(reads(filter(['author'], 'contains', 'a'))).toBe(false);
+  expect(reads(filter(['score'], 'equals', 1))).toBe(false);
 });
 
 describe('publication status field', () => {

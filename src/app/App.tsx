@@ -101,6 +101,7 @@ import {
   clearSavedVersionsOutsideScope,
   refreshActiveSavedVersions,
 } from './hooks/publication-status-query';
+import { readsRelatedCollections } from './filter-fields';
 import { flattenCollectionNodes, loadedItemsById } from './load-view';
 import { RefreshButton } from './components/RefreshButton';
 import { Button } from './components/ui/button';
@@ -446,13 +447,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     }
   }, [encodedView, viewDecodeError]);
 
-  const requiresCompleteView = Boolean(
-    treeRoot?.children.length &&
-    (treeRoot.presentation.freeText ||
-      viewFilters.some(
-        (filter) => filter.nodePath.length > 0 || filter.operator === 'one-of-or-below',
-      )),
-  );
   const loadedViewQuery = useLoadedView({
     api,
     root: treeRoot,
@@ -462,7 +456,10 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     enabled: Boolean(
       treeRoot && activeToken && deployment === treeRoot.reference.deployment && screen === 'view',
     ),
-    requiresCompleteView,
+    requiresCompleteView: (rootSchema) =>
+      treeRoot !== undefined &&
+      ((treeRoot.presentation.freeText !== '' && treeRoot.children.length > 0) ||
+        readsRelatedCollections(treeRoot, rootSchema, viewFilters)),
   });
   const {
     contentScope,

@@ -274,6 +274,7 @@ export function RootTable({
   // The root collection's filters are the view filters.
   const filterControls = tableFilterControls({
     node: treeRoot,
+    root: treeRoot,
     label: 'View filter',
     addLabel: 'Add view filter',
     subject: treeRoot.name,

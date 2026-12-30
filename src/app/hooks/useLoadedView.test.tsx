@@ -53,7 +53,7 @@ function renderLoadedView(
         language: 'en-US',
         sessionToken: 'session-token',
         enabled: true,
-        requiresCompleteView: false,
+        requiresCompleteView: () => false,
         ...options,
         ...changes,
       }),
@@ -263,7 +263,7 @@ describe('loaded view query', () => {
             language: 'en-US',
             sessionToken: 'session-token',
             enabled: true,
-            requiresCompleteView: false,
+            requiresCompleteView: () => false,
           }),
         )?.rootSnapshot.state,
       {
