@@ -1,5 +1,6 @@
 import { formatContentValue } from '../content-item-presentation';
 import { parseRichText } from '../rich-text';
+import { cn } from '../lib/utils';
 import { RichTextCell } from './RichText';
 
 interface CellValueProps {
@@ -10,6 +11,7 @@ interface CellValueProps {
   readonly text?: string | undefined;
 }
 
+/** A field's value on one line. <ClippedTextPreview /> previews what the cell cuts off. */
 export function CellValue({ value, richText, text: shown }: CellValueProps) {
   if (richText && typeof value === 'string') {
     const body = parseRichText(value);
@@ -18,11 +20,12 @@ export function CellValue({ value, richText, text: shown }: CellValueProps) {
   const text = shown ?? formatContentValue(value);
   return (
     <span
-      className={
-        text.length >= 56
-          ? 'block max-w-[440px] overflow-hidden text-ellipsis whitespace-nowrap text-xs'
-          : 'block overflow-hidden text-ellipsis whitespace-nowrap text-xs'
-      }
+      data-cell-text=""
+      data-json={typeof value === 'object' && value !== null && !shown ? '' : undefined}
+      className={cn(
+        'block truncate text-xs data-clipped:cursor-pointer data-clipped:hover:text-content-hover',
+        text.length >= 56 && 'max-w-[440px]',
+      )}
     >
       {text}
     </span>

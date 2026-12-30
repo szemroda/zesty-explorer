@@ -1,0 +1,110 @@
+import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
+import { useEffect, useRef, useState } from 'react';
+import { cn } from '../lib/utils';
+import { PopoverContent } from './ui/popover';
+
+const openDelay = 400;
+// Long enough to cross the gap between the cell and its preview.
+const closeDelay = 150;
+
+interface Preview {
+  /** The `data-cell-text` element whose text is cut off. */
+  readonly cell: HTMLElement;
+  readonly text: string;
+  /** Hovering opened it, so leaving closes it; a clicked one stays until dismissed. */
+  readonly hovered: boolean;
+}
+
+/** Marks a cut off text, which styles it as something to open, and returns it. */
+function clippedText(target: EventTarget | null): HTMLElement | undefined {
+  const cell = target instanceof Element ? target.closest<HTMLElement>('[data-cell-text]') : null;
+  if (!cell) return undefined;
+  const clipped = cell.scrollWidth > cell.clientWidth;
+  cell.toggleAttribute('data-clipped', clipped);
+  return clipped ? cell : undefined;
+}
+
+/**
+ * Previews the whole text of any cut off `data-cell-text` element on hover or click. Mount it once
+ * near the app root: it listens on the document, so table cells stay plain text.
+ */
+export function ClippedTextPreview() {
+  const [preview, setPreview] = useState<Preview>();
+  const popup = useRef<HTMLDivElement>(null);
+  const timer = useRef<number>(undefined);
+
+  useEffect(() => {
+    const later = (delay: number, change: () => void) => {
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(change, delay);
+    };
+    const open = (cell: HTMLElement, hovered: boolean) =>
+      setPreview({ cell, text: cell.textContent, hovered });
+    let pointer = '';
+    const onPointerOver = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      // Scrolling moves cells under a resting pointer, which is not hovering them.
+      const moved = pointer !== `${event.screenX},${event.screenY}`;
+      pointer = `${event.screenX},${event.screenY}`;
+      if (event.target instanceof Node && popup.current?.contains(event.target)) {
+        window.clearTimeout(timer.current);
+        return;
+      }
+      const cell = moved ? clippedText(event.target) : undefined;
+      later(cell ? openDelay : closeDelay, () => {
+        if (cell?.isConnected) open(cell, true);
+        else setPreview((current) => (current?.hovered ? undefined : current));
+      });
+    };
+    const onClick = (event: MouseEvent) => {
+      const cell = clippedText(event.target);
+      if (!cell || window.getSelection()?.isCollapsed === false) return;
+      window.clearTimeout(timer.current);
+      open(cell, false);
+    };
+    // A focused table cell shows whether Enter opens its text.
+    const onFocusIn = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLTableCellElement) clippedText(target.firstElementChild);
+    };
+    document.addEventListener('pointerover', onPointerOver);
+    document.addEventListener('click', onClick);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      window.clearTimeout(timer.current);
+      document.removeEventListener('pointerover', onPointerOver);
+      document.removeEventListener('click', onClick);
+      document.removeEventListener('focusin', onFocusIn);
+    };
+  }, []);
+
+  if (!preview) return null;
+  const { cell, text, hovered } = preview;
+  return (
+    <PopoverPrimitive.Root
+      open
+      onOpenChange={(_, { event }) => {
+        // Pressing the text itself is about to open it.
+        if (event.target instanceof Node && cell.contains(event.target)) return;
+        setPreview(undefined);
+      }}
+    >
+      <PopoverContent
+        ref={popup}
+        anchor={cell}
+        align="start"
+        collisionAvoidance={{ side: 'flip', align: 'shift' }}
+        aria-label="Cell preview"
+        // Hovering leaves focus alone. A preview the user opened takes it, to scroll with keys.
+        initialFocus={hovered ? false : popup}
+        finalFocus={hovered ? false : () => cell.closest('td')}
+        tabIndex={-1}
+        className={cn(
+          'max-h-[min(320px,var(--available-height))] max-w-[min(480px,calc(100vw-2rem))] overflow-auto px-3 py-2.5 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text',
+          'json' in cell.dataset ? 'font-mono text-xs' : 'text-sm',
+        )}
+      >
+        {text}
+      </PopoverContent>
+    </PopoverPrimitive.Root>
+  );
+}

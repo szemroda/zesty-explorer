@@ -114,6 +114,7 @@ import {
 import { Dialog, DialogContent } from './components/ui/dialog';
 import { Toaster } from './components/ui/sonner';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
+import { ClippedTextPreview } from './components/ClippedTextPreview';
 import { SharedRichTextPreview } from './components/RichText';
 import { SharedTooltip, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs';
@@ -1704,6 +1705,7 @@ export function App({ api = defaultApi, tokenStore }: AppProps) {
         <Explorer api={api} tokenStore={resolvedTokenStore} />
         <SharedTooltip />
         <SharedRichTextPreview />
+        <ClippedTextPreview />
       </TooltipProvider>
       <Toaster />
     </QueryClientProvider>
