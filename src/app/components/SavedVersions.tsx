@@ -259,7 +259,8 @@ function VersionSelect({
             <SelectItem
               key={option.number}
               value={option.number}
-              label={`Version ${option.number}`}
+              // Matched while typing, so digits alone jump to a version.
+              label={String(option.number)}
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium">Version {option.number}</span>
@@ -283,7 +284,10 @@ function VersionSelect({
   );
 }
 
-// Before must stay older than After, so each select offers only versions that keep it so.
+/**
+ * Picks the versions to compare. Each select offers every version that can take its side; one that
+ * would not keep Before older than After moves the other side to the version next to it.
+ */
 export function VersionPairSelect<Option extends SavedVersionOption>({
   options,
   pair,
@@ -295,19 +299,32 @@ export function VersionPairSelect<Option extends SavedVersionOption>({
 }) {
   const published = options.find((option) => option.currentlyPublished);
   const latest = options.find((option) => option.latestSaved);
+  // Options are newest first, so the newer neighbour is the one before.
+  const neighbour = (number: number, step: 1 | -1) =>
+    options[options.findIndex((option) => option.number === number) + step]?.number ?? number;
   return (
     <div className="space-y-4">
       <VersionSelect
         label="Before"
-        options={options.filter((option) => option.number < pair.after.number)}
+        options={options.slice(1)}
         selected={pair.before}
-        onChange={(before) => onChange({ before, after: pair.after.number })}
+        onChange={(before) =>
+          onChange({
+            before,
+            after: before < pair.after.number ? pair.after.number : neighbour(before, -1),
+          })
+        }
       />
       <VersionSelect
         label="After"
-        options={options.filter((option) => option.number > pair.before.number)}
+        options={options.slice(0, -1)}
         selected={pair.after}
-        onChange={(after) => onChange({ before: pair.before.number, after })}
+        onChange={(after) =>
+          onChange({
+            before: after > pair.before.number ? pair.before.number : neighbour(after, 1),
+            after,
+          })
+        }
       />
       {published && latest && published.number < latest.number ? (
         <Button
