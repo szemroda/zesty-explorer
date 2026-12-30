@@ -144,9 +144,17 @@ export function CodeFileHistory({
         }
       />
     ) : null;
-  function selectMode(next: HistoryMode) {
-    setMode(next);
-    setChosenPair(undefined);
+  const comparisonUnavailable = history.versions.isLoading
+    ? 'Saved versions are loading…'
+    : history.versions.error
+      ? 'Saved versions could not load.'
+      : options.length < 2
+        ? 'This file has only one saved version.'
+        : undefined;
+  function previewVersion(number: number) {
+    setSelectedNumber(number);
+    // As in item details, a chosen pair holds until another version is previewed.
+    if (number !== selected?.number) setChosenPair(undefined);
   }
 
   return (
@@ -221,17 +229,13 @@ export function CodeFileHistory({
             {mode === 'compare' ? (
               pair ? (
                 <VersionPairSelect options={options} pair={pair} onChange={setChosenPair} />
-              ) : historyLoaded && options.length === 1 ? (
-                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                  This file has only one saved version.
-                </p>
               ) : null
             ) : (
               <>
                 <VersionCardList
                   options={visibleOptions}
                   selectedNumber={selected?.number}
-                  onSelect={setSelectedNumber}
+                  onSelect={previewVersion}
                 />
                 {options.length > 0 && visibleOptions.length === 0 ? (
                   <p className="px-2 py-6 text-center text-xs text-muted-foreground">
@@ -275,14 +279,14 @@ export function CodeFileHistory({
                       ? `${savedDescription(selected.savedAt)} · ${authorLabel(selected)}`
                       : rows
                         ? describeDiff(rows)
-                        : 'This file has only one saved version.'
+                        : comparisonUnavailable
                   }
                   toggle={
                     <ModeToggle
                       label="Code history mode"
                       mode={mode}
-                      onChange={selectMode}
-                      compareDisabled={!historyLoaded || options.length < 2}
+                      onChange={setMode}
+                      compareUnavailable={comparisonUnavailable}
                     />
                   }
                   tabs={

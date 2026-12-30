@@ -165,15 +165,18 @@ function ItemDetailsPanel({
       : undefined;
   const comparison = pair ? compareContentItems(pair.before.item, pair.after.item) : undefined;
   const comparisonUnavailable = preview.history.isLoading
-    ? 'Loading saved versions…'
+    ? 'Saved versions are loading…'
     : preview.history.error
       ? 'Saved versions could not load.'
-      : 'This item has only one saved version.';
+      : preview.options.length < 2
+        ? 'This item has only one saved version.'
+        : undefined;
   const rawJson = JSON.stringify(preview.selectedItem.raw, null, 2);
   const managerUrl = managerItemUrl(reference, item.id);
-  function selectMode(next: HistoryMode) {
-    setMode(next);
-    setChosenPair(undefined);
+  function previewVersion(number: number) {
+    preview.selectVersion(number);
+    // Comparing starts from the previewed version; a chosen pair holds until another is previewed.
+    if (number !== selected?.number) setChosenPair(undefined);
   }
 
   return (
@@ -259,7 +262,7 @@ function ItemDetailsPanel({
                 <VersionCardList
                   options={visibleOptions}
                   selectedNumber={selected?.number}
-                  onSelect={preview.selectVersion}
+                  onSelect={previewVersion}
                 />
                 {!preview.history.isLoading && visibleOptions.length === 0 ? (
                   <p className="px-2 py-6 text-center text-xs text-muted-foreground">
@@ -322,8 +325,8 @@ function ItemDetailsPanel({
                   <ModeToggle
                     label="Item history mode"
                     mode={mode}
-                    onChange={selectMode}
-                    compareDisabled={!historyLoaded || preview.options.length < 2}
+                    onChange={setMode}
+                    compareUnavailable={comparisonUnavailable}
                   />
                 }
                 tabs={

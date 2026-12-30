@@ -1,6 +1,6 @@
 // The saved versions list and version pickers shared by item history and code history.
 import { Check, Clock3, History, LoaderCircle, Search } from 'lucide-react';
-import { useRef, type ReactNode, type Ref } from 'react';
+import { useId, useRef, type ReactNode, type Ref } from 'react';
 import type { ExplorerError } from '../../domain';
 import { describeExplorerError } from '../error-message';
 import type { VersionNumberPair, VersionPair } from '../item-version-comparison';
@@ -12,6 +12,7 @@ import { Field, FieldDescription, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
+import { TooltipTrigger } from './ui/tooltip';
 
 export type HistoryMode = 'view' | 'compare';
 
@@ -122,21 +123,27 @@ function VersionCard({
         <strong className="text-sm">Version {option.number}</strong>
         {selected ? <Check className="text-primary" size={16} aria-hidden="true" /> : null}
       </span>
-      <span className="mt-1 block text-[11px] leading-4 text-muted-foreground">
-        {formattedDate(option.savedAt)} ·{' '}
-        <span className="whitespace-nowrap">{authorLabel(option)}</span>
+      <span className="mt-1 block text-[11px] leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+        {formattedDate(option.savedAt)} · {authorLabel(option)}
       </span>
       <span className="mt-2 block">
         <VersionBadges option={option} />
       </span>
-      {option.scheduledAt ? (
-        <span className="mt-2 flex items-start gap-1.5 text-[11px] leading-4 text-amber-300">
-          <Clock3 className="mt-0.5 shrink-0" size={12} aria-hidden="true" />
-          Publishes {formattedDate(option.scheduledAt)}
-          {option.additionalSchedules ? ` · +${option.additionalSchedules} more` : ''}
-        </span>
-      ) : null}
+      <span className="mt-2 block empty:hidden">
+        <PublishSchedule option={option} />
+      </span>
     </button>
+  );
+}
+
+function PublishSchedule({ option }: { readonly option: SavedVersionOption }) {
+  if (!option.scheduledAt) return null;
+  return (
+    <span className="flex items-start gap-1.5 text-[11px] leading-4 text-amber-300">
+      <Clock3 className="mt-0.5 shrink-0" size={12} aria-hidden="true" />
+      Publishes {formattedDate(option.scheduledAt)}
+      {option.additionalSchedules ? ` · +${option.additionalSchedules} more` : ''}
+    </span>
   );
 }
 
@@ -168,29 +175,24 @@ export function ResourceNotice({
   );
 }
 
-function versionLabel(option: SavedVersionOption): string {
-  return `Version ${option.number}${option.latestSaved ? ' · latest saved' : ''}${option.currentlyPublished ? ' · published' : ''}`;
-}
-
 function VersionSelect({
   label,
   options,
   selected,
-  isDisabled,
   onChange,
 }: {
   readonly label: string;
   readonly options: readonly SavedVersionOption[];
   readonly selected: SavedVersionOption;
-  readonly isDisabled: (number: number) => boolean;
   readonly onChange: (number: number) => void;
 }) {
   return (
     <Field className="gap-1.5">
       <FieldLabel className="text-muted-foreground">{label}</FieldLabel>
       <Select
-        items={options.map((option) => ({ label: versionLabel(option), value: option.number }))}
+        items={options.map(({ number }) => ({ label: `Version ${number}`, value: number }))}
         value={selected.number}
+        disabled={options.length < 2}
         onValueChange={(number) => {
           if (number !== null) onChange(number);
         }}
@@ -204,7 +206,6 @@ function VersionSelect({
               key={option.number}
               value={option.number}
               label={`Version ${option.number}`}
-              disabled={isDisabled(option.number)}
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium">Version {option.number}</span>
@@ -217,14 +218,18 @@ function VersionSelect({
           ))}
         </SelectContent>
       </Select>
-      <FieldDescription className="px-1 text-[11px] leading-4">
+      <FieldDescription className="px-1 text-[11px] leading-4 [overflow-wrap:anywhere]">
         {formattedDate(selected.savedAt)} · {authorLabel(selected)}
       </FieldDescription>
+      <div className="grid gap-1.5 px-1 empty:hidden">
+        <VersionBadges option={selected} />
+        <PublishSchedule option={selected} />
+      </div>
     </Field>
   );
 }
 
-// Before must stay older than After, so each select disables versions that would invert them.
+// Before must stay older than After, so each select offers only versions that keep it so.
 export function VersionPairSelect<Option extends SavedVersionOption>({
   options,
   pair,
@@ -234,22 +239,34 @@ export function VersionPairSelect<Option extends SavedVersionOption>({
   readonly pair: VersionPair<Option>;
   readonly onChange: (pair: VersionNumberPair) => void;
 }) {
+  const published = options.find((option) => option.currentlyPublished);
+  const latest = options.find((option) => option.latestSaved);
   return (
     <div className="space-y-4">
       <VersionSelect
         label="Before"
-        options={options}
+        options={options.filter((option) => option.number < pair.after.number)}
         selected={pair.before}
-        isDisabled={(number) => number >= pair.after.number}
         onChange={(before) => onChange({ before, after: pair.after.number })}
       />
       <VersionSelect
         label="After"
-        options={options}
+        options={options.filter((option) => option.number > pair.before.number)}
         selected={pair.after}
-        isDisabled={(number) => number <= pair.before.number}
         onChange={(after) => onChange({ before: pair.before.number, after })}
       />
+      {published && latest && published.number < latest.number ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full"
+          disabled={pair.before === published && pair.after === latest}
+          focusableWhenDisabled
+          onClick={() => onChange({ before: published.number, after: latest.number })}
+        >
+          Compare published with latest
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -304,34 +321,52 @@ export function ModeToggle({
   label,
   mode,
   onChange,
-  compareDisabled = false,
+  compareUnavailable,
 }: {
   readonly label: string;
   readonly mode: HistoryMode;
   readonly onChange: (mode: HistoryMode) => void;
-  /** Set once the history is known to hold fewer than two versions. */
-  readonly compareDisabled?: boolean;
+  /** Why there is nothing to compare; the toggle then only explains it. */
+  readonly compareUnavailable: string | undefined;
 }) {
+  const reasonId = useId();
   return (
-    <ToggleGroup
-      className="h-9 rounded-lg p-1"
-      aria-label={label}
-      value={[mode]}
-      onValueChange={([next]) => {
-        if (next) onChange(next);
-      }}
-    >
-      {HISTORY_MODES.map(({ value, label }) => (
-        <ToggleGroupItem
-          key={value}
-          value={value}
-          className="px-3"
-          disabled={value === 'compare' && compareDisabled}
-        >
-          {label}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+    <>
+      <ToggleGroup
+        className="h-9 rounded-lg p-1"
+        aria-label={label}
+        value={[mode]}
+        onValueChange={([next]) => {
+          if (next && !(next === 'compare' && compareUnavailable)) onChange(next);
+        }}
+      >
+        {HISTORY_MODES.map(({ value, label }) =>
+          value === 'compare' && compareUnavailable ? (
+            <TooltipTrigger
+              key={value}
+              text={compareUnavailable}
+              render={
+                <ToggleGroupItem
+                  value={value}
+                  className="cursor-default px-3 opacity-40 hover:bg-transparent hover:text-muted-foreground"
+                  aria-disabled
+                  aria-describedby={reasonId}
+                />
+              }
+            >
+              {label}
+            </TooltipTrigger>
+          ) : (
+            <ToggleGroupItem key={value} value={value} className="px-3">
+              {label}
+            </ToggleGroupItem>
+          ),
+        )}
+      </ToggleGroup>
+      <span id={reasonId} hidden>
+        {compareUnavailable}
+      </span>
+    </>
   );
 }
 
@@ -361,7 +396,7 @@ export function SavedVersionsSidebar({
       role="region"
     >
       <div className="border-b border-border p-3">
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-2 text-xs font-bold tracking-wide uppercase">
             <History className="text-primary" size={14} aria-hidden="true" /> Saved versions
           </span>
@@ -370,7 +405,7 @@ export function SavedVersionsSidebar({
           </span>
         </div>
         {search === undefined ? null : (
-          <label className="relative block">
+          <label className="relative mt-3 block">
             <Search
               className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
               size={14}

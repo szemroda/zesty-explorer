@@ -155,6 +155,7 @@ describe('ItemDetails', () => {
           version(3, 'Revised title', { ...raw, published: true }),
           version(2, 'Revised title', raw),
         ]),
+      loadItemPublishings: () => Effect.succeed([{ version: 1, active: true }]),
     });
     await screen.findByRole('radio', { name: /Version 3/ });
 
@@ -172,10 +173,8 @@ describe('ItemDetails', () => {
     choose(within(await openVersionList('Before')).getByRole('option', { name: /Version 2/ }));
     expect(await screen.findByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
     const beforeList = await openVersionList('Before');
-    expect(within(beforeList).getByRole('option', { name: /Version 3/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    // Only versions older than After.
+    expect(within(beforeList).queryByRole('option', { name: /Version 3/ })).toBeNull();
     fireEvent.keyDown(beforeList, { key: 'Escape' });
     expect(comparison).toHaveTextContent('No content field differences');
 
@@ -187,5 +186,9 @@ describe('ItemDetails', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'View' }));
     expect(screen.getByRole('heading', { name: 'Version 1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(screen.getByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Compare published with latest' }));
+    expect(screen.getByRole('heading', { name: 'Version 1 → 3' })).toBeInTheDocument();
   });
 });
