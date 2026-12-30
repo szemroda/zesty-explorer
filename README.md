@@ -84,6 +84,7 @@ V1 assumes one open tab: multiple tabs can multiply the request rate, and a cool
 - Custom relationships compare one parent field path with one child field path using strict scalar equality. Values are not coerced.
 - Expand a content item to mount its related tables. Several rows can remain expanded.
 - View filters determine which root items remain and may inspect descendants. Table filters limit only that node's rows and may also inspect descendants.
+- Filters read values as the table shows them: a yes/no field is Yes or No however Zesty stored it, and a currency compares as a number.
 - Tables start with the column that names an item, such as `Title` or `Name`, then `Status`, the other fields, and `ZUID`.
 - A table is one tab stop. Arrow keys, `Home`, `End`, `Page Up`, and `Page Down` move between its cells and their buttons, and `Escape` returns from a related table to the row it belongs to.
 - Hover or click a cut off cell, or press `Enter` on it, to read all of it.

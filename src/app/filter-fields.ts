@@ -11,7 +11,14 @@ import type {
   Scalar,
   ViewFilter,
 } from '../domain';
-import { isScalar, optionKey, publicationFieldPath, resolveFieldPath } from '../explorer-core';
+import {
+  isScalar,
+  optionKey,
+  publicationFieldPath,
+  resolveFieldPath,
+  yesNoValue,
+} from '../explorer-core';
+import { isNumericField } from './content-item-presentation';
 
 /** One field a filter can test: a content field of the table's own node or of a descendant node. */
 export interface FilterField {
@@ -241,14 +248,24 @@ const publicationTreeConditions: readonly Condition[] = [
   { id: 'one-of-or-below', label: 'is, or a related item is', input: 'options' },
 ];
 
-/** Plain-language conditions that suit the field's kind, the most useful first. */
-export function conditionsFor(field: CollectionField): readonly Condition[] {
+/**
+ * Plain-language conditions that suit the field's kind, the most useful first. A currency filter
+ * saved with a text condition, before currencies compared as numbers, keeps that `saved` one.
+ */
+export function conditionsFor(field: CollectionField, saved?: ConditionId): readonly Condition[] {
+  const offered = offeredConditions(field);
+  if (!saved || field.datatype !== 'currency' || offered.some(({ id }) => id === saved))
+    return offered;
+  return [...offered, ...textConditions.filter(({ id }) => id === saved)];
+}
+
+function offeredConditions(field: CollectionField): readonly Condition[] {
   if (isSearchField(field)) return searchConditions;
   if (field.id === publicationTreeField.id) return publicationTreeConditions;
   if (isPublicationField(field)) return [isOneOf];
   if (field.options?.length) return optionConditions;
   if (field.kind === 'boolean') return booleanConditions;
-  if (field.kind === 'number') return numberConditions;
+  if (isNumericField(field)) return numberConditions;
   if (field.kind === 'date') return dateConditions;
   if (field.kind === 'structured') return empty;
   return textConditions;
@@ -262,7 +279,7 @@ function conditionIdFor(operator: FilterOperator): ConditionId {
 function conditionOf(filter: ViewFilter, field: CollectionField): Condition | undefined {
   if (filter.invalid) return undefined;
   const id = conditionIdFor(filter.operator);
-  return conditionsFor(field).find((candidate) => candidate.id === id);
+  return conditionsFor(field, id).find((candidate) => candidate.id === id);
 }
 
 /** One choice in an option filter; `key` is its `optionKey`, used by drafts and checkboxes. */
@@ -271,8 +288,8 @@ export interface FilterOption extends FieldOption {
 }
 
 const booleanOptions: readonly FilterOption[] = [
-  { key: 'true', label: 'true', value: true },
-  { key: 'false', label: 'false', value: false },
+  { key: 'true', label: 'Yes', value: true },
+  { key: 'false', label: 'No', value: false },
 ];
 
 /** The values an option or boolean field can take, with their display labels. */
@@ -292,7 +309,9 @@ export function optionCounts(
   for (const item of items) {
     const resolved = resolveFieldPath(item, [field.name]);
     if (resolved.kind !== 'scalar') continue;
-    const key = optionKey(resolved.value);
+    const key = field.options?.length
+      ? optionKey(resolved.value)
+      : String(yesNoValue(resolved.value));
     const count = counts.get(key);
     if (count !== undefined) counts.set(key, count + 1);
   }
@@ -351,16 +370,16 @@ export type DraftResult =
 
 const isoDate = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
 
-/** Reads one typed value for `field`. Dates stay ISO strings, which compare in time order. */
-export function parseScalar(text: string, field: CollectionField): ScalarResult {
+/** Reads one typed value for an `input`. Dates stay ISO strings, which compare in time order. */
+export function parseScalar(text: string, input: ValueInput): ScalarResult {
   const value = text.trim();
   if (!value) return { ok: false, problem: 'Enter a value.' };
-  if (field.kind === 'date') {
+  if (input === 'date') {
     return isoDate.test(value) && Number.isFinite(Date.parse(value))
       ? { ok: true, value }
       : { ok: false, problem: 'Enter a date as YYYY-MM-DD.' };
   }
-  if (field.kind !== 'number') return { ok: true, value };
+  if (input !== 'number') return { ok: true, value };
   const number = Number(value);
   return Number.isFinite(number)
     ? { ok: true, value: number }
@@ -388,12 +407,14 @@ export function filterFromDraft(draft: FilterDraft, field: FilterField, id: stri
     }
     return { ok: true, filter: { ...base, operator: condition, value } };
   }
+  const input =
+    conditionsFor(field.field, condition).find(({ id }) => id === condition)?.input ?? 'text';
   if (condition === 'between') {
     if (!draft.value.trim()) return { ok: false, problem: 'Enter a lower value.', input: 'value' };
     if (!draft.upper.trim()) return { ok: false, problem: 'Enter an upper value.', input: 'upper' };
-    const lower = parseScalar(draft.value, field.field);
+    const lower = parseScalar(draft.value, input);
     if (!lower.ok) return { ...lower, input: 'value' };
-    const upper = parseScalar(draft.upper, field.field);
+    const upper = parseScalar(draft.upper, input);
     if (!upper.ok) return { ...upper, input: 'upper' };
     if (upper.value < lower.value) {
       return { ok: false, problem: 'Enter a value above the lower one.', input: 'upper' };
@@ -403,7 +424,7 @@ export function filterFromDraft(draft: FilterDraft, field: FilterField, id: stri
       filter: { ...base, operator: condition, value: [lower.value, upper.value] },
     };
   }
-  const value = parseScalar(draft.value, field.field);
+  const value = parseScalar(draft.value, input);
   if (!value.ok) return { ...value, input: 'value' };
   return { ok: true, filter: { ...base, operator: condition, value: value.value } };
 }
@@ -423,7 +444,7 @@ export interface FilterDescription {
 
 function formatValue(value: unknown, field: CollectionField | undefined): string {
   if (Array.isArray(value)) return value.map((part) => formatValue(part, field)).join(', ');
-  if (field?.options?.length && isScalar(value)) {
+  if (field && filterOptions(field).length > 0 && isScalar(value)) {
     const key = optionKey(value);
     return filterOptions(field).find((option) => option.key === key)?.label ?? key;
   }
@@ -431,15 +452,16 @@ function formatValue(value: unknown, field: CollectionField | undefined): string
   return String(value);
 }
 
-/** Reads a filter as a short sentence, e.g. `Active is true` or `Score between 10 and 20`. */
+/** Reads a filter as a short sentence, e.g. `Active is Yes` or `Score between 10 and 20`. */
 export function describeFilter(filter: ViewFilter, fields: FilterFields): FilterDescription {
   const found = findFilterField(fields, filter);
   const label = found?.field.label ?? filter.fieldPath.join('.');
   const condition = found ? conditionOf(filter, found.field) : undefined;
   const operator = condition?.label ?? filter.operator.replaceAll('-', ' ');
   let value = '';
-  if (filter.operator === 'true' || filter.operator === 'false') value = ` ${filter.operator}`;
-  else if (filter.operator === 'between' && Array.isArray(filter.value)) {
+  if (filter.operator === 'true' || filter.operator === 'false') {
+    value = ` ${formatValue(filter.operator === 'true', found?.field)}`;
+  } else if (filter.operator === 'between' && Array.isArray(filter.value)) {
     value = ` ${formatValue(filter.value[0], found?.field)} and ${formatValue(filter.value[1], found?.field)}`;
   } else if (filter.value !== undefined) value = ` ${formatValue(filter.value, found?.field)}`;
   return {

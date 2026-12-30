@@ -7,7 +7,7 @@ import type {
   NodePresentation,
   SortState,
 } from '../domain';
-import { stripHtml } from '../explorer-core';
+import { stripHtml, yesNoValue } from '../explorer-core';
 
 const fixedMetadataKeys = new Set(['created', 'modified', 'version']);
 
@@ -31,12 +31,12 @@ function labelFieldOf(fields: readonly CollectionField[]): CollectionField | und
 }
 
 /** Whether a field holds numbers; Zesty keeps a currency as text, but it reads as a number. */
-function isNumeric(field: CollectionField): boolean {
+export function isNumericField(field: CollectionField): boolean {
   return field.kind === 'number' || field.datatype === 'currency';
 }
 
 function fieldColumnWidth(field: CollectionField): number {
-  if (isNumeric(field) || field.kind === 'boolean') return 110;
+  if (isNumericField(field) || field.kind === 'boolean') return 110;
   return field.kind === 'date' ? 150 : defaultContentColumnWidth;
 }
 
@@ -120,7 +120,7 @@ function fieldColumn(field: CollectionField): ContentValueColumn {
     technical: false,
     sortable: true,
     defaultWidth: fieldColumnWidth(field),
-    ...(isNumeric(field) ? { numeric: true } : {}),
+    ...(isNumericField(field) ? { numeric: true } : {}),
     richText: field.datatype?.startsWith('wysiwyg') ?? false,
     relationship: field.kind === 'relationship',
     yesNo: field.kind === 'boolean',
@@ -255,9 +255,8 @@ export function cellText(
 ): string | undefined {
   if (column.relationship) return relatedItemNames(value, loadedItems());
   if (!column.yesNo) return undefined;
-  if (value === 1 || value === '1' || value === true) return 'Yes';
-  if (value === 0 || value === '0' || value === false) return 'No';
-  return undefined;
+  const answer = yesNoValue(value);
+  return answer === undefined ? undefined : answer ? 'Yes' : 'No';
 }
 
 /** How a collection's fields read outside its table: their labels, order, and shown values. */

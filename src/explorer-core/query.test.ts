@@ -146,6 +146,25 @@ describe('field paths and filter operators', () => {
     expect(matchesFilter(items[index]!, { fieldPath: [field], operator, value })).toBe(expected);
   });
 
+  // Zesty keeps yes/no fields as 1 and 0 and currencies as text.
+  it.each<[unknown, FilterOperator, unknown, boolean]>([
+    [1, 'true', undefined, true],
+    ['0', 'false', undefined, true],
+    [1, 'one-of', [true, false], true],
+    ['', 'false', undefined, false],
+    ['yes', 'one-of', [true, false], false],
+    ['9.50', 'less-than', 10, true],
+    ['19.00', 'equals', 19, true],
+    ['10', 'between', [9.5, 10], true],
+    ['', 'less-than', 10, false],
+    ['free', 'not-equal', 10, true],
+  ])('reads the stored value %j: %s %j is %s', (value, operator, operand, expected) => {
+    const stored = item('7-stored', { value });
+    expect(matchesFilter(stored, { fieldPath: ['value'], operator, value: operand })).toBe(
+      expected,
+    );
+  });
+
   it('reads text "is not" as the exact inverse of "is"', () => {
     const story = item('7-story0', { title: '<b>Story</b>' });
     const condition = { fieldPath: ['title'], value: 'story' } as const;

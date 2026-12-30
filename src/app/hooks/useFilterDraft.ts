@@ -38,7 +38,9 @@ export function useFilterDraft(
   const upperControl = useRef<HTMLElement | null>(null);
   const problem = useFieldProblem<DraftInput>({ value: valueControl, upper: upperControl });
   const focusValue = useRef(field !== undefined);
-  const conditions = field ? conditionsFor(field.field) : [];
+  const conditions = field
+    ? conditionsFor(field.field, filter && draftFromFilter(filter).condition)
+    : [];
 
   useEffect(() => {
     if (!focusValue.current) return;

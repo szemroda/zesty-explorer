@@ -45,6 +45,7 @@ const schemas = new Map<CollectionNodeId, CollectionSchema>([
         field('score', 'number'),
         field('state', 'text', ['draft', 'Draft'], ['review', 'In review']),
         field('featured', 'boolean', ['0', 'No'], ['1', 'Yes']),
+        fixtureField('price', 'text', { datatype: 'currency' }),
       ],
     },
   ],
@@ -60,9 +61,12 @@ const schemas = new Map<CollectionNodeId, CollectionSchema>([
 const fields = filterFields(root, schemas);
 const named = (name: string) =>
   fields.groups.flatMap((group) => group.items).find((entry) => entry.field.name === name)!;
-const [active, score, state, featured, type] = ['active', 'score', 'state', 'featured', 'type'].map(
-  named,
-) as [FilterField, FilterField, FilterField, FilterField, FilterField];
+const active = named('active');
+const score = named('score');
+const state = named('state');
+const featured = named('featured');
+const price = named('price');
+const type = named('type');
 
 const save = (target: FilterField, draft: Partial<FilterDraft>) =>
   filterFromDraft({ ...emptyDraft(target), ...draft }, target, 'f');
@@ -74,7 +78,7 @@ describe('filter fields', () => {
     expect(
       fields.groups.map(({ label, items }) => [label, items.map((f) => f.field.label)]),
     ).toEqual([
-      ['Articles', ['Active', 'Score', 'State', 'Featured']],
+      ['Articles', ['Active', 'Score', 'State', 'Featured', 'Price']],
       ['Sections › Blocks', ['Type']],
     ]);
   });
@@ -100,13 +104,16 @@ describe('filter fields', () => {
   });
 
   it.each([
-    [filter(['active'], 'false'), 'Active is false', false],
+    [filter(['active'], 'false'), 'Active is No', false],
     [filter(['score'], 'between', [10, 20]), 'Score between 10 and 20', false],
     [filter(['gone'], 'is-empty'), 'gone is empty', true],
     // Only a whole field path names a field.
     [filter(['state', 'caption'], 'contains', 'a'), 'state.caption contains “a”', true],
     // A condition the field does not offer.
     [filter(['score'], 'contains', 'a'), 'Score contains “a”', true],
+    [filter(['price'], 'between', [9.5, 10]), 'Price between 9.5 and 10', false],
+    // Links from before currencies compared as numbers.
+    [filter(['price'], 'contains', '.50'), 'Price contains “.50”', false],
   ])('describes %j as "%s", stale: %s', (target, text, stale) => {
     expect(describeFilter(target, fields)).toMatchObject({ text, stale });
   });
@@ -116,13 +123,14 @@ describe('filter fields', () => {
       item('7-a', { state: 'review', active: true, featured: 1 }),
       item('7-b', { state: 'review', active: false, featured: 0 }),
       item('7-c', { state: 'archived', active: 'yes', featured: 1 }),
-      item('7-d', {}, { state: 'review' }),
+      item('7-d', { active: 1 }, { state: 'review' }),
+      item('7-e', { active: '0' }),
     ];
     const counts = (target: FilterField) => Object.fromEntries(optionCounts(target.field, items));
     const ones = save(featured, { options: ['1'] });
 
     expect(counts(state)).toEqual({ draft: 0, review: 3 });
-    expect(counts(active)).toEqual({ true: 1, false: 1 });
+    expect(counts(active)).toEqual({ true: 2, false: 2 });
     expect(counts(featured)).toEqual({ 0: 1, 1: 2 });
     expect(
       items.filter((entry) => ones.ok && matchesFilter(entry, ones.filter)).map(({ id }) => id),
@@ -156,14 +164,24 @@ describe('filter fields', () => {
     expect(save(score, { condition: 'between', ...draft })).toMatchObject(expected);
   });
 
+  it('compares a currency as a number, and keeps the text condition of an older link', () => {
+    expect(save(price, { condition: 'less-than', value: '10' })).toMatchObject({
+      filter: { value: 10 },
+    });
+    expect(conditionsFor(price.field).map(({ id }) => id)).not.toContain('contains');
+    expect(save(price, { condition: 'contains', value: '.50' })).toMatchObject({
+      filter: { operator: 'contains', value: '.50' },
+    });
+  });
+
   it.each([
-    ['  ', field('title', 'text'), { ok: false, problem: 'Enter a value.' }],
-    ['ten', score.field, { ok: false, problem: 'Enter a number.' }],
-    [' 10 ', score.field, { ok: true, value: 10 }],
-    ['31/01/2026', field('day', 'date'), { ok: false, problem: 'Enter a date as YYYY-MM-DD.' }],
-    ['2026-01-31 12:00:00', field('day', 'date'), { ok: true, value: '2026-01-31 12:00:00' }],
-  ])('parses %j typed into a value input', (text, target, expected) => {
-    expect(parseScalar(text, target)).toEqual(expected);
+    ['  ', 'text', { ok: false, problem: 'Enter a value.' }],
+    ['ten', 'number', { ok: false, problem: 'Enter a number.' }],
+    [' 10 ', 'number', { ok: true, value: 10 }],
+    ['31/01/2026', 'date', { ok: false, problem: 'Enter a date as YYYY-MM-DD.' }],
+    ['2026-01-31 12:00:00', 'date', { ok: true, value: '2026-01-31 12:00:00' }],
+  ] as const)('parses %j typed into a %s input', (text, input, expected) => {
+    expect(parseScalar(text, input)).toEqual(expected);
   });
 });
 
