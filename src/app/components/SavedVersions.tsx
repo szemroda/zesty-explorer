@@ -366,6 +366,41 @@ export function HistoryPaneHeader({
   );
 }
 
+/**
+ * The scrolling body of a history pane. It keeps its place between versions, to follow one field,
+ * and on return from comparing; another presentation or pair starts at the top.
+ */
+export function HistoryPaneBody({
+  mode,
+  presentation,
+  pair,
+  children,
+}: {
+  readonly mode: HistoryMode;
+  readonly presentation: string;
+  readonly pair: VersionPair<SavedVersionOption> | undefined;
+  readonly children: ReactNode;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  const read = useRef({ presentation, top: 0 });
+  useLayoutEffect(() => {
+    if (!body.current) return;
+    const returning = mode === 'view' && read.current.presentation === presentation;
+    body.current.scrollTop = returning ? read.current.top : 0;
+  }, [mode, presentation, pair?.before.number, pair?.after.number]);
+  return (
+    <div
+      ref={body}
+      className="min-h-0 overflow-y-auto px-5 pt-2 pb-5 md:px-6 md:pb-6"
+      onScroll={(event) => {
+        if (mode === 'view') read.current = { presentation, top: event.currentTarget.scrollTop };
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 const HISTORY_MODES: readonly { readonly value: HistoryMode; readonly label: string }[] = [
   { value: 'view', label: 'View' },
   { value: 'compare', label: 'Compare' },

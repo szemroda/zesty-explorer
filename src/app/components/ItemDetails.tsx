@@ -25,6 +25,7 @@ import { CopyButton } from './CopyButton';
 import { FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
+  HistoryPaneBody,
   HistoryPaneHeader,
   ModeToggle,
   NoVersionsFound,
@@ -393,11 +394,7 @@ function ItemDetailsPanel({
                   ) : undefined
                 }
               />
-              {/* Keyed to start at the top, except between versions, to follow one field. */}
-              <div
-                key={`${format} ${mode} ${pair?.before.number} ${pair?.after.number}`}
-                className="min-h-0 overflow-y-auto px-5 pt-2 pb-5 md:px-6 md:pb-6"
-              >
+              <HistoryPaneBody mode={mode} presentation={format} pair={pair}>
                 <TabsContent value="raw">
                   {mode === 'view' ? (
                     <pre className="m-0 rounded-lg border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre-wrap text-code-content [overflow-wrap:anywhere]">
@@ -431,7 +428,7 @@ function ItemDetailsPanel({
                     />
                   ) : null}
                 </TabsContent>
-              </div>
+              </HistoryPaneBody>
             </Tabs>
           </section>
         </div>

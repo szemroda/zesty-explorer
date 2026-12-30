@@ -25,6 +25,7 @@ import { IndentGuides, LineTokens, type SourcePresentation } from './CodeSourceV
 import { CopyButton } from './CopyButton';
 import { SideBySideComparison } from './ItemVersionComparison';
 import {
+  HistoryPaneBody,
   HistoryPaneHeader,
   ModeToggle,
   NoVersionsFound,
@@ -298,15 +299,11 @@ export function CodeFileHistory({
                     </TabsList>
                   }
                 />
-                {/* Keyed to start at the top, except between versions, to follow one place. */}
-                <div
-                  key={`${presentation} ${mode} ${pair?.before.number} ${pair?.after.number}`}
-                  className="min-h-0 overflow-y-auto px-5 pt-2 pb-5 md:px-6 md:pb-6"
-                >
+                <HistoryPaneBody mode={mode} presentation={presentation} pair={pair}>
                   {/* Only the active panel mounts, so both render the chosen presentation. */}
                   <TabsContent value="formatted">{content}</TabsContent>
                   <TabsContent value="saved">{content}</TabsContent>
-                </div>
+                </HistoryPaneBody>
               </Tabs>
             ) : null}
           </section>
