@@ -181,6 +181,7 @@ function matchesText(option: SavedVersionOption, text: string): boolean {
     option.latestSaved ? 'latest saved latest' : undefined,
     option.currentlyPublished ? 'currently published published' : undefined,
     option.scheduledAt ? 'scheduled' : undefined,
+    option.currentInView ? 'shown in tables' : undefined,
   ]
     .filter(Boolean)
     .join(' ')

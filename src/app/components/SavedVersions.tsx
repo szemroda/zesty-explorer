@@ -451,6 +451,9 @@ export function SavedVersionsSidebar({
 }) {
   const list = useRef<HTMLDivElement>(null);
   const firstVersion = () => list.current?.querySelector<HTMLElement>('[data-version]');
+  // The one version Tab reaches: the selected one, unless the search hides it.
+  const tabbableVersion = () =>
+    list.current?.querySelector<HTMLElement>('[data-version][tabindex="0"]');
   // A search shows its first results; otherwise the version on the right is in sight.
   useLayoutEffect(() => {
     if (isLoading || !list.current) return;
@@ -495,7 +498,7 @@ export function SavedVersionsSidebar({
                 if (event.nativeEvent.isComposing) return;
                 if (event.key === 'ArrowDown') {
                   event.preventDefault();
-                  firstVersion()?.focus();
+                  tabbableVersion()?.focus();
                 }
                 if (event.key === 'Enter') firstVersion()?.click();
                 // Escape clears a search first; only an empty search lets it close the dialog.

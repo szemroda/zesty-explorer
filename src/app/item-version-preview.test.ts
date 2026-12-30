@@ -87,12 +87,8 @@ describe('item version preview', () => {
     const matches = (query: string) => searchVersionOptions([option!], query).length > 0;
 
     expect(option?.authorState).toBe('loading');
-    expect(['version 3', 'latest', 'scheduled', 'published'].map(matches)).toEqual([
-      true,
-      true,
-      true,
-      false,
-    ]);
+    expect(['version 3', 'latest', 'scheduled', 'shown in tables'].every(matches)).toBe(true);
+    expect(matches('published')).toBe(false);
     expect(searchVersionOptions([{ ...option!, author: 'Morgan Lee' }], 'morgan')).toHaveLength(1);
   });
 
