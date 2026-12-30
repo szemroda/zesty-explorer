@@ -134,9 +134,9 @@ export function CodeFileHistory({
         rows={rows}
         pair={pair}
         identicalMessage={
-          presentation === 'saved'
+          pair.before.code === pair.after.code
             ? 'The sources of these versions are identical.'
-            : 'The sources of these versions differ only in whitespace outside strings.'
+            : 'These versions differ only in whitespace outside strings. Switch to As saved to see it.'
         }
       />
     ) : null;
@@ -168,7 +168,12 @@ export function CodeFileHistory({
               Code history
             </span>
             <span className="h-4 w-px bg-border" aria-hidden="true" />
-            <DialogTitle id="code-history-title" className="truncate font-mono text-base">
+            <DialogTitle
+              id="code-history-title"
+              className="truncate font-mono text-base"
+              // Previewed whole when cut off.
+              data-cell-text
+            >
               {file.fileName}
             </DialogTitle>
             <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
