@@ -1,16 +1,39 @@
-import { RefreshCw } from 'lucide-react';
+import { Check, RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
 
-/** The header's Refresh button: it spins while `refreshing` and marks a failed last refresh. */
+const doneDuration = 1_500;
+
+/**
+ * The header's Refresh button: it spins while `refreshing`, then shows a check for a moment. Pass
+ * `failed` when the outcome is known; it marks a failed last refresh, and without it no check shows.
+ */
 export function RefreshButton({
   refreshing,
-  failed = false,
+  failed,
   onRefresh,
 }: {
   readonly refreshing: boolean;
   readonly failed?: boolean;
   readonly onRefresh: () => void;
 }) {
+  const [wasRefreshing, setWasRefreshing] = useState(refreshing);
+  const [done, setDone] = useState(false);
+  if (refreshing !== wasRefreshing) {
+    setWasRefreshing(refreshing);
+    setDone(!refreshing && failed === false);
+  }
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => setDone(false), doneDuration);
+    return () => window.clearTimeout(timer);
+  }, [done]);
+  const status = failed
+    ? 'The last refresh failed. Activate Refresh to retry.'
+    : done
+      ? 'Refreshed'
+      : '';
+
   return (
     <>
       <Button
@@ -19,14 +42,19 @@ export function RefreshButton({
         className="relative"
         onClick={onRefresh}
         disabled={refreshing}
+        focusableWhenDisabled
         aria-describedby={failed ? 'refresh-status' : undefined}
         {...(failed ? { 'data-refresh-failed': '' } : {})}
       >
-        <RefreshCw
-          className={refreshing ? 'animate-spin' : undefined}
-          size={14}
-          aria-hidden="true"
-        />
+        {done ? (
+          <Check className="text-primary" size={14} aria-hidden="true" />
+        ) : (
+          <RefreshCw
+            className={refreshing ? 'motion-safe:animate-spin' : undefined}
+            size={14}
+            aria-hidden="true"
+          />
+        )}
         Refresh
         {failed ? (
           <span
@@ -35,11 +63,9 @@ export function RefreshButton({
           />
         ) : null}
       </Button>
-      {failed ? (
-        <span id="refresh-status" className="sr-only" role="status">
-          The last refresh failed. Activate Refresh to retry.
-        </span>
-      ) : null}
+      <span id="refresh-status" className="sr-only" role="status">
+        {status}
+      </span>
     </>
   );
 }

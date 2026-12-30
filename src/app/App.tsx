@@ -1271,12 +1271,12 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 <ToggleGroupItem value="latest">{codeStateLabels.latest}</ToggleGroupItem>
                 <ToggleGroupItem value="published">{codeStateLabels.published}</ToggleGroupItem>
               </ToggleGroup>
-              <RefreshButton {...codeRefresh} />
+              <RefreshButton key="code" {...codeRefresh} />
               {sharedActions}
             </>
           ) : visibleTab === 'import' ? (
             <>
-              <RefreshButton {...importRefresh} />
+              <RefreshButton key="import" {...importRefresh} />
               {sharedActions}
             </>
           ) : reference && screen === 'credentials' ? (
@@ -1311,6 +1311,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 />
               ) : null}
               <RefreshButton
+                key="explorer"
                 refreshing={isRefreshing}
                 failed={refreshFailed}
                 onRefresh={() => void refreshAll()}
