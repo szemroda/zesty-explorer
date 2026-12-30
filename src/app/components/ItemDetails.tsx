@@ -26,11 +26,11 @@ import { CopyButton } from './CopyButton';
 import { CopyFieldValue, FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
+  HistoryNotices,
   HistoryPaneBody,
   HistoryPaneHeader,
   ModeToggle,
   NoVersionsFound,
-  ResourceNotice,
   VersionBadges,
   VersionCardList,
   SavedVersionsSidebar,
@@ -269,20 +269,12 @@ function ItemDetailsPanel({
                 : undefined
             }
           >
-            <ResourceNotice
-              resource={preview.history}
-              label="Saved versions could not load."
-              staleLabel="Couldn't refresh saved versions. Showing previously loaded versions."
-            />
-            <ResourceNotice
-              resource={preview.publishings}
-              label="Publication status could not load."
-              staleLabel="Couldn't refresh publication status. Showing the one loaded before."
-            />
-            <ResourceNotice
-              resource={preview.authors}
-              label="Authors could not load."
-              staleLabel="Couldn't refresh authors. Showing previously loaded names."
+            <HistoryNotices
+              sources={[
+                { name: 'Saved versions', resource: preview.history },
+                { name: 'Publication status', resource: preview.publishings },
+                { name: 'Authors', resource: preview.authors },
+              ]}
             />
             {mode === 'compare' ? (
               pair ? (
@@ -301,6 +293,7 @@ function ItemDetailsPanel({
                 />
                 {!preview.history.isLoading && visibleOptions.length === 0 ? (
                   <NoVersionsFound
+                    historyLoaded={historyLoaded}
                     sources={[
                       ['authors', preview.authors],
                       ['publication status', preview.publishings],

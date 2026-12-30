@@ -25,11 +25,11 @@ import { IndentGuides, LineTokens, type SourcePresentation } from './CodeSourceV
 import { CopyButton } from './CopyButton';
 import { SideBySideComparison } from './ItemVersionComparison';
 import {
+  HistoryNotices,
   HistoryPaneBody,
   HistoryPaneHeader,
   ModeToggle,
   NoVersionsFound,
-  ResourceNotice,
   VersionBadges,
   VersionCardList,
   SavedVersionsSidebar,
@@ -213,20 +213,25 @@ export function CodeFileHistory({
         <div className="grid min-h-0 grid-cols-[285px_minmax(0,1fr)]">
           <SavedVersionsSidebar
             isLoading={history.versions.isLoading}
-            total={search ? options.length : history.total}
+            total={historyLoaded ? (search ? options.length : history.total) : undefined}
             found={visibleOptions.length}
             search={mode === 'view' ? search : undefined}
             onSearchChange={setSearch}
             searchRef={searchInput}
           >
-            <ResourceNotice
-              resource={history.versions}
-              label={history.versions.error?.message ?? 'Saved versions could not load.'}
-              recovery={
-                history.versions.error?.kind === 'missing-resource'
-                  ? 'Refresh the Code tab to update its file list.'
-                  : undefined
-              }
+            <HistoryNotices
+              sources={[
+                {
+                  name: 'Saved versions',
+                  resource: history.versions,
+                  failure: history.versions.error?.message,
+                  recovery:
+                    history.versions.error?.kind === 'missing-resource'
+                      ? 'Refresh the Code tab to update its file list.'
+                      : undefined,
+                },
+                { name: 'Authors', resource: history.authors },
+              ]}
             />
             {history.total > options.length ? (
               <p className="px-2 text-xs text-muted-foreground" role="status">
@@ -234,11 +239,6 @@ export function CodeFileHistory({
                 Older versions are not listed.
               </p>
             ) : null}
-            <ResourceNotice
-              resource={history.authors}
-              label="Authors could not load."
-              staleLabel="Couldn't refresh authors. Showing previously loaded names."
-            />
             {mode === 'compare' ? (
               pair ? (
                 <VersionPairSelect options={options} pair={pair} onChange={setChosenPair} />
@@ -251,7 +251,7 @@ export function CodeFileHistory({
                   onSelect={previewVersion}
                 />
                 {options.length > 0 && visibleOptions.length === 0 ? (
-                  <NoVersionsFound sources={[['authors', history.authors]]} />
+                  <NoVersionsFound historyLoaded sources={[['authors', history.authors]]} />
                 ) : null}
               </>
             )}
@@ -324,7 +324,11 @@ export function CodeFileHistory({
                   <TabsContent value="saved">{content}</TabsContent>
                 </HistoryPaneBody>
               </Tabs>
-            ) : null}
+            ) : history.versions.isLoading ? null : (
+              <p className="mx-auto mt-[8vh] max-w-md text-center text-sm text-muted-foreground">
+                Saved versions could not load.
+              </p>
+            )}
           </section>
         </div>
       </DialogContent>

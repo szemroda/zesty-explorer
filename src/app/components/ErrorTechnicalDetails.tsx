@@ -44,12 +44,16 @@ function technicalDetailsLines(error: ExplorerError): readonly string[] {
 }
 
 interface ErrorTechnicalDetailsProps {
-  readonly error: ExplorerError;
+  /** One failure, or several that share a notice. */
+  readonly error: ExplorerError | readonly ExplorerError[];
   readonly className?: string;
 }
 
 export function ErrorTechnicalDetails({ error, className }: ErrorTechnicalDetailsProps) {
-  const details = technicalDetailsLines(error).join('\n');
+  const details = [error]
+    .flat()
+    .map((failure) => technicalDetailsLines(failure).join('\n'))
+    .join('\n\n');
 
   return (
     <Collapsible className={cn('mt-3 rounded-lg border border-border bg-background/35', className)}>

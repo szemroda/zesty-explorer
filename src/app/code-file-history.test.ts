@@ -12,6 +12,7 @@ describe('buildCodeVersionOptions', () => {
       publishedVersion: 2,
       users: [{ id: '5-author-one', firstName: 'Ada', lastName: 'Keller' }],
       usersState: 'ready',
+      upToDate: true,
     });
 
     expect(

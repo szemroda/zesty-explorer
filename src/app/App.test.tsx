@@ -1592,7 +1592,7 @@ describe('Code tab', () => {
     expectDetails(dialog);
   });
 
-  it('retries failed code history and lists no earlier versions when a reopened history fails', async () => {
+  it('retries failed code history and keeps its versions when a reopened history fails', async () => {
     const unreachable = Effect.fail<ExplorerError>({
       kind: 'network',
       message: 'Zesty could not be reached.',
@@ -1613,8 +1613,15 @@ describe('Code tab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
     const reopened = await screen.findByRole('dialog', { name: '/8-abc123.json' });
-    expect(await within(reopened).findByText('Zesty could not be reached.')).toBeInTheDocument();
-    expect(within(reopened).queryByRole('radio', { name: /Version 3/ })).not.toBeInTheDocument();
+    expect(
+      await within(reopened).findByText(
+        'Couldn’t refresh saved versions. Showing what loaded before.',
+      ),
+    ).toBeInTheDocument();
+    // A newer version may exist now, so none is called the latest.
+    expect(within(reopened).getByRole('radio', { name: /Version 3/ })).not.toHaveTextContent(
+      'Latest saved',
+    );
   });
 
   it('links the open file, then resets the Code tab and stays on it when the header switches instance', async () => {

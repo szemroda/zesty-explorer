@@ -292,8 +292,9 @@ export function useCodeFileHistory({
       runExplorerQuery(api.loadInstanceUsers(instance, credentials.sessionToken), signal),
   });
 
-  // A failed reload leaves earlier versions cached; they are not shown as current.
-  const list = versionsQuery.isError ? undefined : versionsQuery.data;
+  // Kept after a failed reload: saved versions never change, only a newer one may be missing.
+  const list = versionsQuery.data;
+  const upToDate = !versionsQuery.isError;
   const options = useMemo(
     () =>
       buildCodeVersionOptions({
@@ -301,13 +302,14 @@ export function useCodeFileHistory({
         publishedVersion,
         users: authorsQuery.data ?? [],
         usersState: authorsQuery.data ? 'ready' : authorsQuery.isLoading ? 'loading' : 'failed',
+        upToDate,
       }),
-    [authorsQuery.data, authorsQuery.isLoading, list, publishedVersion],
+    [authorsQuery.data, authorsQuery.isLoading, list, publishedVersion, upToDate],
   );
   return {
     options,
     total: list?.total ?? 0,
-    versions: { ...historyResource(versionsQuery), isLoaded: list !== undefined },
+    versions: historyResource(versionsQuery),
     authors: historyResource(authorsQuery),
   };
 }

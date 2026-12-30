@@ -110,7 +110,7 @@ Zesty's validation rules are not public, so row findings are predictions. The ch
 
 A view supports at most 20 collection nodes and five levels.
 
-Item history remains usable when publishing status or author information fails to load. Each failed source has its own retry, and versions loaded before a failed refresh stay on screen.
+Item history remains usable when publishing status or author information fails to load. `Retry` loads whatever failed again, and versions loaded before a failed refresh stay on screen.
 
 Code history, opened with `History` beside a Code tab file, previews and compares the file's saved versions. Zesty returns at most the newest 1,000 versions of a file; when older ones exist, code history says so.
 

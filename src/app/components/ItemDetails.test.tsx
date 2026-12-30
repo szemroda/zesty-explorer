@@ -173,8 +173,19 @@ describe('ItemDetails', () => {
             : Effect.fail({ kind: 'network' as const, message: 'Offline.' }),
         ),
       loadItemPublishings: () => Effect.never,
+      loadInstanceUsers: () =>
+        Effect.suspend(() =>
+          online
+            ? Effect.succeed([])
+            : Effect.fail({ kind: 'network' as const, message: 'Offline.' }),
+        ),
     });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Saved versions could not load.');
+    // One notice and one Retry for both failures.
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Saved versions and authors could not load.',
+      ),
+    );
 
     online = true;
     const retry = screen.getByRole('button', { name: 'Retry' });
@@ -248,8 +259,10 @@ describe('ItemDetails', () => {
     choose(within(await openVersionList('After')).getByRole('option', { name: /Version 3/ }));
     choose(within(await openVersionList('Before')).getByRole('option', { name: /Version 2/ }));
     expect(await screen.findByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
+    // An After that is not newer than Before moves Before along.
+    choose(within(await openVersionList('After')).getByRole('option', { name: /Version 2/ }));
+    expect(await screen.findByRole('heading', { name: 'Version 1 → 2' })).toBeInTheDocument();
     const beforeList = await openVersionList('Before');
-    // Only versions older than After.
     expect(within(beforeList).queryByRole('option', { name: /Version 3/ })).toBeNull();
     choose(within(beforeList).getByRole('option', { name: /Version 2/ }));
     expect(await screen.findByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
@@ -261,9 +274,6 @@ describe('ItemDetails', () => {
     expect(rawDiff).toHaveTextContent('After · version 3');
     expect(rawDiff).toHaveTextContent('"published": true');
 
-    // An After that is not newer than Before moves Before along.
-    choose(within(await openVersionList('After')).getByRole('option', { name: /Version 2/ }));
-    expect(await screen.findByRole('heading', { name: 'Version 1 → 2' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View' }));
     expect(screen.getByRole('heading', { name: 'Version 1' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));

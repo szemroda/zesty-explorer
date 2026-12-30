@@ -159,12 +159,16 @@ export function useItemVersionPreview({
       usersState: authorsQuery.data ? 'ready' : authorsQuery.isLoading ? 'loading' : 'failed',
       now: new Date(),
     });
-    return historyQuery.data ? built : built.map((option) => ({ ...option, latestSaved: false }));
+    // Without an up-to-date history a newer version may exist, so none is called the latest.
+    return historyQuery.isSuccess
+      ? built
+      : built.map((option) => ({ ...option, latestSaved: false }));
   }, [
     authorsQuery.data,
     authorsQuery.isLoading,
     currentItem,
     historyQuery.data,
+    historyQuery.isSuccess,
     publishingsQuery.data,
   ]);
   const selectedOption =
