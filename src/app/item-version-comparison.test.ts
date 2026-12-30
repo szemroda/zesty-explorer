@@ -83,6 +83,23 @@ describe('diffText', () => {
     ]);
   });
 
+  it('compares HTML saved as one line block by block', () => {
+    const html = (word: string) =>
+      `<h2>Trails</h2><p>Bring ${word} water.</p><ul><li>Map</li></ul>`;
+    const kinds = (before: string, after: string) =>
+      diffText(before, after).map((line) => line.kind);
+
+    expect(kinds(html('some'), html('more'))).toEqual([
+      'unchanged',
+      'removed',
+      'added',
+      'unchanged',
+      'unchanged',
+    ]);
+    // Only the source's own line break differs.
+    expect(kinds('<p>A</p><p>B</p>', '<p>A</p>\n<p>B</p>')).toEqual(['removed', 'added', 'added']);
+  });
+
   it.each([
     ['lines that share no words', 'john smith', 'sdf', 2],
     [
