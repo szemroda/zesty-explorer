@@ -15,6 +15,10 @@ interface Preview {
   readonly hovered: boolean;
 }
 
+function previewOf(cell: HTMLElement, hovered: boolean): Preview {
+  return { cell, text: cell.textContent, hovered };
+}
+
 /** Marks a cut off text, which styles it as something to open, and returns it. */
 function clippedText(target: EventTarget | null): HTMLElement | undefined {
   const cell = target instanceof Element ? target.closest<HTMLElement>('[data-cell-text]') : null;
@@ -38,8 +42,6 @@ export function ClippedTextPreview() {
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(change, delay);
     };
-    const open = (cell: HTMLElement, hovered: boolean) =>
-      setPreview({ cell, text: cell.textContent, hovered });
     let pointer = '';
     const onPointerOver = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
@@ -52,15 +54,16 @@ export function ClippedTextPreview() {
       }
       const cell = moved ? clippedText(event.target) : undefined;
       later(cell ? openDelay : closeDelay, () => {
-        if (cell?.isConnected) open(cell, true);
-        else setPreview((current) => (current?.hovered ? undefined : current));
+        const hovered = cell?.isConnected ? previewOf(cell, true) : undefined;
+        // A preview the user opened stays until they dismiss it.
+        setPreview((current) => (current?.hovered === false ? current : hovered));
       });
     };
     const onClick = (event: MouseEvent) => {
       const cell = clippedText(event.target);
       if (!cell || window.getSelection()?.isCollapsed === false) return;
       window.clearTimeout(timer.current);
-      open(cell, false);
+      setPreview(previewOf(cell, false));
     };
     // A focused table cell shows whether Enter opens its text.
     const onFocusIn = ({ target }: FocusEvent) => {
