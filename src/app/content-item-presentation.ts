@@ -1,4 +1,5 @@
 import type {
+  CollectionField,
   CollectionReference,
   CollectionSchema,
   ContentItem,
@@ -13,13 +14,30 @@ const fixedMetadataKeys = new Set(['created', 'modified', 'version']);
 export const columnWidthLimits = { min: 90, max: 520 } as const;
 export const defaultContentColumnWidth = 190;
 // Fields that name items: these first, in order, then any field named like `full_name` or
-// `headline`. Their columns start wider.
+// `headline`.
 const labelFieldNames = ['title', 'name'];
 const labelFieldPattern = /(?:^|_)(?:title|name|label|headline)$/i;
 const labelColumnWidth = 300;
 
-function isLabelField(name: string): boolean {
-  return labelFieldNames.includes(name) || labelFieldPattern.test(name);
+/** The text field that names a collection's items, whose column comes first. */
+function labelFieldOf(fields: readonly CollectionField[]): CollectionField | undefined {
+  const text = fields.filter((field) => field.kind === 'text');
+  return (
+    labelFieldNames
+      .map((name) => text.find((field) => field.name === name))
+      .find((field) => field !== undefined) ??
+    text.find((field) => labelFieldPattern.test(field.name))
+  );
+}
+
+/** Whether a field holds numbers; Zesty keeps a currency as text, but it reads as a number. */
+function isNumeric(field: CollectionField): boolean {
+  return field.kind === 'number' || field.datatype === 'currency';
+}
+
+function fieldColumnWidth(field: CollectionField): number {
+  if (isNumeric(field) || field.kind === 'boolean') return 110;
+  return field.kind === 'date' ? 150 : defaultContentColumnWidth;
 }
 
 interface ColumnDefinition {
@@ -28,6 +46,10 @@ interface ColumnDefinition {
   readonly technical: boolean;
   readonly sortable: boolean;
   readonly defaultWidth: number;
+  /** Names the item: the first column, set in heavier type. */
+  readonly lead?: true;
+  /** Numbers, aligned right so their digits line up. */
+  readonly numeric?: true;
 }
 
 export type ContentItemColumn =
@@ -55,37 +77,55 @@ export function contentItemColumns(
       ),
     ),
   ].sort();
+  const labelField = labelFieldOf(schema.fields);
+  const labelColumn = labelField && {
+    ...fieldColumn(labelField),
+    defaultWidth: labelColumnWidth,
+    lead: true as const,
+  };
+  const zuid = technicalColumn('$id', 'ZUID', 160, (item) => item.id);
 
+  // The item's name leads, or its ZUID when no field names it; otherwise the ZUID follows the
+  // fields, where it stays out of the way of the content.
   return [
-    technicalColumn('$id', 'ZUID', 160, (item) => item.id),
+    labelColumn ?? zuid,
     {
       kind: 'status',
       id: '$status',
       label: 'Status',
       technical: true,
       sortable: false,
-      defaultWidth: 160,
+      defaultWidth: 168,
     },
-    ...schema.fields.map((field) => ({
-      kind: 'value' as const,
-      id: field.name,
-      label: field.label,
-      technical: false,
-      sortable: true,
-      defaultWidth: isLabelField(field.name) ? labelColumnWidth : defaultContentColumnWidth,
-      richText: field.datatype?.startsWith('wysiwyg') ?? false,
-      relationship: field.kind === 'relationship',
-      yesNo: field.kind === 'boolean',
-      read: (item: ContentItem) => item.fields[field.name],
-    })),
+    ...schema.fields.filter((field) => field !== labelField).map(fieldColumn),
+    ...(labelColumn ? [zuid] : []),
     technicalColumn('$created', 'Created', 180, (item) => item.metadata.created),
     technicalColumn('$modified', 'Modified', 180, (item) => item.metadata.modified),
-    technicalColumn('$version', 'Version', 110, (item) => item.metadata.version),
+    {
+      ...technicalColumn('$version', 'Version', 110, (item) => item.metadata.version),
+      numeric: true,
+    },
     ...extraMetadataKeys.map((key) =>
       technicalColumn(`$meta.${key}`, key, 180, (item) => item.metadata[key]),
     ),
     technicalColumn('$raw', 'Raw JSON', 260, (item) => item.raw, false),
   ];
+}
+
+function fieldColumn(field: CollectionField): ContentValueColumn {
+  return {
+    kind: 'value',
+    id: field.name,
+    label: field.label,
+    technical: false,
+    sortable: true,
+    defaultWidth: fieldColumnWidth(field),
+    ...(isNumeric(field) ? { numeric: true } : {}),
+    richText: field.datatype?.startsWith('wysiwyg') ?? false,
+    relationship: field.kind === 'relationship',
+    yesNo: field.kind === 'boolean',
+    read: (item) => item.fields[field.name],
+  };
 }
 
 function technicalColumn(

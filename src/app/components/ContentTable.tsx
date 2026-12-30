@@ -16,6 +16,7 @@ import {
   managerItemUrl,
   type ContentItemColumn,
 } from '../content-item-presentation';
+import { cn } from '../lib/utils';
 import { ColumnMenuHeader } from './ColumnMenu';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
@@ -121,9 +122,15 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
           return (
             <TableCell
               key={cell.id}
-              className={`h-11 max-w-[520px] border-b border-divider-subtle px-3 py-2 align-middle whitespace-nowrap group-hover:bg-surface-hover ${
-                expanded ? 'bg-surface-header' : ''
-              } ${index < pinnedCount ? `z-3 ${expanded ? '' : 'bg-panel'}` : ''} ${cell.column.id === actionsColumnId ? 'px-2.5' : ''} ${placement.className}`}
+              className={cn(
+                'h-10 max-w-[520px] border-b border-divider-subtle px-3 py-1 align-middle whitespace-nowrap group-hover:bg-surface-hover',
+                cell.column.columnDef.meta?.lead ? 'font-medium' : 'text-foreground/80',
+                cell.column.columnDef.meta?.numeric && 'text-right tabular-nums',
+                index < pinnedCount && 'z-3 bg-panel',
+                expanded && 'bg-surface-header',
+                cell.column.id === actionsColumnId && 'px-2',
+                placement.className,
+              )}
               style={placement.style}
             >
               {cell.column.id === actionsColumnId ? (
@@ -256,6 +263,7 @@ export function ContentTableGrid({
                         <ColumnMenuHeader
                           header={{
                             label: <table.FlexRender header={header} />,
+                            numeric: header.column.columnDef.meta?.numeric ?? false,
                             canSort: header.column.getCanSort(),
                             sorted: header.column.getIsSorted(),
                             sort: (direction) => header.column.toggleSorting(direction === 'desc'),
@@ -337,15 +345,14 @@ export function ContentItemActions({
   const managerUrl = managerItemUrl(reference, item.id);
 
   return (
-    <div className="flex w-max items-center gap-1.5" role="group" aria-label="Item actions">
+    <div className="flex w-max items-center gap-1" role="group" aria-label="Item actions">
       {canExpand ? (
         <TooltipTrigger
           text={expanded ? 'Hide related items' : 'Show related items'}
           render={
             <Button
               variant="ghost"
-              size="icon-sm"
-              className="relative mr-1.5 after:pointer-events-none after:absolute after:inset-y-1.5 after:-right-1.5 after:w-px after:bg-border"
+              size="icon-xs"
               aria-label={`${expanded ? 'Collapse' : 'Expand'} relationships for ${item.id}`}
               aria-expanded={expanded}
               onClick={onToggleExpanded}
@@ -360,7 +367,7 @@ export function ContentItemActions({
         render={
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon-xs"
             aria-label={`Open details for ${itemLabel}`}
             onClick={(event) => onOpenDetails(item, event.currentTarget)}
           />
@@ -373,7 +380,7 @@ export function ContentItemActions({
           text="Open in Zesty Manager in a new tab"
           render={
             <a
-              className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+              className={buttonVariants({ variant: 'ghost', size: 'icon-xs' })}
               aria-label={`Open ${itemLabel} in Zesty Manager`}
               href={managerUrl}
               target="_blank"

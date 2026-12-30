@@ -5,6 +5,7 @@ import {
   type QueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { Clock } from 'lucide-react';
 import {
   createContext,
   useContext,
@@ -29,6 +30,7 @@ import {
 import { useNearViewport } from '../hooks/useNearViewport';
 import { contentItemVersionNumber } from '../item-version-preview';
 import { publicationStatus, type PublicationStatus } from '../publication-status';
+import { cn } from '../lib/utils';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
@@ -101,23 +103,50 @@ function formatPublishTime(value: string): string {
   );
 }
 
-// Only the version number, colored by its role; the tooltip and accessible name say what it is.
-// A tab stop, so keyboard users can reach the tooltip.
+type VersionRole = 'live' | 'saved' | 'scheduled';
+
+const versionLooks: Readonly<
+  Record<VersionRole, { readonly className: string; readonly glyph: ReactNode }>
+> = {
+  live: {
+    className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+    glyph: <span className="size-1.5 rounded-full bg-current" />,
+  },
+  saved: {
+    className: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+    glyph: <span className="size-1.5 rounded-full border border-current" />,
+  },
+  scheduled: {
+    className: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+    glyph: <Clock className="size-2.5" aria-hidden="true" />,
+  },
+};
+
+// Only the version number, with the color and glyph of its role; the tooltip and accessible name
+// say what it is. A tab stop, so keyboard users can reach the tooltip.
 function StatusBadge({
   version,
   description,
-  className,
+  role,
 }: {
   readonly version: number;
   readonly description: string;
-  readonly className: string;
+  readonly role: VersionRole;
 }) {
+  const { className, glyph } = versionLooks[role];
   return (
     <TooltipTrigger
       text={description}
-      render={<Badge role="img" aria-label={description} tabIndex={0} className={className} />}
+      render={
+        <Badge
+          role="img"
+          aria-label={description}
+          tabIndex={0}
+          className={cn('gap-1 px-1.5', className)}
+        />
+      }
     >
-      v{version}
+      {glyph}v{version}
     </TooltipTrigger>
   );
 }
@@ -232,7 +261,7 @@ function ConnectedPublicationStatusCell({
 
   return (
     // Pills wrap rather than draw over the next column if the column is made narrow.
-    <span ref={cell} className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <span ref={cell} className="flex min-w-0 flex-wrap items-center gap-1">
       {failed.length ? (
         <>
           <span className="text-muted-foreground">Unavailable</span>
@@ -265,9 +294,9 @@ function StatusContent({
   if (status === undefined) {
     return (
       // Two pills, the usual shape, so a waiting row keeps the cell's width.
-      <span className="flex gap-1.5" role="status" aria-label="Loading publication status">
-        <Skeleton className="h-4.5 w-8 rounded-full" />
-        <Skeleton className="h-4.5 w-8 rounded-full" />
+      <span className="flex gap-1" role="status" aria-label="Loading publication status">
+        <Skeleton className="h-4.5 w-9 rounded-full" />
+        <Skeleton className="h-4.5 w-9 rounded-full" />
       </span>
     );
   }
@@ -278,7 +307,7 @@ function StatusContent({
     <StatusBadge
       version={version}
       description={`${latest ? 'Latest saved version' : 'Version'} v${version} scheduled to publish ${formatPublishTime(publishAt)}`}
-      className="border-amber-500/40 bg-amber-500/10 text-amber-300"
+      role="scheduled"
     />
   );
   if (published === status.latestSaved) {
@@ -287,7 +316,7 @@ function StatusContent({
         <StatusBadge
           version={published}
           description={`Version v${published} is the latest saved and currently published version`}
-          className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+          role="live"
         />
         {scheduled ? scheduledBadge(scheduled.version, scheduled.publishAt, false) : null}
       </>
@@ -301,7 +330,7 @@ function StatusContent({
       <StatusBadge
         version={status.latestSaved}
         description={`Latest saved version v${status.latestSaved}`}
-        className="border-sky-500/40 bg-sky-500/10 text-sky-300"
+        role="saved"
       />
     );
   const live =
@@ -309,7 +338,7 @@ function StatusContent({
       <StatusBadge
         version={published}
         description={`Currently published version v${published}`}
-        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+        role="live"
       />
     );
   return (

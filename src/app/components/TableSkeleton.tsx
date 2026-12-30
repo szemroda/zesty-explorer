@@ -11,7 +11,7 @@ export function TableSkeleton({ label, rows }: { readonly label: string; readonl
       {Array.from({ length: rows }, (_, row) => (
         <div
           key={row}
-          className="flex h-[49px] items-center gap-6 border-b border-divider-subtle px-3 last:border-b-0"
+          className="flex h-[41px] items-center gap-6 border-b border-divider-subtle px-3 last:border-b-0"
         >
           <Skeleton className="h-4 w-14" />
           <Skeleton className="h-4 w-28" />

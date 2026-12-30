@@ -1,11 +1,14 @@
 import { ArrowDown, ArrowUp, Check, ChevronDown, EyeOff, Pin, PinOff } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { cn } from '../lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
 /** A column header as its menu sees it. */
 export interface ColumnHeader {
   /** The column's label, e.g. `Workflow status`. */
   readonly label: ReactNode;
+  /** Aligned right over its numbers, with the header's icons before the label. */
+  readonly numeric: boolean;
   readonly canSort: boolean;
   readonly sorted: false | 'asc' | 'desc';
   readonly sort: (direction: 'asc' | 'desc') => void;
@@ -39,7 +42,10 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         ref={trigger}
-        className="group/menu relative -mx-3 -my-2 flex w-[calc(100%+1.5rem)] min-w-0 cursor-pointer items-center gap-1 px-3 py-2 text-left uppercase outline-none hover:text-content-hover focus-visible:ring-2 focus-visible:ring-ring/45 focus-visible:ring-inset"
+        className={cn(
+          'group/menu relative -mx-3 -my-2 flex w-[calc(100%+1.5rem)] min-w-0 cursor-pointer items-center gap-1 px-3 py-2 text-left uppercase outline-none hover:text-content-hover focus-visible:ring-2 focus-visible:ring-ring/45 focus-visible:ring-inset',
+          header.numeric && 'flex-row-reverse text-right',
+        )}
       >
         <span className="truncate">{header.label}</span>
         {header.pinned ? (
@@ -54,7 +60,10 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
         <ChevronDown
           size={12}
           aria-hidden="true"
-          className="ml-auto shrink-0 opacity-0 transition-opacity group-hover/head:opacity-60 group-focus-visible/menu:opacity-60 group-data-popup-open/menu:opacity-100"
+          className={cn(
+            'shrink-0 opacity-0 transition-opacity group-hover/head:opacity-60 group-focus-visible/menu:opacity-60 group-data-popup-open/menu:opacity-100',
+            header.numeric ? 'mr-auto' : 'ml-auto',
+          )}
         />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 p-1" aria-labelledby={headingId}>

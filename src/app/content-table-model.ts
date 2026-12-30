@@ -5,6 +5,7 @@ import {
   columnVisibilityFeature,
   createColumnHelper,
   createPaginatedRowModel,
+  metaHelper,
   rowPaginationFeature,
   rowSortingFeature,
   tableFeatures,
@@ -29,6 +30,7 @@ const contentTableFeatures = tableFeatures({
   rowSortingFeature,
   rowPaginationFeature,
   paginatedRowModel: createPaginatedRowModel(),
+  columnMeta: metaHelper<{ readonly lead?: true; readonly numeric?: true }>(),
 });
 
 const contentColumnHelper = createColumnHelper<typeof contentTableFeatures, ContentItem>();
@@ -54,6 +56,7 @@ export function createContentTableColumns({
       id: actionsColumnId,
       header: 'Item actions',
       size: actionColumnWidth,
+      minSize: 0,
       enableHiding: false,
       enableResizing: false,
       enablePinning: false,
@@ -72,15 +75,19 @@ export function createContentTableColumns({
             header: column.label,
             size: column.defaultWidth,
             enableSorting: column.sortable,
+            meta: {
+              ...(column.lead && { lead: true }),
+              ...(column.numeric && { numeric: true }),
+            },
             cell: ({ getValue }) => renderValue(getValue(), column),
           }),
     ),
   ]);
 }
 
+/** Room for one to three 28px buttons, 4px apart, inside 8px of padding. */
 export function contentActionColumnWidth(canExpand: boolean, hasManagerLink: boolean): number {
-  if (canExpand) return hasManagerLink ? 140 : 102;
-  return hasManagerLink ? 94 : 56;
+  return 44 + 32 * (Number(canExpand) + Number(hasManagerLink));
 }
 
 interface UseContentTableOptions {

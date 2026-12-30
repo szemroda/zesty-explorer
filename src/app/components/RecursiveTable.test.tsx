@@ -404,7 +404,7 @@ describe('recursive collection tables', () => {
     await waitFor(() =>
       expect(onPresentationChange).toHaveBeenLastCalledWith(child.id, {
         ...child.presentation,
-        visibleColumns: ['$id', '$status', 'title', 'parentKey'],
+        visibleColumns: ['title', '$status', 'parentKey', '$id'],
         statusColumnHidden: false,
         columnWidths: { title: 90 },
         pinnedColumns: [],
@@ -475,15 +475,15 @@ describe('recursive collection tables', () => {
     expect(headerNames(collection)).toEqual([
       'Item actions',
       'Child key',
-      'ZUID',
-      'Status',
       'Title',
+      'Status',
+      'ZUID',
     ]);
     const pinnedHeader = within(collection).getByRole('columnheader', { name: /^Child key/ });
     expect(pinnedHeader.style.left).toBe('var(--pinned-start-1)');
-    // The row actions of an expandable table with Manager links are 140px wide.
+    // The row actions of an expandable table with Manager links are 108px wide.
     expect(within(collection).getByRole('table').style.getPropertyValue('--pinned-start-1')).toBe(
-      '140px',
+      '108px',
     );
 
     const nestedTable = await expandFirstParent();
@@ -499,7 +499,7 @@ describe('recursive collection tables', () => {
       ...root.presentation,
       pinnedColumns: [],
     });
-    expect(headerNames(collection).slice(0, 2)).toEqual(['Item actions', 'ZUID']);
+    expect(headerNames(collection).slice(0, 2)).toEqual(['Item actions', 'Title']);
   });
 
   it('restores pinned columns saved for a nested collection', async () => {
@@ -511,7 +511,7 @@ describe('recursive collection tables', () => {
     expect(headerNames(await expandFirstParent()).slice(0, 3)).toEqual([
       'Item actions',
       'Parent key',
-      'ZUID',
+      'Title',
     ]);
   });
 
@@ -543,16 +543,15 @@ describe('recursive collection tables', () => {
     expect(technicalDetails).toHaveTextContent('$.data');
   });
 
-  it('shows ZUID first by default in root and nested tables and lets the user hide it', async () => {
+  it('shows the name first and the ZUID last in root and nested tables, and lets the user hide it', async () => {
     render(rootTable());
 
-    expect(headerNames(rootRegion()).slice(1)).toEqual(['ZUID', 'Status', 'Title', 'Child key']);
+    expect(headerNames(rootRegion()).slice(1)).toEqual(['Title', 'Status', 'Child key', 'ZUID']);
     const columnsButton = within(rootRegion()).getByRole('button', {
       name: 'Choose visible columns',
     });
     fireEvent.click(columnsButton);
-    const zuid = (await screen.findAllByRole('menuitemcheckbox'))[0]!;
-    expect(zuid).toHaveAccessibleName('ZUID');
+    const zuid = await screen.findByRole('menuitemcheckbox', { name: 'ZUID' });
     expect(zuid).toBeChecked();
     fireEvent.click(zuid);
     expect(within(rootRegion()).queryByRole('columnheader', { name: 'ZUID' })).toBeNull();
@@ -560,9 +559,9 @@ describe('recursive collection tables', () => {
     fireEvent.click(columnsButton);
 
     const nestedTable = await expandFirstParent();
-    expect(headerNames(nestedTable).slice(1, 4)).toEqual(['ZUID', 'Status', 'Title']);
+    expect(headerNames(nestedTable).slice(1)).toEqual(['Title', 'Status', 'Parent key', 'ZUID']);
     fireEvent.click(within(nestedTable).getByRole('button', { name: 'Choose Children columns' }));
-    expect((await screen.findAllByRole('menuitemcheckbox'))[0]).toHaveAccessibleName('ZUID');
+    expect((await screen.findAllByRole('menuitemcheckbox'))[0]).toHaveAccessibleName('Title');
   });
 
   it('preserves an explicit choice to hide every data column', async () => {
@@ -602,9 +601,9 @@ describe('recursive collection tables', () => {
     expect(file.name).toMatch(/^parents_latest_en-us_\d{4}-\d{2}-\d{2}\.csv$/);
     expect(file.text).toBe(
       [
-        'ZUID,Title,Child key,Children',
+        'Title,Child key,ZUID,Children',
         ...[4, 3, 2, 1, 0].map(
-          (n) => `${generated.parents.items[n]!.id},Parent ${n},group-00${n},Child ${n}`,
+          (n) => `Parent ${n},group-00${n},${generated.parents.items[n]!.id},Child ${n}`,
         ),
         '',
       ].join('\r\n'),
@@ -625,8 +624,8 @@ describe('recursive collection tables', () => {
 
     expect(file.text).toBe(
       [
-        'Parents ZUID,Parents,ZUID,Title,Parent key',
-        `${parent.id},Parent 1,${generated.children.items[1]!.id},Child 1,group-001`,
+        'Parents ZUID,Parents,Title,Parent key,ZUID',
+        `${parent.id},Parent 1,Child 1,group-001,${generated.children.items[1]!.id}`,
         '',
       ].join('\r\n'),
     );
