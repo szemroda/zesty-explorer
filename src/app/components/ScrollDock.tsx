@@ -21,7 +21,8 @@ interface ScrollDockProviderProps {
 export function ScrollDockProvider({ children, pageHeader, bottomInset }: ScrollDockProviderProps) {
   const [bars, setBars] = useState<readonly DockBar[]>([]);
   const [{ dock, start, setBottomInset }] = useState(() =>
-    createScrollDock(setBars, () => pageHeader.current?.getBoundingClientRect().bottom ?? 0),
+    // Its height, not where it is: the end of a page that just got shorter pushes it off screen.
+    createScrollDock(setBars, () => pageHeader.current?.getBoundingClientRect().height ?? 0),
   );
 
   useEffect(() => start(), [start]);

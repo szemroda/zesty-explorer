@@ -887,6 +887,26 @@ test.describe('laptop layout', () => {
     await expect(page.locator('[role="grid"] :focus')).toHaveCount(0);
   });
 
+  test('starts at the first row when fewer items per page shorten the page', async ({ page }) => {
+    await openRoot(page);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const size = page.getByRole('combobox', { name: 'Items per page' });
+    await size.click();
+    await page.getByRole('option', { name: '25', exact: true }).click();
+    await expect(rootRows(page)).toHaveCount(25);
+    await expect(size).toBeFocused();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const header = document.querySelector('thead')!.getBoundingClientRect();
+          return Math.round(
+            document.querySelector('tbody tr')!.getBoundingClientRect().top - header.bottom,
+          );
+        }),
+      )
+      .toBe(0);
+  });
+
   test('keeps pinned columns in place while the table scrolls sideways', async ({ page }) => {
     await openRoot(page);
     const table = page.getByRole('grid').first();

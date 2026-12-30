@@ -3,6 +3,8 @@ import type { ScrollDock } from '../scroll-dock';
 
 function isOnScreen(element: Element | null): boolean {
   if (!element || element === document.body) return false;
+  // A closing list returns focus to its button, which stays on screen.
+  if (element.closest('[data-slot="select-content"]')) return true;
   const { top, bottom } = element.getBoundingClientRect();
   return top >= 0 && bottom <= window.innerHeight;
 }
