@@ -251,7 +251,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   const [chosenDeployment, setChosenDeployment] = useState<Deployment>(
     initialInstance?.deployment ?? 'production',
   );
-  const [rejectedDeployment, setRejectedDeployment] = useState<Deployment>();
+  // The deployment whose token Zesty rejected, and that token if the user had just entered it.
+  const [rejection, setRejection] = useState<{
+    readonly deployment: Deployment;
+    readonly draft: string;
+  }>();
   const [tokenChange, setTokenChange] = useState<TokenChange>();
   const sessionTokens = useSessionTokens(tokenStore);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initial.state?.tab ?? 'explorer');
@@ -562,7 +566,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     if (!tokenRejected || !activeToken) return;
     const update = window.setTimeout(() => {
       sessionTokens.clear(deployment);
-      setRejectedDeployment(deployment);
+      setRejection({ deployment, draft: instanceListAuthenticationFailed ? activeToken : '' });
       setSelectedItemId(undefined);
     }, 0);
     return () => window.clearTimeout(update);
@@ -638,7 +642,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   function saveSessionToken(token: string) {
     sessionTokens.save(deployment, token);
     setTokenSubmitted(true);
-    setRejectedDeployment(undefined);
+    setRejection(undefined);
     setStep((current) => (current === 'credentials' ? 'picker' : current));
   }
 
@@ -716,7 +720,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   function saveChangedToken(change: TokenChange, token: string) {
     sessionTokens.save(change.deployment, token);
     setTokenSubmitted(true);
-    setRejectedDeployment(undefined);
+    setRejection(undefined);
     setTokenChange(undefined);
     if (change.deployment === deployment) {
       setStep(change.returnTo);
@@ -872,9 +876,18 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     if (previous) offerUndo(title, description, undefined, () => restoreView(previous));
   }
 
+  // The notice whose Undo was pressed holds focus and hands it back to where it was before, so it
+  // takes two steps to free it for the restored view's heading.
+  function releaseFocus() {
+    for (let step = 0; step < 2; step += 1) {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    }
+  }
+
   // Restores a view like opening its shared link: the token comes from the store.
   function restoreView(view: PersistedView) {
     const rootReference = view.root.reference;
+    releaseFocus();
     pendingViewFocus.current = true;
     setStep('view');
     setTreeRoot(view.root);
@@ -1019,8 +1032,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     selected: selectedRootZuid,
     onSelect: setSelectedRootZuid,
     requestedItem:
-      catalogInstance?.suggestedModelZuid === selectedRootZuid
-        ? catalogInstance?.suggestedItemZuid
+      catalogInstance?.suggestedModelZuid && catalogInstance.suggestedItemZuid
+        ? {
+            modelZuid: catalogInstance.suggestedModelZuid,
+            itemZuid: catalogInstance.suggestedItemZuid,
+          }
         : undefined,
     openRoot: treeRoot?.reference.modelZuid,
     inView: viewModelZuids,
@@ -1331,7 +1347,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               checking={false}
               deployment={tokenChange.deployment}
               savedToken={sessionTokens.read(tokenChange.deployment)}
-              rejected={rejectedDeployment === tokenChange.deployment}
+              rejected={rejection?.deployment === tokenChange.deployment}
               instance={undefined}
               onDeploymentChange={(next) => setTokenChange({ ...tokenChange, deployment: next })}
               onBack={() => cancelTokenChange(tokenChange)}
@@ -1340,8 +1356,10 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           ) : screen === 'credentials' ? (
             <SessionTokenForm
               deployment={deployment}
-              savedToken={activeToken}
-              rejected={rejectedDeployment === deployment}
+              savedToken={
+                activeToken || (rejection?.deployment === deployment ? rejection.draft : '')
+              }
+              rejected={rejection?.deployment === deployment}
               checking={checkingToken}
               instance={instance?.instanceZuid}
               onDeploymentChange={

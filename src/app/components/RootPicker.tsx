@@ -40,7 +40,8 @@ interface RootPickerProps {
   readonly selected: ModelZuid | undefined;
   readonly onSelect: (modelZuid: ModelZuid) => void;
   /** An item whose URL was pasted; it opens together with its collection. */
-  readonly requestedItem: ItemZuid | undefined;
+  readonly requestedItem:
+    { readonly modelZuid: ModelZuid; readonly itemZuid: ItemZuid } | undefined;
   /** The open view's root, and every collection its tree uses. */
   readonly openRoot: ModelZuid | undefined;
   readonly inView: ReadonlySet<ModelZuid>;
@@ -174,7 +175,10 @@ export function RootPicker({
           row: 'Not in the collection catalog',
           about: 'Your session cannot see it in the collection catalog. It can still open.',
         };
-  const opensItem = highlighted?.reference.modelZuid === selected ? requestedItem : undefined;
+  const opensItem =
+    highlighted && highlighted.reference.modelZuid === requestedItem?.modelZuid
+      ? requestedItem.itemZuid
+      : undefined;
   const optionId = (index: number) => `${listId}-option-${index}`;
 
   const list = usePickerList(scroller, optionId(activeIndex), `${search}:${collections.length}`);

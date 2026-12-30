@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from 'react';
 
 export interface PickerList {
-  /** Scrolls to an active option that is out of sight. False when it was already visible. */
+  /** Scrolls to an active option that is not fully visible. False when it already was. */
   readonly revealActive: () => boolean;
   /** How many options PageUp and PageDown move by. */
   readonly pageSize: () => number;
@@ -34,7 +34,8 @@ export function usePickerList(
       if (!option || !scroller.current) return false;
       const shown = scroller.current.getBoundingClientRect();
       const { top, bottom } = option.getBoundingClientRect();
-      if (bottom >= shown.top && top <= shown.bottom) return false;
+      // A pixel of slack covers fractional positions.
+      if (top >= shown.top - 1 && bottom <= shown.bottom + 1) return false;
       option.scrollIntoView({ block: 'center' });
       return true;
     },

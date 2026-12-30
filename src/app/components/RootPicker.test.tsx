@@ -190,7 +190,11 @@ describe('RootPicker', () => {
     renderPicker({ collections: [pasted], selected: '6-pasted', loading: true });
     expect(screen.getByRole('option')).toHaveTextContent('Looking up this collection…');
     cleanup();
-    renderPicker({ collections: [pasted], selected: '6-pasted', requestedItem: '7-item123' });
+    renderPicker({
+      collections: [pasted],
+      selected: '6-pasted',
+      requestedItem: { modelZuid: '6-pasted', itemZuid: '7-item123' },
+    });
     expect(screen.getByRole('option')).toHaveTextContent('Not in the collection catalog');
     expect(screen.getByText('Also opens item 7-item123')).toBeVisible();
   });

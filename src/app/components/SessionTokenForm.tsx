@@ -49,7 +49,7 @@ export function SessionTokenForm({
 }: SessionTokenFormProps) {
   const [draft, setDraft] = useState(savedToken);
   const [draftSource, setDraftSource] = useState({ deployment, savedToken });
-  const [helpOpen, setHelpOpen] = useState(!savedToken);
+  const [helpOpen, setHelpOpen] = useState(!savedToken || rejected);
   const [showToken, setShowToken] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
   const problem = useFieldProblem({ 'session-token': tokenInput });
@@ -63,8 +63,11 @@ export function SessionTokenForm({
   const [wasRejected, setWasRejected] = useState(rejected);
   if (rejected !== wasRejected) {
     setWasRejected(rejected);
-    // The alert points at the steps.
-    if (rejected) setHelpOpen(true);
+    if (rejected) {
+      // The alert points at the steps.
+      setHelpOpen(true);
+      setShowToken(false);
+    }
   }
   // A rejected token stays in the field, selected, so a paste replaces it.
   useEffect(() => {
