@@ -133,10 +133,6 @@ interface RootChoice {
   readonly reference: CollectionReference;
 }
 
-interface PendingRootReplacement extends RootChoice {
-  readonly removedNodeNames: readonly string[];
-}
-
 /** A token the user chose to replace, perhaps in another deployment, and where Back goes. */
 interface TokenChange {
   readonly returnTo: ExplorerStep;
@@ -146,7 +142,9 @@ interface TokenChange {
 interface PendingUndo {
   readonly toastId: string | number;
   // The tree the action left behind; any other structure makes the undo stale.
-  readonly structure: string;
+  structure: string;
+  // Undo brings back the whole view that another root replaced.
+  readonly restoresView: boolean;
 }
 
 // A tree without its presentation. Tables save sorting and columns into the tree on their own, so
@@ -306,7 +304,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   const detailsTrigger = useRef<HTMLElement | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const [pendingRootReplacement, setPendingRootReplacement] = useState<PendingRootReplacement>();
   // Off by default. While on, opening a root fills its tree with related collections.
   const [addRelatedOnOpen, setAddRelatedOnOpen] = useState(false);
   const [clearTokenOpen, setClearTokenOpen] = useState(false);
@@ -440,11 +437,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     }
   }, [encodedView, viewDecodeError]);
-
-  useEffect(() => {
-    if (pendingUndo.current?.structure === treeStructure(treeRoot)) return;
-    withdrawUndo();
-  }, [treeRoot]);
 
   const requiresCompleteView = Boolean(
     treeRoot?.children.length &&
@@ -629,8 +621,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     nodeSchemas: loadedView?.schemas ?? noNodeSchemas,
     loadSchema: loadIndexedSchema,
     offerUndo,
+    extendViewUndo,
   });
   const { schemaIndex } = relatedBuild;
+
+  // Runs after the related build settles, which may extend an undo offer to the filled tree.
+  useEffect(() => {
+    if (pendingUndo.current?.structure === treeStructure(treeRoot)) return;
+    withdrawUndo();
+  }, [treeRoot]);
 
   function saveSessionToken(token: string) {
     sessionTokens.save(deployment, token);
@@ -784,23 +783,34 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         : {}),
     };
     setSelectedRootZuid(modelZuid);
-    // The picker stays open behind the confirmation, so Cancel returns to it.
-    if (treeRoot && !sameCollection(treeRoot.reference, selectedReference)) {
-      setPendingRootReplacement({
-        label: selected.label,
-        reference: selectedReference,
-        removedNodeNames: subtreeNodeNames(treeRoot, treeRoot.id),
-      });
+    setRootPickerOpen(false);
+    const choice = { label: selected.label, reference: selectedReference };
+    if (treeRoot && sameCollection(treeRoot.reference, selectedReference)) {
+      withdrawUndo();
+      openRoot(choice, addRelatedOnOpen);
       return;
     }
-    setRootPickerOpen(false);
-    openRoot({ label: selected.label, reference: selectedReference }, addRelatedOnOpen);
+    replaceRoot(choice, addRelatedOnOpen);
   }
 
+  // Opens another root straight away; the toast offers to restore the view it replaced.
   function replaceRoot(replacement: RootChoice, addRelated = false) {
+    const previous = currentView();
     setViewFilters([]);
     setContentState('latest');
-    openRoot(replacement, addRelated);
+    const root = openRoot(replacement, addRelated);
+    if (!previous) return;
+    offerUndo(
+      `Opened ${replacement.label}`,
+      `Undo to restore your ${rootName} view.`,
+      root,
+      () => {
+        relatedBuild.cancel();
+        setSelectedItemId(undefined);
+        restoreView(previous);
+      },
+      true,
+    );
   }
 
   // Keeps the current tree when the selected root is the one already open. `addRelated` fills a
@@ -817,6 +827,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     // An item deep link opens its details, which take focus instead.
     pendingViewFocus.current = !selectedReference.itemZuid;
     setStep('view');
+    return next;
   }
 
   function clearToken() {
@@ -827,26 +838,28 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     closeView('View reset', 'Your session token was kept.');
   }
 
-  // Closes the view straight away; the toast offers to restore it.
-  function closeView(title: string, description: string) {
-    if (!treeRoot) {
-      clearView();
-      return;
-    }
-    const previous: PersistedView = {
+  function currentView(): PersistedView | undefined {
+    if (!treeRoot) return undefined;
+    return {
       version: 2,
       root: treeRoot,
       contentState,
       ...(chosenLanguage ? { language: chosenLanguage } : {}),
       viewFilters,
     };
+  }
+
+  // Closes the view straight away; the toast offers to restore it.
+  function closeView(title: string, description: string) {
+    const previous = currentView();
     clearView();
-    offerUndo(title, description, undefined, () => restoreView(previous));
+    if (previous) offerUndo(title, description, undefined, () => restoreView(previous));
   }
 
   // Restores a view like opening its shared link: the token comes from the store.
   function restoreView(view: PersistedView) {
     const rootReference = view.root.reference;
+    pendingViewFocus.current = true;
     setStep('view');
     setTreeRoot(view.root);
     setReference(rootReference);
@@ -906,7 +919,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   }
 
   function openCollectionInExplorer(entry: CollectionCatalogEntry) {
-    withdrawUndo();
     setSelectedRootZuid(entry.reference.modelZuid);
     replaceRoot({ label: entry.label, reference: entry.reference });
     setActiveTab('explorer');
@@ -1036,11 +1048,17 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     description: string,
     nextTreeRoot: CollectionNode | undefined,
     undo: () => void,
+    restoresView = false,
   ) {
     withdrawUndo();
+    const forget = (closed: { readonly id: string | number }) => {
+      if (pendingUndo.current?.toastId === closed.id) pendingUndo.current = undefined;
+    };
     const toastId = toast(title, {
       description,
       duration: actionToastDuration,
+      onDismiss: forget,
+      onAutoClose: forget,
       action: {
         label: 'Undo',
         onClick: () => {
@@ -1049,7 +1067,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         },
       },
     });
-    pendingUndo.current = { toastId, structure: treeStructure(nextTreeRoot) };
+    pendingUndo.current = { toastId, structure: treeStructure(nextTreeRoot), restoresView };
+  }
+
+  // Opening a root together with its related collections is one action, so the undo that brings
+  // the replaced view back stays valid for the filled tree. False when there is no such undo.
+  function extendViewUndo(filledTree: CollectionNode): boolean {
+    if (!pendingUndo.current?.restoresView) return false;
+    pendingUndo.current.structure = treeStructure(filledTree);
+    return true;
   }
 
   function addRelatedCollection(
@@ -1518,29 +1544,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           <RootPicker {...rootPickerProps} onCancel={() => setRootPickerOpen(false)} />
         </DialogContent>
       </Dialog>
-      <ConfirmDialog
-        open={pendingRootReplacement !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setPendingRootReplacement(undefined);
-        }}
-        title="Replace root collection?"
-        description="These collection nodes will be removed:"
-        confirmLabel="Replace root"
-        onConfirm={() => {
-          if (!pendingRootReplacement) return;
-          setRootPickerOpen(false);
-          replaceRoot(pendingRootReplacement, addRelatedOnOpen);
-        }}
-      >
-        <ul className="border-border grid gap-1 rounded-md border px-3 py-2 text-sm [overflow-wrap:anywhere]">
-          {pendingRootReplacement?.removedNodeNames.map((name, index) => (
-            <li key={`${index}:${name}`}>{name}</li>
-          ))}
-        </ul>
-        <p className="text-muted-foreground text-sm">
-          Saved filters, columns, widths, sorts, and relationships will also be removed.
-        </p>
-      </ConfirmDialog>
       <OpenCollectionDialog
         label={pendingCollection?.label}
         replacesView={Boolean(treeRoot)}

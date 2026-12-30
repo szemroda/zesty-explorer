@@ -62,7 +62,7 @@ The development server starts on port 5173 or the next available port without op
 
 To open a specific collection or item, or an instance that the list does not show, paste its URL into either search field. A Zesty Manager Content or Blocks collection URL and a full Instances API collection URL both work. An item-editor URL opens the collection and that item's details.
 
-The open instance shows in the top bar on every tab. Select it to switch instance; an open view closes, and **Undo** in the notification reopens it. **Use another session token or deployment** there opens the token form; nothing changes until you select **Continue**, and **Back** returns to where you were. To change the root collection, select **Open a collection** above the collection tree, or **Change root collection** in the root's `…` menu.
+The open instance shows in the top bar on every tab. Select it to switch instance; an open view closes, and **Undo** in the notification reopens it. **Use another session token or deployment** there opens the token form; nothing changes until you select **Continue**, and **Back** returns to where you were. To change the root collection, select **Open a collection** above the collection tree, or **Change root collection** in the root's `…` menu. The new collection opens straight away, and **Undo** in the notification restores the previous view.
 
 **Continue** sends the token to the deployment's Accounts API to list your instances, and the form waits for the answer, so a rejected token stays in the field to be replaced. A slow answer does not hold you up: after a moment the instance list opens and keeps loading there. The token is stored only in that tab's `sessionStorage`, separated by deployment. A `401` removes the expired token but preserves the view and your selection. After you enter a replacement, the app returns to where you were.
 
@@ -78,7 +78,7 @@ V1 assumes one open tab: multiple tabs can multiply the request rate, and a cool
 
 - `Published only` applies the same content state to every collection. Off means latest saved content.
 - The language menu next to it appears when the instance has more than one active language. The chosen language applies to every collection in the view and is kept in its link. Views open in the instance's default language.
-- `Add related collections`, when choosing a root, builds the tree from the native relationships of the instance's collections: up to 15 collections, three levels below the root. Each relationship field gets its own node, and every other collection appears once. Collections that reference the root are added below it too. Finding them reads the schema of every collection in the catalog, so it can take a few seconds; `Undo` in the notification removes what was added.
+- `Add related collections`, when choosing a root, builds the tree from the native relationships of the instance's collections: up to 15 collections, three levels below the root. Each relationship field gets its own node, and every other collection appears once. Collections that reference the root are added below it too. Finding them reads the schema of every collection in the catalog, so it can take a few seconds; `Undo` in the notification removes what was added, or restores the previous view when the root replaced one.
 - The `+` beside a tree node lists the collections it contains and the collections that reference it, and adds one with a click. `Other collection or custom relationship…` attaches any collection. All nodes must belong to the root instance and deployment.
 - Native relationships use model relationship fields declared on either collection. When several fields connect the same models, choose the intended field.
 - Custom relationships compare one parent field path with one child field path using strict scalar equality. Values are not coerced.
@@ -115,7 +115,7 @@ The app loads at most 200,000 items per collection and 200,000 items across a vi
 
 The recipient opens the link and supplies a token in their own tab if one is not already stored there. Links over 8,000 characters remain copyable but show a compatibility warning. A damaged link can be copied as raw data for diagnosis or reset explicitly; it is never silently discarded.
 
-`Replace root` confirms that the old relationship tree and saved settings will be discarded. `Reset view` clears the tree and URL state after confirmation while preserving the session token. Removing a tree node confirms the full subtree that will be removed.
+Opening another root, `Reset view`, and removing a tree node all take effect at once. For a few seconds, `Undo` in the notification restores the previous view with its tree, filters, columns, widths, and sorts, or puts the removed node and everything below it back. Changing the collection tree withdraws the offer. `Reset view` clears the URL state and keeps the session token.
 
 ## Verification
 

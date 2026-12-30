@@ -1078,6 +1078,22 @@ describe('related collections', () => {
     await waitFor(() => expect(treeNames()).toEqual(['Stories']));
   });
 
+  it('keeps one Undo for a replaced root and the related collections added to it', async () => {
+    await openWithRelated({});
+    await findToastAction('Added 2 related collections', 'Undo');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change root collection' }));
+    const picker = await screen.findByRole('dialog', { name: 'Open a collection' });
+    pasteUrl('https://8-abc123.manager.zesty.io/content/6-tags123');
+    fireEvent.click(within(picker).getByRole('button', { name: /^Open Tags/ }));
+
+    await waitFor(() => expect(treeNames()[0]).toBe('Tags'));
+    await waitFor(() => expect(treeNames().length).toBeGreaterThan(1));
+    fireEvent.click(await findToastAction('Opened Tags', 'Undo'));
+    await waitFor(() => expect(treeNames()).toEqual(['Stories', 'Tags', 'Authors']));
+  });
+
   // Authors links to Stories until `unlink` runs, as after its schema changes in Zesty.
   function authorsLinkingStories() {
     let linked = true;
@@ -1398,54 +1414,35 @@ describe('confirmations and undo', () => {
     await waitFor(() => expect(screen.queryByText('View reset')).not.toBeInTheDocument());
   });
 
-  it('asks before replacing the root and keeps the view when cancelled', async () => {
-    const loadCollectionSnapshot = vi.fn<ZestyApi['loadCollectionSnapshot']>(() =>
-      Effect.succeed(snapshot),
-    );
-    renderSharedView({ loadCollectionSnapshot });
+  async function replaceStories() {
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Change root collection' }));
     const picker = await screen.findByRole('dialog', { name: 'Open a collection' });
     pasteUrl('https://8-abc123.manager.zesty.io/content/6-other123');
     fireEvent.click(within(picker).getByRole('button', { name: 'Open 6-other123' }));
+  }
 
-    const confirmation = await screen.findByRole('alertdialog', {
-      name: 'Replace root collection?',
-    });
-    expect(
-      within(confirmation)
-        .getAllByRole('listitem')
-        .map((item) => item.textContent),
-    ).toEqual(['Stories', 'Related stories']);
-    fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(screen.getByRole('dialog', { name: 'Open a collection' })).toBe(picker);
+  it('replaces the root at once, and Undo restores the whole previous view', async () => {
+    renderSharedView();
+    await screen.findByText('Related stories');
+    const before = window.location.hash;
 
-    fireEvent.click(within(picker).getByRole('button', { name: 'Open 6-other123' }));
-    fireEvent.click(
-      within(
-        await screen.findByRole('alertdialog', { name: 'Replace root collection?' }),
-      ).getByRole('button', { name: 'Replace root' }),
-    );
-    await waitFor(() =>
-      expect(loadCollectionSnapshot.mock.calls.map(([reference]) => reference.modelZuid)).toContain(
-        '6-other123',
-      ),
-    );
+    await replaceStories();
+    await waitFor(() => expect(screen.queryByText('Related stories')).not.toBeInTheDocument());
+    fireEvent.click(await findToastAction('Opened 6-other123', 'Undo'));
+
+    const heading = await screen.findByRole('heading', { name: 'Stories' });
+    expect(screen.getByText('Related stories')).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toBe(before));
+    await waitFor(() => expect(heading).toHaveFocus());
   });
 
   it('renames a replaced root starting from its own name', async () => {
-    renderSharedView();
-    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Stories' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Change root collection' }));
-    const picker = await screen.findByRole('dialog', { name: 'Open a collection' });
-    pasteUrl('https://8-abc123.manager.zesty.io/content/6-other123');
-    fireEvent.click(within(picker).getByRole('button', { name: 'Open 6-other123' }));
-    fireEvent.click(
-      within(
-        await screen.findByRole('alertdialog', { name: 'Replace root collection?' }),
-      ).getByRole('button', { name: 'Replace root' }),
-    );
+    renderSharedView({
+      loadCollectionSchema: ({ modelZuid }) =>
+        Effect.succeed({ ...schema, modelZuid, label: modelZuid }),
+    });
+    await replaceStories();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for 6-other123' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));

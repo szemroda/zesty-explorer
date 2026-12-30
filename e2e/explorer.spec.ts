@@ -927,14 +927,4 @@ test('wraps a long unbroken node name inside dialogs', async ({ page }) => {
   const add = page.getByRole('dialog', { name: `Add below ${name}` });
   await expect(add).toBeVisible();
   expect(await horizontalOverflow(add)).toBe(0);
-  await page.keyboard.press('Escape');
-
-  // Replacing the root lists every collection the view drops.
-  await page.getByRole('button', { name: 'Actions for 6-rootmodel' }).click();
-  await page.getByRole('menuitem', { name: 'Change root collection' }).click();
-  await pasteUrl(page, childUrl);
-  await page.getByRole('button', { name: 'Open 6-childmodel' }).click();
-  const replace = page.getByRole('alertdialog', { name: 'Replace root collection?' });
-  await expect(replace.getByRole('listitem')).toHaveText(['6-rootmodel', name]);
-  expect(await horizontalOverflow(replace)).toBe(0);
 });
