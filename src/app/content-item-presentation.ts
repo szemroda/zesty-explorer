@@ -271,6 +271,11 @@ export function managerItemUrl(
 
 const noValue = '\u2014';
 
+/** Whether a value has nothing to show but a dash. */
+export function isBlankValue(value: unknown): boolean {
+  return formatContentValue(value) === noValue;
+}
+
 /** A value as one line of text, with a dash when it has none to show. */
 export function formatContentValue(value: unknown): string {
   if (value === null || value === undefined) return noValue;

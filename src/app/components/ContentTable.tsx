@@ -30,6 +30,7 @@ import {
   itemDisplayLabel,
   managerItemUrl,
   type ContentItemColumn,
+  isBlankValue,
 } from '../content-item-presentation';
 import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
@@ -122,6 +123,31 @@ interface ContentTableBodyRowProps {
   readonly renderExpandedRow: (item: ContentItem) => ReactNode;
 }
 
+/** An item's name, which opens its details like a file name opens a file. */
+function ItemNameButton({
+  onOpen,
+  children,
+}: {
+  readonly onOpen: (trigger: HTMLElement) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-haspopup="dialog"
+      className="block min-h-6 max-w-full cursor-pointer rounded-sm text-left underline-offset-3 select-text hover:text-content-hover hover:underline"
+      onClick={(event) => {
+        // Dragging over the name selects its text.
+        if (event.detail > 0 && window.getSelection()?.isCollapsed === false) return;
+        onOpen(event.currentTarget);
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 const ContentTableBodyRow = memo(function ContentTableBodyRow({
   table,
   row,
@@ -170,6 +196,10 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
                   }
                   onOpenDetails={onOpenDetails}
                 />
+              ) : cell.column.columnDef.meta?.lead && !isBlankValue(cell.getValue()) ? (
+                <ItemNameButton onOpen={(trigger) => onOpenDetails(row.original, trigger)}>
+                  <table.FlexRender cell={cell} />
+                </ItemNameButton>
               ) : (
                 <table.FlexRender cell={cell} />
               )}

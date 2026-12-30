@@ -29,8 +29,9 @@ function clippedText(target: EventTarget | null): HTMLElement | undefined {
 }
 
 /**
- * Previews the whole text of any cut off `data-cell-text` element on hover or click. Mount it once
- * near the app root: it listens on the document, so table cells stay plain text.
+ * Previews the whole text of any cut off `data-cell-text` element on hover, or on click when it is
+ * not in a button. Mount it once near the app root: it listens on the document, so table cells stay
+ * plain text.
  */
 export function ClippedTextPreview() {
   const [preview, setPreview] = useState<Preview>();
@@ -63,7 +64,11 @@ export function ClippedTextPreview() {
       const cell = clippedText(event.target);
       if (!cell || window.getSelection()?.isCollapsed === false) return;
       window.clearTimeout(timer.current);
-      setPreview(previewOf(cell, false));
+      // An item's name opens its details instead.
+      const opens = cell.closest('button') === null;
+      setPreview(opens ? previewOf(cell, false) : undefined);
+      // Hovering may have opened it already, without focus.
+      if (opens) popup.current?.focus();
     };
     // A focused table cell shows whether Enter opens its text.
     const onFocusIn = ({ target }: FocusEvent) => {

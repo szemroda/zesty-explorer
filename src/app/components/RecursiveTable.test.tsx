@@ -357,6 +357,14 @@ describe('recursive collection tables', () => {
     expect(document.activeElement).toHaveAccessibleName(/^Collapse relationships/);
   });
 
+  it('opens item details from the name', () => {
+    const onOpenDetails = vi.fn();
+    render(rootTable({ onOpenDetails }));
+    const name = screen.getByRole('button', { name: 'Parent 1' });
+    fireEvent.click(name);
+    expect(onOpenDetails).toHaveBeenCalledWith(generated.parents.items[1], name);
+  });
+
   it('keeps the open page when data reloads, and falls back to the last page left', () => {
     const long = generateRelationshipGraph(130);
     const table = (snapshot: CollectionSnapshot) =>

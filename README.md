@@ -89,7 +89,7 @@ V1 assumes one open tab: multiple tabs can multiply the request rate, and a cool
 - Hover or click a cut off cell, or press `Enter` on it, to read all of it.
 - Pinned columns stay in place while a table scrolls sideways, as long as 240 pixels remain for the other columns.
 - A collection node shares its filters, columns, widths, and sorting across every rendered occurrence. Nested page numbers and expanded rows remain local UI state.
-- The details button opens read-only item history. Choose any saved version to inspect its content fields, technical metadata, and raw JSON together; status badges identify the latest saved, currently published, and scheduled versions when Zesty returns that information. Save times use the browser's locale and time zone, and authors appear when the active session can resolve them.
+- An item's name, or its details button, opens read-only item history. Choose any saved version to inspect its content fields, technical metadata, and raw JSON together; status badges identify the latest saved, currently published, and scheduled versions when Zesty returns that information. Save times use the browser's locale and time zone, and authors appear when the active session can resolve them.
 - Closing item history resets its selected version. Responses remain cached for five minutes while inactive, then refresh in the background when reopened. The external-link button opens the same item in the matching Zesty Manager deployment.
 - Content HTML is shown as inert text; it is never executed.
 
