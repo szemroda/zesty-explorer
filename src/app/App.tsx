@@ -310,11 +310,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   // The header's instance switcher and the root picker over an open view.
   const [instanceDialogOpen, setInstanceDialogOpen] = useState(false);
   const [rootPickerOpen, setRootPickerOpen] = useState(false);
+  // Counts the collection URLs opened from the instance list; each starts a fresh root picker.
+  const [rootRequests, setRootRequests] = useState(0);
   const rootPickerTitle = useId();
   const pendingUndo = useRef<PendingUndo | undefined>(undefined);
   const pageHeader = useRef<HTMLElement>(null);
   const instanceSwitcher = useRef<HTMLButtonElement>(null);
   const pickerSearch = useRef<HTMLInputElement>(null);
+  // Set when a URL pasted in the switcher continues in the root picker.
+  const continuesInRootPicker = useRef(false);
   // Opening a root from the picker hands focus to the collection heading once the table shows,
   // so keyboard and screen reader users land in the view they asked for. Focus the user has
   // already moved elsewhere while the table loaded stays where it is.
@@ -731,8 +735,14 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     const parsed = parseInstanceReference(url);
     if (!parsed.ok) return parsed.error.message;
     const next = parsed.value;
+    if (next.suggestedModelZuid && from === 'instance-list') {
+      setRootRequests((requests) => requests + 1);
+      continuesInRootPicker.current = instanceDialogOpen;
+    }
     if (!instance || instanceKey(next) !== instanceKey(instance)) {
       switchInstance(next);
+      // A collection URL pasted on the Code or Import check tab is for Explorer.
+      if (next.suggestedModelZuid) setActiveTab('explorer');
       return undefined;
     }
     if (!next.suggestedModelZuid) {
@@ -745,10 +755,16 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     setCatalogInstance(next);
     setSelectedRootZuid(next.suggestedModelZuid);
     setInstanceDialogOpen(false);
-    // A collection URL pasted on the Code or Import check tab is for Explorer.
     setActiveTab('explorer');
     if (treeRoot) setRootPickerOpen(true);
     return undefined;
+  }
+
+  /** Where focus goes when the switcher closes: its opener, or the root picker it leads to. */
+  function switcherFinalFocus() {
+    if (!continuesInRootPicker.current) return true;
+    continuesInRootPicker.current = false;
+    return pickerSearch.current ?? false;
   }
 
   /** Where focus goes when the root picker's dialog closes: its opener, or the opened view. */
@@ -1002,6 +1018,10 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     onRetry: () => void catalogQuery.refresh(),
     selected: selectedRootZuid,
     onSelect: setSelectedRootZuid,
+    requestedItem:
+      catalogInstance?.suggestedModelZuid === selectedRootZuid
+        ? catalogInstance?.suggestedItemZuid
+        : undefined,
     openRoot: treeRoot?.reference.modelZuid,
     inView: viewModelZuids,
     rootHasChildren: Boolean(treeRoot?.children.length),
@@ -1347,7 +1367,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
             <Card className="mx-auto my-[3vh] h-[min(680px,calc(100vh-220px))] min-h-[440px] w-full max-w-[960px] gap-0 overflow-hidden py-0">
               {/* Short enough that a notice in the corner leaves the Open button visible, and
                   tall enough that the list keeps its room on a short screen. */}
-              <RootPicker key={instanceKey(catalogInstance)} {...rootPickerProps} autoFocus />
+              <RootPicker
+                key={`${instanceKey(catalogInstance)}:${rootRequests}`}
+                {...rootPickerProps}
+                autoFocus
+              />
             </Card>
           ) : screen === 'picker' ? (
             <Card className="mx-auto my-[6vh] w-full max-w-xl gap-0 overflow-hidden py-0">
@@ -1529,6 +1553,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         onOpenChange={setInstanceDialogOpen}
         viewOpen={Boolean(treeRoot)}
         onChangeSessionToken={changeSessionToken}
+        finalFocus={switcherFinalFocus}
         {...instancePickerProps}
       />
       <Dialog
@@ -1541,7 +1566,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           finalFocus={rootPickerFinalFocus}
           className="flex h-[min(680px,88vh)] w-[min(960px,calc(100vw-32px))] flex-col gap-0 overflow-hidden p-0"
         >
-          <RootPicker {...rootPickerProps} onCancel={() => setRootPickerOpen(false)} />
+          <RootPicker
+            key={rootRequests}
+            {...rootPickerProps}
+            onCancel={() => setRootPickerOpen(false)}
+          />
         </DialogContent>
       </Dialog>
       <OpenCollectionDialog

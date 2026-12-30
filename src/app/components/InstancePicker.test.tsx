@@ -168,11 +168,14 @@ describe('InstancePicker', () => {
       inputType: 'insertFromPaste',
     });
     expect(onPasteUrl).toHaveBeenLastCalledWith('https://example.com/content');
-    expect(screen.getByRole('option')).toHaveTextContent(
-      'Open this Zesty URLhttps://example.com/content',
-    );
     expect(screen.getByRole('alert')).toHaveTextContent(
       'This host is not an allowed Zesty deployment host.',
+    );
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'https://example.com/content/6' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('option')).toHaveTextContent(
+      'Open this Zesty URLhttps://example.com/content/6',
     );
   });
 });

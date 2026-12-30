@@ -711,6 +711,23 @@ describe('switching instance from the top bar', () => {
     expect(screen.getByRole('tab', { name: 'Explorer' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('option', { name: /Stories/, selected: true })).toBeVisible();
   });
+
+  it('shows the collection of a pasted URL even when the root picker holds another search', async () => {
+    renderApp({ loadInstances: listed });
+    await loadCollections(instanceUrl);
+    const search = () => screen.getByRole('combobox', { name: /^Search collections/ });
+    fireEvent.change(search(), { target: { value: 'nothing like it' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Switch instance' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Switch instance' });
+    fireEvent.input(within(dialog).getByRole('combobox'), {
+      target: { value: itemUrl.replace('https://', '') },
+      inputType: 'insertFromPaste',
+    });
+
+    expect(await screen.findByRole('option', { name: /Stories/, selected: true })).toBeVisible();
+    expect(screen.getByText(/^Also opens item 7-/)).toBeVisible();
+    await waitFor(() => expect(search()).toHaveFocus());
+  });
 });
 
 describe('opening a collection', () => {

@@ -1,5 +1,6 @@
 import { Link2, Search, X } from 'lucide-react';
 import type { KeyboardEvent, RefObject } from 'react';
+import type { UrlRefusal } from '../hooks/usePastedUrl';
 import type { PickerList } from '../hooks/usePickerList';
 import { looksLikeUrl } from '../pasted-url';
 import { splitByTerms } from '../picker-list';
@@ -193,19 +194,19 @@ export function PastedUrlOption({
 /** What a pasted URL may name, and what is wrong with it; it sits below the list, not in it. */
 export function PastedUrlHelp({
   problemId,
-  problem,
+  refusal,
   description,
 }: {
   readonly problemId: string;
-  readonly problem: string | undefined;
+  readonly refusal: UrlRefusal | undefined;
   readonly description: string;
 }) {
   return (
     <div className="grid gap-2 px-4 py-2">
       <p className="text-muted-foreground text-xs">{description}</p>
-      {problem ? (
-        <p id={problemId} className="text-destructive text-sm" role="alert">
-          {problem}
+      {refusal ? (
+        <p key={refusal.attempt} id={problemId} className="text-destructive text-sm" role="alert">
+          {refusal.problem}
         </p>
       ) : null}
     </div>

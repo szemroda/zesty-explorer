@@ -8,6 +8,7 @@ import {
 } from '../../domain';
 import { describeExplorerError } from '../error-message';
 import type { InstanceListQueryResult } from '../hooks/useInstanceList';
+import { usePastedUrl } from '../hooks/usePastedUrl';
 import { usePickerList } from '../hooks/usePickerList';
 import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
@@ -65,7 +66,7 @@ export function InstancePicker({
   const [search, setSearch] = useState('');
   // The option the keyboard reached. Until it moves, the open instance or first match is active.
   const [reached, setReached] = useState<InstanceReference>();
-  const [urlProblem, setUrlProblem] = useState<string>();
+  const { refusal, clearRefusal, openUrl } = usePastedUrl(onPasteUrl);
   const listed = useMemo(
     () =>
       (query.list?.instances ?? []).toSorted((left, right) => {
@@ -106,10 +107,8 @@ export function InstancePicker({
 
   const list = usePickerList(scroller, optionId(active), `${search}:${listed.length}`);
 
-  const openUrl = (url: string) => {
-    const problem = onPasteUrl(url);
-    setUrlProblem(problem);
-    if (!problem) setSearch('');
+  const submitUrl = (url: string) => {
+    if (openUrl(url)) setSearch('');
   };
   const choose = (choice: InstanceChoice | undefined) => {
     if (choice) onChoose(choice.reference);
@@ -124,19 +123,21 @@ export function InstancePicker({
           onChange={(next) => {
             setSearch(next);
             setReached(undefined);
-            setUrlProblem(undefined);
+            clearRefusal();
           }}
           listId={listId}
-          activeOptionId={pastingUrl || visible.length > 0 ? optionId(active) : undefined}
+          activeOptionId={
+            (pastingUrl ? !refusal : visible.length > 0) ? optionId(active) : undefined
+          }
           list={list}
           onMove={(offset) =>
             setReached(
               visible[Math.min(Math.max(active + offset, 0), visible.length - 1)]?.reference,
             )
           }
-          onEnter={() => (pastingUrl ? openUrl(search) : choose(visible[active]))}
-          onPasteUrl={openUrl}
-          problemId={pastingUrl && urlProblem ? `${listId}-problem` : undefined}
+          onEnter={() => (pastingUrl ? submitUrl(search) : choose(visible[active]))}
+          onPasteUrl={submitUrl}
+          problemId={pastingUrl && refusal ? `${listId}-problem` : undefined}
           inputRef={searchInput}
           autoFocus={autoFocus}
         />
@@ -154,7 +155,9 @@ export function InstancePicker({
           onMouseDown={keepSearchFocused(searchInput)}
         >
           {pastingUrl ? (
-            <PastedUrlOption id={optionId(0)} url={search} onChoose={() => openUrl(search)} />
+            refusal ? null : (
+              <PastedUrlOption id={optionId(0)} url={search} onChoose={() => submitUrl(search)} />
+            )
           ) : (
             visible.map((choice, index) => {
               const isCurrent = Boolean(current && sameInstance(choice.reference, current));
@@ -204,7 +207,7 @@ export function InstancePicker({
         {pastingUrl ? (
           <PastedUrlHelp
             problemId={`${listId}-problem`}
-            problem={urlProblem}
+            refusal={refusal}
             description="A Zesty Manager or Instances API URL of an instance, collection, or item. Use it for an instance the list does not show."
           />
         ) : null}

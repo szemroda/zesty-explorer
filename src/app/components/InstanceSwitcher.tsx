@@ -55,6 +55,7 @@ export function InstanceDialog({
   onOpenChange,
   viewOpen,
   onChangeSessionToken,
+  finalFocus,
   ...list
 }: Omit<InstancePickerProps, 'searchInput' | 'autoFocus' | 'className'> & {
   readonly open: boolean;
@@ -63,12 +64,14 @@ export function InstanceDialog({
   readonly viewOpen: boolean;
   /** Another deployment's instances need its own token, so both change together. */
   readonly onChangeSessionToken: () => void;
+  readonly finalFocus: ComponentProps<typeof DialogContent>['finalFocus'];
 }) {
   const searchInput = useRef<HTMLInputElement>(null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         initialFocus={searchInput}
+        finalFocus={finalFocus}
         className="flex h-[min(640px,85vh)] w-[min(600px,calc(100vw-32px))] flex-col gap-0 overflow-hidden p-0"
       >
         <div className="px-4 pt-4 pr-12 pb-3">

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { instanceReferenceFor, parseCollectionReference, parseInstanceReference } from './index';
+import {
+  completeZestyUrl,
+  instanceReferenceFor,
+  parseCollectionReference,
+  parseInstanceReference,
+} from './index';
 
 const apiBaseUrl = {
   production: 'https://8-abc123.api.zesty.io/v1',
@@ -50,6 +55,19 @@ describe('InstanceReferenceParser', () => {
     const parsed = parseInstanceReference(input);
     expect(parsed.ok).toBe(false);
     expect(JSON.stringify(parsed)).not.toContain('apiBaseUrl');
+  });
+});
+
+describe('completeZestyUrl', () => {
+  it.each([
+    [' 8-abc123.manager.zesty.io/content ', 'https://8-abc123.manager.zesty.io/content'],
+    ['8-abc123.Manager.dev.zesty.io', 'http://8-abc123.Manager.dev.zesty.io:8080'],
+    ['8-abc123.manager.dev.zesty.io:8080/', 'http://8-abc123.manager.dev.zesty.io:8080/'],
+    ['8-abc123.api.dev.zesty.io/v1', 'http://8-abc123.api.dev.zesty.io/v1'],
+    ['8-abc123.manager.zesty.iodine', '8-abc123.manager.zesty.iodine'],
+    ['stories', 'stories'],
+  ])('completes %s', (text, url) => {
+    expect(completeZestyUrl(text)).toBe(url);
   });
 });
 

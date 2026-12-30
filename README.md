@@ -60,7 +60,7 @@ The development server starts on port 5173 or the next available port without op
 6. Choose an instance. The list shows the instances your session can access in that deployment. Search by name or instance ZUID.
 7. Choose a collection under **Open a collection**. Its fields show beside the list, with their Zesty Manager types. Select **Open** followed by its name, or press Enter.
 
-To open a specific collection or item, or an instance that the list does not show, paste its URL into either search field. A Zesty Manager Content or Blocks collection URL and a full Instances API collection URL both work. An item-editor URL opens the collection and that item's details.
+To open a specific collection or item, or an instance that the list does not show, paste its URL into either search field. A Zesty Manager Content or Blocks collection URL and a full Instances API collection URL both work. An item-editor URL opens the collection and that item's details. The URL may lack `https://`.
 
 The open instance shows in the top bar on every tab. Select it to switch instance; an open view closes, and **Undo** in the notification reopens it. **Use another session token or deployment** there opens the token form; nothing changes until you select **Continue**, and **Back** returns to where you were. To change the root collection, select **Open a collection** above the collection tree, or **Change root collection** in the root's `…` menu. The new collection opens straight away, and **Undo** in the notification restores the previous view.
 

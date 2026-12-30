@@ -52,6 +52,22 @@ export type InstanceReferenceParseResult =
   | { readonly ok: true; readonly value: InstanceReference }
   | { readonly ok: false; readonly error: ExplorerError };
 
+/** Adds the protocol and port to a Zesty address copied without them. Other text stays as it is. */
+export function completeZestyUrl(text: string): string {
+  const address = text.trim();
+  const [, host, port] =
+    /^([a-z0-9.-]+\.(?:zesty\.io|content\.one))(:\d+)?(?=[/?#]|$)/i.exec(address) ?? [];
+  if (!host) return address;
+  const hostname = host.toLowerCase();
+  const manager = deploymentHosts.find((hosts) =>
+    hosts.managerSuffixes.some((suffix) => hostname.endsWith(suffix)),
+  );
+  const { protocol = 'https:' } =
+    manager ?? deploymentHosts.find((hosts) => hostname.endsWith(hosts.apiSuffix)) ?? {};
+  const missingPort = !port && manager?.requiredPort ? `:${manager.requiredPort}` : '';
+  return `${protocol}//${host}${missingPort}${address.slice(host.length)}`;
+}
+
 function failure(
   kind: 'invalid-input' | 'blocked-host',
   message: string,
@@ -129,7 +145,7 @@ function apiInstanceSuggestions(
 export function parseInstanceReference(input: string): InstanceReferenceParseResult {
   let url: URL;
   try {
-    url = new URL(input.trim());
+    url = new URL(completeZestyUrl(input));
   } catch {
     return failure('invalid-input', 'Enter a complete Zesty Manager or Instances API URL.');
   }
@@ -240,7 +256,7 @@ function parseApiPath(segments: readonly string[]):
 export function parseCollectionReference(input: string): CollectionReferenceParseResult {
   let url: URL;
   try {
-    url = new URL(input.trim());
+    url = new URL(completeZestyUrl(input));
   } catch {
     return failure('invalid-input', 'Enter a complete Zesty Manager or Instances API URL.');
   }
