@@ -151,8 +151,13 @@
   }
 }
 
-/* Notices wait behind a picker's backdrop, so they never cover the picker's own buttons. */
-body:has([data-over-notices]) [data-sonner-toaster] {
+/* Notices wait behind dialogs, panels, and menus, so they never cover their buttons. */
+body:has(
+    [data-over-notices],
+    [data-slot='popover-content'][data-open],
+    [data-slot='dropdown-menu-content'][data-open]
+  )
+  [data-sonner-toaster] {
   z-index: 40;
 }
 
