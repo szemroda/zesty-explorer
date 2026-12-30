@@ -30,12 +30,13 @@ const fieldChanges = (before: ContentItem['fields'], after: ContentItem['fields'
 describe('compareContentItems', () => {
   it('lists only differing content fields and technical metadata as separate groups', () => {
     const { fields, metadata } = compareContentItems(
-      fixtureItem('7-a', { title: 'Same', author: 'john' }, { version: 2, zuid: '7-a' }),
-      fixtureItem('7-a', { title: 'Same', author: 'sdf' }, { version: 3, zuid: '7-a' }),
+      fixtureItem('7-a', { title: 'Same', author: 'john' }, { version: 2, workflow: 'draft' }),
+      fixtureItem('7-a', { title: 'Same', author: 'sdf' }, { version: 3, workflow: 'ready' }),
     );
 
     expect(changeList(fields)).toEqual(['changed author: "john" → "sdf"']);
-    expect(changeList(metadata)).toEqual(['changed version: 2 → 3']);
+    // The version itself always differs, so it is no news.
+    expect(changeList(metadata)).toEqual(['changed workflow: "draft" → "ready"']);
   });
 
   it('locates nested changes and compares array entries by position', () => {

@@ -96,6 +96,9 @@ function compareNamedValues(
   return [...changesByName].map(([name, changes]) => ({ name, changes }));
 }
 
+// Every save changes these, and the comparison names both versions and their times anyway.
+const savedWithEveryVersion = new Set(['version', 'modified']);
+
 /** Content fields and technical metadata that differ between two saved versions. */
 export function compareContentItems(
   before: ContentItem,
@@ -103,7 +106,9 @@ export function compareContentItems(
 ): ContentItemComparison {
   return {
     fields: compareNamedValues(before.fields, after.fields),
-    metadata: compareNamedValues(before.metadata, after.metadata),
+    metadata: compareNamedValues(before.metadata, after.metadata).filter(
+      ({ name }) => !savedWithEveryVersion.has(name),
+    ),
   };
 }
 
@@ -113,14 +118,12 @@ export function describeComparison(comparison: ContentItemComparison): string {
     comparison.fields.length === 0
       ? 'No content field differences'
       : plural(comparison.fields.length, 'content field differs', 'content fields differ');
-  const metadata =
-    comparison.metadata.length === 0
-      ? 'technical metadata is identical'
-      : plural(
-          comparison.metadata.length,
-          'technical metadata value differs',
-          'technical metadata values differ',
-        );
+  if (comparison.metadata.length === 0) return fields;
+  const metadata = plural(
+    comparison.metadata.length,
+    'technical metadata value differs',
+    'technical metadata values differ',
+  );
   return `${fields} · ${metadata}`;
 }
 

@@ -238,9 +238,9 @@ describe('ItemDetails', () => {
     const comparison = screen.getByRole('region', { name: 'Version comparison' });
     expect(screen.getByRole('heading', { name: 'Version 1 → 2' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Before' })).toHaveTextContent('Version 1');
-    expect(comparison).toHaveTextContent(
-      '1 content field differs · 1 technical metadata value differs',
-    );
+    expect(comparison).toHaveTextContent('1 content field differs');
+    expect(comparison).not.toHaveTextContent('technical metadata value');
+    expect(screen.getByRole('button', { name: 'Copy Title from v1' })).toBeInTheDocument();
     expect(comparison).toHaveTextContent('Current title');
     expect(comparison).toHaveTextContent('Revised title');
 

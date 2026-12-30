@@ -425,7 +425,7 @@ export function FieldsComparison({
       />
       <ChangedValuesGroup
         title="Technical metadata"
-        emptyMessage="No technical metadata differences between these versions."
+        emptyMessage="No other technical metadata differences."
         values={comparison.metadata}
         pair={pair}
       />
