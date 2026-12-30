@@ -5,6 +5,7 @@ import {
   type CollectionField,
   type CollectionNodeId,
   type CollectionSchema,
+  type ExplorerError,
   type ModelZuid,
   type ViewFilter,
 } from '../domain';
@@ -100,24 +101,35 @@ describe('filter fields', () => {
       field: type,
       scope: 'Sections › Blocks',
       text: 'Type is hero, cta',
-      stale: false,
+      state: 'editable',
     });
     expect(draftFromFilter(result.filter).options).toEqual(['hero', 'cta']);
   });
 
   it.each([
-    [filter(['active'], 'false'), 'Active is No', false],
-    [filter(['score'], 'between', [10, 20]), 'Score between 10 and 20', false],
-    [filter(['gone'], 'is-empty'), 'gone is empty', true],
+    [filter(['active'], 'false'), 'Active is No', 'editable'],
+    [filter(['score'], 'between', [10, 20]), 'Score between 10 and 20', 'editable'],
+    [filter(['gone'], 'is-empty'), 'gone is empty', 'stale'],
     // Only a whole field path names a field.
-    [filter(['state', 'caption'], 'contains', 'a'), 'state.caption contains “a”', true],
+    [filter(['state', 'caption'], 'contains', 'a'), 'state.caption contains “a”', 'stale'],
     // A condition the field does not offer.
-    [filter(['score'], 'contains', 'a'), 'Score contains “a”', true],
-    [filter(['price'], 'between', [9.5, 10]), 'Price between 9.5 and 10', false],
+    [filter(['score'], 'contains', 'a'), 'Score contains “a”', 'stale'],
+    [filter(['price'], 'between', [9.5, 10]), 'Price between 9.5 and 10', 'editable'],
     // Links from before currencies compared as numbers.
-    [filter(['price'], 'contains', '.50'), 'Price contains “.50”', false],
-  ])('describes %j as "%s", stale: %s', (target, text, stale) => {
-    expect(describeFilter(target, fields)).toMatchObject({ text, stale });
+    [filter(['price'], 'contains', '.50'), 'Price contains “.50”', 'editable'],
+  ])('describes %j as "%s", as %s', (target, text, state) => {
+    expect(describeFilter(target, fields)).toMatchObject({ text, state });
+  });
+
+  it('describes a filter on a collection that is loading or failed to load', () => {
+    const target = { ...filter(['type'], 'contains', 'a'), nodePath: ['node-sections'] } as const;
+    const own = new Map([...schemas].slice(0, 1));
+    const error = { kind: 'network', message: 'Offline' } as const;
+    const described = (errors?: Map<CollectionNodeId, ExplorerError>) =>
+      describeFilter(target, filterFields(root, own, errors));
+
+    expect(described()).toMatchObject({ scope: 'Sections', state: 'loading' });
+    expect(described(new Map([[sections.id, error]]))).toMatchObject({ state: 'failed' });
   });
 
   it('counts and matches option values the way the filter engine reads stored ones', () => {
@@ -239,7 +251,7 @@ describe('publication status field', () => {
     expect(published.groups.map(({ label }) => label)).toEqual(['Articles', 'Sections › Blocks']);
     expect(describeFilter(result.filter, published)).toMatchObject({
       text: 'Publication status is, or a related item is Not published',
-      stale: false,
+      state: 'editable',
     });
   });
 });

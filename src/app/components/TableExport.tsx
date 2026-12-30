@@ -5,13 +5,12 @@ import type { CollectionNode, ContentItem, ItemZuid } from '../../domain';
 import { nodePath } from '../../explorer-core';
 import type { ContentItemColumn } from '../content-item-presentation';
 import { exportBaseName, exportFile, saveFile, type ExportFormat } from '../export-file';
-import { loadedItemsById, loadedSnapshot } from '../load-view';
-import { plural } from '../lib/utils';
+import { loadedItemsById, loadedSnapshot, nodesByLoadState } from '../load-view';
+import { listNames, plural } from '../lib/utils';
 import {
   exportableColumns,
   exportHeaders,
   exportTable,
-  incompleteNodes,
   inTableOrder,
   rowsUnderEveryParent,
   type ExportRequest,
@@ -347,14 +346,14 @@ function IncompleteNote({
   readonly view: ExportView;
   readonly nodes: readonly CollectionNode[];
 }) {
-  const incomplete = incompleteNodes(view, nodes);
-  if (incomplete.length === 0) return null;
-  const names = incomplete.map((node) => node.name).join(', ');
-  return (
-    <Note>
-      {names} did not fully load, so the file may miss related items or rows. Refresh to try again.
-    </Note>
-  );
+  const { loading, failed, partial } = nodesByLoadState(nodes, view.loadedView, view.scope);
+  const problems = [
+    ...(loading.length > 0 ? [`${listNames(loading)} still loading.`] : []),
+    ...(failed.length > 0 ? [`${listNames(failed)} couldn’t load.`] : []),
+    ...(partial.length > 0 ? [`${listNames(partial)} loaded only in part.`] : []),
+  ];
+  if (problems.length === 0) return null;
+  return <Note>{problems.join(' ')} The file may miss related items or rows.</Note>;
 }
 
 function Note({ children }: { readonly children: ReactNode }) {

@@ -11,7 +11,8 @@ import {
 import { choose } from '../../test/app-helpers';
 import { collectionNode, latestScope } from '../../test/fixtures';
 import { buildLoadedViewGraph, rootLoadedView, type LoadedView } from '../load-view';
-import { tableFilterControls } from './FilterControls';
+import { tableFilterContext } from '../table-filter-context';
+import { AddFilterButton, FilterChipRow } from './FilterEditor';
 
 const node = { ...collectionNode('node-articles', '6-articles'), name: 'Articles' };
 const schema: CollectionSchema = {
@@ -81,23 +82,27 @@ function renderControls(
     view = loadedView,
   }: ControlsProps = {},
 ) {
-  const Controls = () =>
-    tableFilterControls({
-      node: tree,
-      root: tree,
-      label: 'View filter',
-      addLabel: 'Add view filter',
-      subject: 'Articles',
-      heading: 'View filters',
-      loadedView: view,
-      contentScope: latestScope,
-      graph: buildLoadedViewGraph(tree, view, latestScope),
-      itemIds,
-      freeText,
-      filters,
-      onChange,
-    })[part];
-  render(<Controls />);
+  const context = tableFilterContext({
+    node: tree,
+    root: tree,
+    label: 'View filter',
+    subject: 'Articles',
+    loadedView: view,
+    contentScope: latestScope,
+    graph: buildLoadedViewGraph(tree, view, latestScope),
+    itemIds,
+    freeText,
+    filters,
+    onChange,
+  });
+  const button = { current: null };
+  render(
+    part === 'toolbarButton' ? (
+      <AddFilterButton {...context} addLabel="Add view filter" buttonRef={button} />
+    ) : (
+      <FilterChipRow {...context} heading="View filters" filterButton={button} />
+    ),
+  );
 }
 
 // Opens the toolbar editor and types `search` into its field picker.
@@ -147,6 +152,23 @@ describe('table filter controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /Update/ }));
 
     expect(onChange).toHaveBeenCalledWith('', [{ ...draftState, value: ['draft', 'review'] }]);
+  });
+
+  it('removes a chip with Delete or Backspace, moving focus to the chip beside it', () => {
+    const onChange = vi.fn();
+    const second = { ...draftState, id: 'f2', value: ['review'] };
+    renderControls('chipRow', { filters: [draftState, second], onChange });
+    const remove = (state: string) =>
+      screen.getByRole('button', { name: `Remove filter State is ${state}` });
+
+    fireEvent.keyDown(remove('Draft'), { key: 'Delete', repeat: true });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(remove('Draft'), { key: 'Delete' });
+    expect(onChange).toHaveBeenLastCalledWith('', [second]);
+    expect(remove('In review')).toHaveFocus();
+    fireEvent.keyDown(remove('In review'), { key: 'Backspace' });
+    expect(onChange).toHaveBeenLastCalledWith('', [draftState]);
+    expect(remove('Draft')).toHaveFocus();
   });
 
   it('lists the search as the first chip; removing it clears only the search, Clear all clears both', () => {

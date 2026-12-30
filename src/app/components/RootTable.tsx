@@ -5,7 +5,7 @@ import {
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import { useEffect, useMemo, useState, type Ref, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react';
 import type {
   CollectionNode,
   CollectionNodeId,
@@ -47,10 +47,12 @@ import {
   namedSortValue,
   type LoadedView,
 } from '../load-view';
+import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
 import { ContentColumnsMenu, ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { formatCount, plural, shownCount } from '../lib/utils';
-import { tableFilterControls } from './FilterControls';
+import { AddFilterButton, FilterChipRow } from './FilterEditor';
+import { IncompleteViewNotice } from './IncompleteViewNotice';
 import { NestedTable, type SharedNodeTableState } from './NestedTable';
 import { RootTableExport } from './TableExport';
 import { PublicationStatusCell } from './PublicationStatusCell';
@@ -137,16 +139,17 @@ interface RootTableProps {
   readonly loadedView: LoadedView;
   readonly contentScope: ContentScope;
   /**
-   * Related data the search or view filters need is still loading, so the current results may be
+   * What the search or view filters need that is still loading, so the current results may be
    * wrong. The toolbar and chips stay usable while the results wait.
    */
-  readonly resultsPending?: boolean;
+  readonly waitingFor?: 'related collections' | 'publication status' | undefined;
   /** The version of an item live now; undefined until publication state is loaded or needed. */
   readonly publishedVersion?: ((itemId: ItemZuid) => number | undefined) | undefined;
   readonly viewFilters?: readonly ViewFilter[];
   readonly onViewFiltersChange: (filters: readonly ViewFilter[]) => void;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
-  readonly onRetry: () => void;
+  /** Loads the related collections that failed again; settles once they have loaded or failed. */
+  readonly onRetry: () => Promise<void>;
   readonly onPresentationChange: (nodeId: CollectionNodeId, presentation: NodePresentation) => void;
   /** The page's sticky header; table headers stick below it. */
   readonly pageHeader: RefObject<HTMLElement | null>;
@@ -162,7 +165,7 @@ export function RootTable({
   treeRoot,
   loadedView,
   contentScope,
-  resultsPending = false,
+  waitingFor,
   publishedVersion,
   viewFilters = [],
   onViewFiltersChange,
@@ -176,6 +179,8 @@ export function RootTable({
     new Map(),
   );
   const { freeText } = treeRoot.presentation;
+  const resultsPending = waitingFor !== undefined;
+  const filterButton = useRef<HTMLButtonElement>(null);
   const itemColumnDefinitions = useMemo(
     () => contentItemColumns(schema, snapshot.items),
     [schema, snapshot.items],
@@ -272,13 +277,11 @@ export function RootTable({
     [matchingIds, snapshot.itemsById, sortedIds],
   );
   // The root collection's filters are the view filters.
-  const filterControls = tableFilterControls({
+  const filterContext = tableFilterContext({
     node: treeRoot,
     root: treeRoot,
     label: 'View filter',
-    addLabel: 'Add view filter',
     subject: treeRoot.name,
-    heading: 'View filters',
     loadedView,
     contentScope,
     graph,
@@ -355,6 +358,7 @@ export function RootTable({
   }
 
   function clearSearchAndFilters() {
+    filterButton.current?.focus();
     persistPresentation({ freeText: '' });
     applyViewFilters([]);
   }
@@ -391,11 +395,19 @@ export function RootTable({
                   ? plural(snapshot.items.length, 'item', 'items')
                   : shownCount(filteredItems.length, snapshot.items.length, 'item', 'items')}
               </span>
-              <HiddenSortNote table={table} columns={itemColumnDefinitions} />
+              {resultsPending ? (
+                <span aria-hidden="true"> · loading {waitingFor}…</span>
+              ) : (
+                <HiddenSortNote table={table} columns={itemColumnDefinitions} />
+              )}
             </span>
           </div>
           <div className="flex items-center gap-2 max-lg:w-full">
-            {filterControls.toolbarButton}
+            <AddFilterButton
+              {...filterContext}
+              addLabel="Add view filter"
+              buttonRef={filterButton}
+            />
             <ContentColumnsMenu
               table={table}
               columns={itemColumnDefinitions}
@@ -415,15 +427,14 @@ export function RootTable({
             )}
           </div>
         </div>
-        {filterControls.chipRow}
-        {snapshot.partial ? (
-          <p
-            className="m-0 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
-            role="status"
-          >
-            Showing a partial collection. Results may be incomplete.
-          </p>
-        ) : null}
+        <FilterChipRow {...filterContext} heading="View filters" filterButton={filterButton} />
+        <IncompleteViewNotice
+          root={treeRoot}
+          loadedView={loadedView}
+          contentScope={contentScope}
+          onRetry={onRetry}
+          finalFocus={filterButton}
+        />
         {snapshot.items.length === 0 ? (
           <p className="m-0 p-7 text-center text-sm text-muted-foreground">
             {contentScope.state === 'published'
@@ -432,7 +443,7 @@ export function RootTable({
           </p>
         ) : (
           <>
-            {resultsPending ? <TableSkeleton label="Loading related results" rows={8} /> : null}
+            {resultsPending ? <TableSkeleton label={`Loading ${waitingFor}`} rows={8} /> : null}
             {/* Hidden rather than unmounted while results wait, so expanded rows stay open. */}
             <div hidden={resultsPending}>
               <ContentTableGrid

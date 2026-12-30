@@ -6,6 +6,7 @@ import type {
   ContentItem,
   FieldOption,
   ContentState,
+  ExplorerError,
   FilterOperator,
   ModelZuid,
   PublicationState,
@@ -39,10 +40,19 @@ export interface FilterFieldGroup {
   readonly items: readonly FilterField[];
 }
 
+/** A related collection whose fields are not known, because it is loading or failed to load. */
+export interface MissingFields {
+  readonly nodePath: readonly CollectionNodeId[];
+  readonly name: string;
+  readonly scope: string;
+  readonly failed: boolean;
+}
+
 /** Every field a filter on one node can test, grouped for the picker and indexed by key. */
 export interface FilterFields {
   readonly groups: readonly FilterFieldGroup[];
   readonly byKey: ReadonlyMap<string, FilterField>;
+  readonly missing: readonly MissingFields[];
 }
 
 function fieldKey(nodePath: readonly CollectionNodeId[], fieldName: string): string {
@@ -53,11 +63,18 @@ function fieldKey(nodePath: readonly CollectionNodeId[], fieldName: string): str
 export function filterFields(
   node: CollectionNode,
   schemas: ReadonlyMap<CollectionNodeId, CollectionSchema>,
+  schemaErrors: ReadonlyMap<CollectionNodeId, ExplorerError> = new Map(),
 ): FilterFields {
   const groups: FilterFieldGroup[] = [];
+  const missing: MissingFields[] = [];
   const visit = (current: CollectionNode, path: readonly CollectionNodeId[], names: string[]) => {
     const scope = names.length > 0 ? names.join(' › ') : undefined;
-    const items = (schemas.get(current.id)?.fields ?? []).map((field): FilterField => ({
+    const schema = schemas.get(current.id);
+    if (!schema && scope !== undefined) {
+      const failed = schemaErrors.has(current.id);
+      missing.push({ nodePath: path, name: current.name, scope, failed });
+    }
+    const items = (schema?.fields ?? []).map((field): FilterField => ({
       key: fieldKey(path, field.name),
       nodePath: path,
       node: current,
@@ -69,7 +86,7 @@ export function filterFields(
   };
   visit(node, [], []);
   const byKey = new Map(groups.flatMap((group) => group.items.map((item) => [item.key, item])));
-  return { groups, byKey };
+  return { groups, byKey, missing };
 }
 
 // The table's free-text search, offered in the filter editor as the field "Any field". It edits
@@ -114,6 +131,7 @@ export function withSearchField(fields: FilterFields, node: CollectionNode): Fil
     field: searchField,
   };
   return {
+    ...fields,
     groups: [{ label: 'Search', items: [field] }, ...fields.groups],
     byKey: new Map([[field.key, field], ...fields.byKey]),
   };
@@ -158,6 +176,7 @@ export function withPublicationField(
     field: node.children.length > 0 ? publicationTreeField : publicationField,
   };
   return {
+    ...fields,
     groups:
       contentState === 'latest'
         ? [{ label: 'Publication', items: [field] }, ...fields.groups]
@@ -470,12 +489,15 @@ export interface FilterDescription {
   /** Descendant node names, shown before the condition when the field is not the table's own. */
   readonly scope: string | undefined;
   readonly text: string;
-  /**
-   * The editor cannot open the filter: it names a node or field that is no longer in the view,
-   * or a condition its field does not offer. It can still be removed.
-   */
-  readonly stale: boolean;
+  readonly state: FilterState;
 }
+
+/**
+ * Whether the editor can open a filter. Its collection may still be loading or may have failed to
+ * load; a stale filter names a node or field that is no longer in the view, or a condition its
+ * field does not offer. Any filter can be removed.
+ */
+export type FilterState = 'editable' | 'loading' | 'failed' | 'stale';
 
 function formatValue(value: unknown, field: CollectionField | undefined): string {
   if (Array.isArray(value)) return value.map((part) => formatValue(part, field)).join(', ');
@@ -499,10 +521,12 @@ export function describeFilter(filter: ViewFilter, fields: FilterFields): Filter
   } else if (filter.operator === 'between' && Array.isArray(filter.value)) {
     value = ` ${formatValue(filter.value[0], found?.field)} and ${formatValue(filter.value[1], found?.field)}`;
   } else if (filter.value !== undefined) value = ` ${formatValue(filter.value, found?.field)}`;
+  const path = filter.nodePath.join('/');
+  const missing = fields.missing.find(({ nodePath }) => nodePath.join('/') === path);
   return {
     field: found,
-    scope: found?.scope,
+    scope: found?.scope ?? missing?.scope,
     text: `${label} ${operator}${value}`,
-    stale: condition === undefined,
+    state: condition ? 'editable' : !missing ? 'stale' : missing.failed ? 'failed' : 'loading',
   };
 }

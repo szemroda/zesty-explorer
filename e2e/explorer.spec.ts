@@ -636,7 +636,7 @@ test('warns when the view link may be too long for some tools', async ({ page })
 test('marks a root that reaches the collection limit as partial', async ({ page }) => {
   test.slow();
   await openRoot(page, { partialRoot: true });
-  await expect(page.getByText(/incomplete collection data/i)).toBeVisible();
+  await expect(page.getByText(/loaded only in part because of the item limit/i)).toBeVisible();
   await expect(page.getByText('200,000 items', { exact: true })).toBeVisible();
 });
 

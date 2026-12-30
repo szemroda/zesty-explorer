@@ -1,5 +1,13 @@
-import { Check, ChevronsUpDown, CornerDownLeft, ListFilter, Search, X } from 'lucide-react';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import {
+  Check,
+  ChevronsUpDown,
+  CornerDownLeft,
+  ListFilter,
+  LoaderCircle,
+  Search,
+  X,
+} from 'lucide-react';
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { CollectionNode, ContentItem, ViewFilter } from '../../domain';
 import { isDateOnly } from '../../explorer-core';
 import {
@@ -14,9 +22,11 @@ import {
   type FilterField,
   type FilterFieldGroup,
   type FilterFields,
+  type FilterState,
+  type MissingFields,
 } from '../filter-fields';
 import { useFilterDraft, type DraftValueProps } from '../hooks/useFilterDraft';
-import { cn } from '../lib/utils';
+import { cn, listNames } from '../lib/utils';
 import { Button } from './ui/button';
 import { Checkbox, CheckboxGroup } from './ui/checkbox';
 import { Combobox } from './ui/combobox';
@@ -43,6 +53,8 @@ export interface FilterListContext extends FilterContext {
   readonly filters: readonly ViewFilter[];
   readonly onChange: (filters: readonly ViewFilter[]) => void;
 }
+
+type FilterButtonRef = RefObject<HTMLButtonElement | null>;
 
 interface FilterPopoverProps extends FilterListContext {
   /** The `PopoverTrigger` that opens the editor. */
@@ -76,8 +88,9 @@ function FilterPopover({ trigger, align, filters, onChange, ...editor }: FilterP
 /** Toolbar button that opens an empty filter editor. */
 export function AddFilterButton({
   addLabel,
+  buttonRef,
   ...context
-}: FilterListContext & { addLabel: string }) {
+}: FilterListContext & { addLabel: string; buttonRef: FilterButtonRef }) {
   return (
     <FilterPopover
       {...context}
@@ -85,7 +98,7 @@ export function AddFilterButton({
       trigger={
         <PopoverTrigger
           render={
-            <Button variant="outline" size="sm" aria-label={addLabel}>
+            <Button ref={buttonRef} variant="outline" size="sm" aria-label={addLabel}>
               <ListFilter size={14} /> Filter
             </Button>
           }
@@ -95,19 +108,60 @@ export function AddFilterButton({
   );
 }
 
-/** An active filter as a readable pill: the text edits the filter and × removes it. */
-export function FilterChip({ filter, ...context }: FilterListContext & { filter: ViewFilter }) {
+const chipClassNames: Readonly<Record<FilterState, string>> = {
+  editable:
+    'border-primary/25 bg-primary/8 text-foreground hover:border-primary/45 hover:bg-primary/12',
+  loading: 'border-border bg-surface-control text-muted-foreground',
+  failed: 'border-warning-border bg-warning text-warning-foreground',
+  stale: 'border-destructive/30 bg-destructive/10 text-destructive',
+};
+
+const chipNotes: Readonly<Record<Exclude<FilterState, 'editable'>, string>> = {
+  loading: 'its collection is loading',
+  failed: 'its collection couldn’t load',
+  stale: 'cannot be edited here',
+};
+
+/** Marks the remove button of a chip, so focus can move on to the one beside it. */
+const removeButton = '[data-remove-filter]';
+
+/**
+ * An active filter as a readable pill: the text edits the filter, and ×, Delete, or Backspace
+ * removes it. Focus moves to the next chip, then the previous one, then the Filter button.
+ */
+function FilterChip({
+  filter,
+  filterButton,
+  ...context
+}: FilterListContext & { filter: ViewFilter; filterButton: FilterButtonRef }) {
+  const chip = useRef<HTMLSpanElement>(null);
   const description = describeFilter(filter, context.fields);
+  const { state } = description;
+
+  function remove() {
+    const neighbour =
+      chip.current?.nextElementSibling?.querySelector<HTMLElement>(removeButton) ??
+      chip.current?.previousElementSibling?.querySelector<HTMLElement>(removeButton);
+    (neighbour ?? filterButton.current)?.focus();
+    context.onChange(context.filters.filter(({ id }) => id !== filter.id));
+  }
+
+  function removeOnKey(event: KeyboardEvent) {
+    if ((event.key !== 'Delete' && event.key !== 'Backspace') || event.repeat) return;
+    event.preventDefault();
+    remove();
+  }
+
   const summary = description.scope
     ? `${description.scope}: ${description.text}`
     : description.text;
   return (
     <span
-      className={`inline-flex h-7 max-w-full items-center rounded-full border text-xs font-medium transition-colors ${
-        description.stale
-          ? 'border-destructive/30 bg-destructive/10 text-destructive'
-          : 'border-primary/25 bg-primary/8 text-foreground hover:border-primary/45 hover:bg-primary/12'
-      }`}
+      ref={chip}
+      className={cn(
+        'inline-flex h-7 max-w-full items-center rounded-full border text-xs font-medium transition-colors',
+        chipClassNames[state],
+      )}
     >
       <FilterPopover
         {...context}
@@ -116,14 +170,24 @@ export function FilterChip({ filter, ...context }: FilterListContext & { filter:
         field={description.field}
         trigger={
           <PopoverTrigger
-            disabled={description.stale}
+            disabled={state !== 'editable'}
+            onKeyDown={removeOnKey}
             className="flex min-w-0 cursor-pointer items-center gap-1 rounded-l-full py-1 pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-default"
             aria-label={
-              description.stale ? `${summary} (cannot be edited here)` : `Edit filter ${summary}`
+              state === 'editable' ? `Edit filter ${summary}` : `${summary} (${chipNotes[state]})`
             }
           >
+            {state === 'loading' ? (
+              <LoaderCircle
+                size={12}
+                className="shrink-0 motion-safe:animate-spin"
+                aria-hidden="true"
+              />
+            ) : null}
             {description.scope ? (
-              <span className="text-muted-foreground">{description.scope}:</span>
+              <span className={state === 'editable' ? 'text-muted-foreground' : undefined}>
+                {description.scope}:
+              </span>
             ) : null}
             <span className="truncate">{description.text}</span>
           </PopoverTrigger>
@@ -131,9 +195,11 @@ export function FilterChip({ filter, ...context }: FilterListContext & { filter:
       />
       <button
         type="button"
+        data-remove-filter
         className="mr-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-surface-menu-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45"
         aria-label={`Remove filter ${summary}`}
-        onClick={() => context.onChange(context.filters.filter(({ id }) => id !== filter.id))}
+        onClick={remove}
+        onKeyDown={removeOnKey}
       >
         <X size={12} />
       </button>
@@ -141,15 +207,23 @@ export function FilterChip({ filter, ...context }: FilterListContext & { filter:
   );
 }
 
-interface FilterChipRowProps {
+interface FilterChipRowProps extends FilterListContext {
+  /** Leads the row, e.g. `View filters`. */
   readonly heading: string;
-  readonly onClearAll: () => void;
-  readonly children: ReactNode;
+  /** The table's Filter button, which takes focus once the last chip leaves. */
+  readonly filterButton: FilterButtonRef;
 }
 
-/** The strip under a table toolbar that holds its active filter chips. */
-export function FilterChipRow({ heading, onClearAll, children }: FilterChipRowProps) {
+/** The strip under a table toolbar with a chip for each filter; nothing while there are none. */
+export function FilterChipRow({ heading, filterButton, ...context }: FilterChipRowProps) {
   const headingId = useId();
+  if (context.filters.length === 0) return null;
+
+  function clearAll() {
+    filterButton.current?.focus();
+    context.onChange([]);
+  }
+
   return (
     <div
       className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-subtle/60 px-3.5 py-2"
@@ -162,12 +236,14 @@ export function FilterChipRow({ heading, onClearAll, children }: FilterChipRowPr
       >
         {heading}
       </span>
-      {children}
+      {context.filters.map((filter) => (
+        <FilterChip key={filter.id} {...context} filter={filter} filterButton={filterButton} />
+      ))}
       <Button
         variant="ghost"
         size="sm"
         className="h-7 px-2 text-xs text-muted-foreground"
-        onClick={onClearAll}
+        onClick={clearAll}
       >
         Clear all
       </Button>
@@ -235,7 +311,13 @@ function FilterEditor({
           <strong className="font-semibold">{fieldText(fixedField)}</strong>
         </p>
       ) : (
-        <FieldPicker label={label} groups={fields.groups} field={field} onChoose={chooseField} />
+        <FieldPicker
+          label={label}
+          groups={fields.groups}
+          missing={fields.missing}
+          field={field}
+          onChoose={chooseField}
+        />
       )}
       {field && isSearchField(field.field) ? (
         <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
@@ -312,13 +394,14 @@ function FilterEditor({
 interface FieldPickerProps {
   readonly label: string;
   readonly groups: readonly FilterFieldGroup[];
+  readonly missing: readonly MissingFields[];
   readonly field: FilterField | undefined;
   readonly onChoose: (field: FilterField) => void;
 }
 
 // Searchable field list for a new filter, grouped by collection; it opens as soon as it mounts.
 // Enter on the empty input picks the first field, which nothing highlights until the user types.
-function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
+function FieldPicker({ label, groups, missing, field, onChoose }: FieldPickerProps) {
   const highlighted = useRef<FilterField | undefined>(undefined);
   return (
     <Combobox.Root
@@ -366,13 +449,13 @@ function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
       </Combobox.InputGroup>
       <Combobox.Portal>
         <Combobox.Positioner className="isolate z-50" sideOffset={4}>
-          <Combobox.Popup className="max-h-[min(22rem,var(--available-height))] w-[var(--anchor-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
+          <Combobox.Popup className="flex max-h-[min(22rem,var(--available-height))] w-[var(--anchor-width)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
             <Combobox.Empty>
               <div className="px-3 py-6 text-center text-xs text-muted-foreground">
                 No fields match.
               </div>
             </Combobox.Empty>
-            <Combobox.List className="max-h-[min(22rem,var(--available-height))] overflow-y-auto px-1 pb-1 outline-none">
+            <Combobox.List className="min-h-0 overflow-y-auto px-1 pb-1 outline-none">
               {(group: FilterFieldGroup) => (
                 <Combobox.Group key={group.label} items={group.items} className="pb-1">
                   <Combobox.GroupLabel className="sticky top-0 z-1 bg-popover px-2 pt-2 pb-1 text-[10px] font-bold tracking-[0.06em] text-muted-foreground uppercase">
@@ -408,10 +491,41 @@ function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
                 </Combobox.Group>
               )}
             </Combobox.List>
+            <MissingFieldsNote missing={missing} />
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>
     </Combobox.Root>
+  );
+}
+
+// Names the collections whose fields the list lacks for now.
+function MissingFieldsNote({ missing }: Pick<FieldPickerProps, 'missing'>) {
+  const loading = missing.filter(({ failed }) => !failed);
+  const failed = missing.filter((collection) => collection.failed);
+  if (missing.length === 0) return null;
+  return (
+    <div
+      className="grid gap-1 border-t border-border px-3 py-2 text-xs text-muted-foreground"
+      role="status"
+    >
+      {loading.length > 0 ? (
+        <span className="flex items-center gap-1.5">
+          <LoaderCircle
+            size={12}
+            className="shrink-0 motion-safe:animate-spin"
+            aria-hidden="true"
+          />
+          Loading the fields of {listNames(loading)}…
+        </span>
+      ) : null}
+      {failed.length > 0 ? (
+        <span className="text-warning-foreground">
+          {listNames(failed)} couldn’t load, so {failed.length === 1 ? 'its' : 'their'} fields are
+          missing.
+        </span>
+      ) : null}
+    </div>
   );
 }
 

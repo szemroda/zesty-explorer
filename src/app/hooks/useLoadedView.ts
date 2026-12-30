@@ -61,7 +61,6 @@ export interface LoadedViewQueryResult {
   readonly rootSnapshot: CollectionSnapshot | undefined;
   readonly status: LoadedViewQueryStatus;
   readonly authenticationFailed: boolean;
-  readonly isIncomplete: boolean;
   /** Downloads the view's collections again; earlier views reload when they are next opened. */
   readonly refresh: () => Promise<boolean>;
   /** Loads the related collections that failed; the loaded ones stay as they are. */
@@ -152,14 +151,6 @@ function hasAuthenticationFailure(
   if (rootFailure?.kind === 'authentication') return true;
   return [...(loadedView?.snapshots.snapshots.values() ?? [])].some(
     (state) => state.status === 'failed' && state.error.kind === 'authentication',
-  );
-}
-
-function hasIncompleteCollection(loadedView: LoadedView | undefined): boolean {
-  return [...(loadedView?.snapshots.snapshots.values() ?? [])].some(
-    (state) =>
-      state.status === 'partial' ||
-      (state.status === 'failed' && state.error.kind === 'data-limit'),
   );
 }
 
@@ -400,7 +391,6 @@ export function useLoadedView({
       rootQuery.isFetching ? rootProgress : undefined,
     ),
     authenticationFailed: hasAuthenticationFailure(rootFailure, loadedView),
-    isIncomplete: hasIncompleteCollection(loadedView),
     refresh,
     retryFailed,
     retryRoot,

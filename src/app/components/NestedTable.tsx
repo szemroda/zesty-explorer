@@ -41,11 +41,12 @@ import {
   sortForColumn,
   visibleColumnIds,
 } from '../content-item-presentation';
+import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
 import { ContentColumnsMenu, ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { cn, shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
-import { tableFilterControls } from './FilterControls';
+import { AddFilterButton, FilterChipRow } from './FilterEditor';
 import { PublicationStatusCell } from './PublicationStatusCell';
 import { NestedTableExport } from './TableExport';
 import { TableSkeleton } from './TableSkeleton';
@@ -71,7 +72,7 @@ interface NestedTableProps {
   readonly updateNodeState: (nodeId: CollectionNodeId, state: SharedNodeTableState) => void;
   readonly onPresentationChange: (nodeId: CollectionNodeId, presentation: NodePresentation) => void;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
-  readonly onRetry: () => void;
+  readonly onRetry: () => Promise<void>;
   /** The view's root, which the filter editor names as unaffected by table filters. */
   readonly root: CollectionNode;
   /** Root items that match the view's search and filters, in table order. */
@@ -236,7 +237,7 @@ export function NestedTable(props: NestedTableProps) {
         {...props}
         onRetry={() => {
           frame.current?.focus({ preventScroll: true });
-          onRetry();
+          return onRetry();
         }}
       />
     </div>
@@ -262,6 +263,7 @@ function NestedTableContent(props: NestedTableProps) {
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 25 });
   const [deriveSortedIds] = useState(createSortedIdsMemo);
   const [deriveItems] = useState(createItemsMemo);
+  const filterButton = useRef<HTMLButtonElement>(null);
   const state = loadedView.snapshots.snapshots.get(snapshotQueryKey(node.reference, contentScope));
   const schema = loadedView.schemas.get(node.id);
   const parentSchema = loadedView.schemas.get(parentNode.id);
@@ -392,7 +394,7 @@ function NestedTableContent(props: NestedTableProps) {
           </span>
           {failure ? <ErrorTechnicalDetails error={failure} /> : null}
         </div>
-        <Button variant="outline" onClick={onRetry}>
+        <Button variant="outline" onClick={() => void onRetry()}>
           Retry
         </Button>
       </div>
@@ -408,13 +410,11 @@ function NestedTableContent(props: NestedTableProps) {
     sharedState.filters.length === 0 &&
     sharedState.freeText.trim() === '';
 
-  const filterControls = tableFilterControls({
+  const filterContext = tableFilterContext({
     node,
     root,
     label: `${node.name} table filter`,
-    addLabel: `Add ${node.name} filter`,
     subject: node.name,
-    heading: 'Table filters',
     hint: `Filters ${node.name} rows in every ${node.name} table; all ${root.name} items stay. To keep only ${root.name} items with a matching ${node.name} item, use Filter on the ${root.name} table.`,
     loadedView,
     contentScope,
@@ -471,7 +471,11 @@ function NestedTableContent(props: NestedTableProps) {
           )}
         </div>
         <div className="flex items-center gap-2 max-lg:w-full">
-          {filterControls.toolbarButton}
+          <AddFilterButton
+            {...filterContext}
+            addLabel={`Add ${node.name} filter`}
+            buttonRef={filterButton}
+          />
           <ContentColumnsMenu
             table={table}
             columns={columns}
@@ -491,13 +495,13 @@ function NestedTableContent(props: NestedTableProps) {
           />
         </div>
       </div>
-      {filterControls.chipRow}
+      <FilterChipRow {...filterContext} heading="Table filters" filterButton={filterButton} />
       {state.status === 'partial' ? (
         <p
           className="m-0 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
           role="status"
         >
-          Incomplete related results
+          {node.name} loaded only in part because of the item limit, so items may be missing.
         </p>
       ) : null}
       {relationshipIsStale ? (

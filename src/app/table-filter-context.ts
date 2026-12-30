@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import type {
   CollectionNode,
   CollectionNodeId,
@@ -7,8 +6,8 @@ import type {
   ContentState,
   ItemZuid,
   ViewFilter,
-} from '../../domain';
-import { relatedItemsAlong, type ExplorerGraph } from '../../explorer-core';
+} from '../domain';
+import { relatedItemsAlong, type ExplorerGraph } from '../explorer-core';
 import {
   filterFields,
   isSearchFilter,
@@ -16,9 +15,9 @@ import {
   withPublicationField,
   withSearchField,
   type FilterFields,
-} from '../filter-fields';
-import { loadedSnapshot, type LoadedView } from '../load-view';
-import { AddFilterButton, FilterChip, FilterChipRow, type FilterListContext } from './FilterEditor';
+} from './filter-fields';
+import { loadedSnapshot, type LoadedView } from './load-view';
+import type { FilterListContext } from './components/FilterEditor';
 
 type Schemas = ReadonlyMap<CollectionNodeId, CollectionSchema>;
 
@@ -29,14 +28,14 @@ const fieldsBySchemas = new WeakMap<Schemas, WeakMap<CollectionNode, FieldsBySta
 // Every expanded row renders a table per child node, so each node's fields are built once.
 function cachedFilterFields(
   node: CollectionNode,
-  schemas: Schemas,
+  { schemas, schemaErrors }: LoadedView,
   contentState: ContentState,
 ): FilterFields {
   const byNode = fieldsBySchemas.get(schemas) ?? new WeakMap<CollectionNode, FieldsByState>();
   const cached = byNode.get(node)?.get(contentState);
   if (cached) return cached;
   const fields = withSearchField(
-    withPublicationField(filterFields(node, schemas), node, contentState),
+    withPublicationField(filterFields(node, schemas, schemaErrors), node, contentState),
     node,
   );
   byNode.set(node, new Map([...(byNode.get(node) ?? []), [contentState, fields]]));
@@ -50,12 +49,8 @@ export interface TableFilterOptions {
   readonly root: CollectionNode;
   /** Names the editor for assistive technology, e.g. `View filter`. */
   readonly label: string;
-  /** Accessible name of the toolbar button, e.g. `Add view filter`. */
-  readonly addLabel: string;
   /** The collection node whose rows the filters keep, used in the related-items hint. */
   readonly subject: string;
-  /** Leads the chip row, e.g. `View filters`. */
-  readonly heading: string;
   /** Says at the top of the editor what these filters affect, e.g. in a nested table. */
   readonly hint?: string;
   readonly loadedView: LoadedView;
@@ -70,25 +65,17 @@ export interface TableFilterOptions {
   readonly onChange: (freeText: string, filters: readonly ViewFilter[]) => void;
 }
 
-export interface TableFilterControls {
-  /** Opens an empty filter editor from the table toolbar. */
-  readonly toolbarButton: ReactNode;
-  /** The search and every filter, as chips; null while there are none. */
-  readonly chipRow: ReactNode;
-}
-
-/** The toolbar button and chip row of one table, both editing its search and `filters`. */
-export function tableFilterControls(options: TableFilterOptions): TableFilterControls {
-  const { node, label, subject, hint, loadedView, contentScope, graph, itemIds, filters } = options;
-  const { freeText, onChange } = options;
+/** The search and filters of one table, as its Filter button and chips read and edit them. */
+export function tableFilterContext(options: TableFilterOptions): FilterListContext {
+  const { node, loadedView, contentScope, graph, itemIds, filters, freeText, onChange } = options;
   // The editor and the chips see the search as the first filter; writes split it back out.
   const currentSearch = freeText.trim() ? searchFilter(freeText) : undefined;
-  const context: FilterListContext = {
-    label,
-    subject,
+  return {
+    label: options.label,
+    subject: options.subject,
     root: options.root,
-    hint,
-    fields: cachedFilterFields(node, loadedView.schemas, contentScope.state),
+    hint: options.hint,
+    fields: cachedFilterFields(node, loadedView, contentScope.state),
     itemsFor: (field) => {
       const snapshot = loadedSnapshot(field.node, loadedView, contentScope);
       if (!snapshot) return undefined;
@@ -106,17 +93,5 @@ export function tableFilterControls(options: TableFilterOptions): TableFilterCon
         next.filter((filter) => !isSearchFilter(filter)),
       );
     },
-  };
-
-  return {
-    toolbarButton: <AddFilterButton {...context} addLabel={options.addLabel} />,
-    chipRow:
-      context.filters.length > 0 ? (
-        <FilterChipRow heading={options.heading} onClearAll={() => context.onChange([])}>
-          {context.filters.map((filter) => (
-            <FilterChip key={filter.id} {...context} filter={filter} />
-          ))}
-        </FilterChipRow>
-      ) : null,
   };
 }

@@ -468,7 +468,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     rootSnapshot,
     status: loadStatus,
     authenticationFailed,
-    isIncomplete: viewIsIncomplete,
     refresh: refreshCollections,
     retryFailed,
     retryRoot,
@@ -605,7 +604,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     () => (loadedView ? loadedItemsById(loadedView) : new Map<string, ContentItem>()),
     [loadedView],
   );
-  const descendantResultsPending = loadStatus.kind === 'loading-related-data';
   const loadRelationshipSchema = useMemo(
     () => schemaLoader(api, activeToken, relationshipSchemaSemaphore),
     [activeToken, api, relationshipSchemaSemaphore],
@@ -1521,25 +1519,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               className="transition-opacity delay-150 duration-150 inert:opacity-60"
               inert={replacingView}
             >
-              {descendantResultsPending ? (
-                <p
-                  className="border-amber-500/40 bg-amber-500/10 mb-4 rounded-md border px-3 py-2 text-sm"
-                  role="status"
-                >
-                  Related data is loading. Descendant-dependent results will appear when it is
-                  ready.
-                </p>
-              ) : null}
               <PublicationNotice publications={viewPublications} />
-              {viewIsIncomplete ? (
-                <p
-                  className="border-amber-500/40 bg-amber-500/10 mb-4 rounded-md border px-3 py-2 text-sm"
-                  role="status"
-                >
-                  This view contains incomplete collection data. Related results and filters may be
-                  incomplete.
-                </p>
-              ) : null}
               {/* Stays mounted while related data loads, so search, sort, and pages are kept. */}
               <PublicationStatusProvider
                 api={api}
@@ -1556,7 +1536,13 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   treeRoot={treeRoot}
                   loadedView={shownView.loadedView}
                   contentScope={shownView.contentScope}
-                  resultsPending={descendantResultsPending || viewPublications.kind === 'loading'}
+                  waitingFor={
+                    loadStatus.kind === 'loading-related-data'
+                      ? 'related collections'
+                      : viewPublications.kind === 'loading'
+                        ? 'publication status'
+                        : undefined
+                  }
                   publishedVersion={
                     viewPublications.kind === 'ready'
                       ? viewPublications.publishedVersion
@@ -1565,7 +1551,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   viewFilters={viewFilters}
                   onViewFiltersChange={setViewFilters}
                   onOpenDetails={openDetails}
-                  onRetry={() => void retryFailed()}
+                  onRetry={retryFailed}
                   onPresentationChange={changePresentation}
                   pageHeader={pageHeader}
                   headingRef={focusOpenedView}
@@ -1712,7 +1698,7 @@ function PublicationNotice({ publications }: { readonly publications: ViewPublic
   if (!text) return null;
   return (
     <p
-      className="border-amber-500/40 bg-amber-500/10 mb-4 rounded-md border px-3 py-2 text-sm"
+      className="mb-4 rounded-md border border-warning-border bg-warning px-3 py-2 text-sm text-warning-foreground"
       role="status"
     >
       {text}
@@ -1721,9 +1707,6 @@ function PublicationNotice({ publications }: { readonly publications: ViewPublic
 }
 
 function publicationNoticeText(publications: ViewPublications): string | undefined {
-  if (publications.kind === 'loading') {
-    return 'Publication status is loading. Results filtered by it will appear when it is ready.';
-  }
   if (publications.kind === 'failed') {
     return `Publication status could not load: ${publications.message} Filters on it match no items until Refresh loads it.`;
   }

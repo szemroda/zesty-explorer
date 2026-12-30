@@ -286,6 +286,28 @@ export function loadedSnapshot(
     : undefined;
 }
 
+/** The nodes among some whose items are not all there, by what became of their load. */
+export interface NodesByLoadState {
+  readonly loading: readonly CollectionNode[];
+  readonly failed: readonly CollectionNode[];
+  /** Loaded up to an item limit. */
+  readonly partial: readonly CollectionNode[];
+}
+
+export function nodesByLoadState(
+  nodes: readonly CollectionNode[],
+  loaded: LoadedView,
+  scope: ContentScope,
+): NodesByLoadState {
+  const statusOf = (node: CollectionNode) =>
+    loaded.snapshots.snapshots.get(snapshotQueryKey(node.reference, scope))?.status;
+  return {
+    loading: nodes.filter((node) => statusOf(node) === undefined),
+    failed: nodes.filter((node) => statusOf(node) === 'failed'),
+    partial: nodes.filter((node) => statusOf(node) === 'partial'),
+  };
+}
+
 export function buildLoadedViewGraph(
   root: CollectionNode,
   loaded: LoadedView,

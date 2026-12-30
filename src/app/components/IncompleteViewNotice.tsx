@@ -1,0 +1,88 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import type { CollectionNode, ContentScope } from '../../domain';
+import { flattenCollectionNodes, nodesByLoadState, type LoadedView } from '../load-view';
+import { listNames } from '../lib/utils';
+import { Button } from './ui/button';
+
+interface IncompleteViewNoticeProps {
+  readonly root: CollectionNode;
+  readonly loadedView: LoadedView;
+  readonly contentScope: ContentScope;
+  readonly onRetry: () => Promise<void>;
+  /** Takes the focus Retry held once everything has loaded and the notice goes. */
+  readonly finalFocus: RefObject<HTMLElement | null>;
+}
+
+/** Names the view's collections that failed to load or loaded only in part; nothing while all is well. */
+export function IncompleteViewNotice({
+  root,
+  loadedView,
+  contentScope,
+  ...retry
+}: IncompleteViewNoticeProps) {
+  const { failed, partial } = nodesByLoadState(
+    flattenCollectionNodes(root),
+    loadedView,
+    contentScope,
+  );
+  if (failed.length === 0 && partial.length === 0) return null;
+  return (
+    <div
+      className="flex items-center justify-between gap-4 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
+      role="status"
+    >
+      <div className="grid gap-1">
+        {failed.length > 0 ? (
+          <p className="m-0">
+            <strong>{listNames(failed)} couldn’t load.</strong> Filters, search, and names that need{' '}
+            {failed.length === 1 ? 'it' : 'them'} are incomplete.
+          </p>
+        ) : null}
+        {partial.length > 0 ? (
+          <p className="m-0">
+            <strong>{listNames(partial)} loaded only in part</strong> because of the item limit.
+            Results may be incomplete.
+          </p>
+        ) : null}
+      </div>
+      {failed.length > 0 ? <RetryButton {...retry} /> : null}
+    </div>
+  );
+}
+
+function RetryButton({
+  onRetry,
+  finalFocus,
+}: Pick<IncompleteViewNoticeProps, 'onRetry' | 'finalFocus'>) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  // Runs while the leaving button still has focus.
+  useLayoutEffect(() => {
+    const element = button.current;
+    const next = finalFocus.current;
+    return () => {
+      if (element && document.activeElement === element) next?.focus();
+    };
+  }, [finalFocus]);
+
+  async function retry() {
+    if (retrying) return;
+    setRetrying(true);
+    await onRetry();
+    setRetrying(false);
+  }
+
+  return (
+    <Button
+      ref={button}
+      variant="outline"
+      size="sm"
+      className="h-7 shrink-0"
+      aria-disabled={retrying}
+      onClick={() => void retry()}
+    >
+      {retrying ? 'Retrying…' : 'Retry'}
+    </Button>
+  );
+}

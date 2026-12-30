@@ -7,7 +7,6 @@ import {
   type ContentItemColumn,
   type ContentValueColumn,
 } from './content-item-presentation';
-import { snapshotQueryKey } from '../zesty-api';
 import { loadedItemsById, loadedSnapshot, namedSortValue, type LoadedView } from './load-view';
 import { richTextLines } from './rich-text';
 
@@ -99,18 +98,6 @@ export function exportHeaders({ columns, parentNode, related = [] }: ExportReque
     used.add(header);
     return header;
   });
-}
-
-/** The nodes among `nodes` whose items did not all load, so a file of them can miss items. */
-export function incompleteNodes(
-  view: ExportView,
-  nodes: readonly CollectionNode[],
-): readonly CollectionNode[] {
-  return nodes.filter(
-    (node) =>
-      view.loadedView.snapshots.snapshots.get(snapshotQueryKey(node.reference, view.scope))
-        ?.status !== 'complete',
-  );
 }
 
 function exportCell(

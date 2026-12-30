@@ -997,11 +997,8 @@ describe('shared views', () => {
     await searchFor('First');
 
     expect(
-      await screen.findByText(
-        'Related data is loading. Descendant-dependent results will appear when it is ready.',
-      ),
-    ).toHaveAttribute('role', 'status');
-    expect(screen.getByRole('status', { name: 'Loading related results' })).toBeInTheDocument();
+      await screen.findByRole('status', { name: 'Loading related collections' }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('grid')).not.toBeInTheDocument();
     const chip = screen.getByRole('button', { name: 'Edit filter Any field contains “First”' });
     await waitFor(() => expect(linkedView()?.root.presentation.freeText).toBe('First'));
