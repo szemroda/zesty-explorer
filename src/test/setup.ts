@@ -6,6 +6,7 @@ import { afterEach } from 'vitest';
 window.scrollTo = () => undefined;
 window.scrollBy = () => undefined;
 Element.prototype.scrollBy = () => undefined;
+Element.prototype.scrollIntoView = () => undefined;
 
 // Vitest globals are off, so Testing Library cannot register its own cleanup.
 afterEach(cleanup);

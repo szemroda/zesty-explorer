@@ -179,6 +179,16 @@ describe('ItemDetails', () => {
     expect(within(versions).getByRole('radio', { name: /Version 2/ })).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     expect(screen.getByRole('heading', { name: 'Version 3' })).toBeInTheDocument();
+
+    const search = screen.getByRole('searchbox', { name: 'Search saved versions' });
+    search.focus();
+    fireEvent.change(search, { target: { value: 'v2' } });
+    expect(screen.getByText('1 of 3')).toBeInTheDocument();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByRole('heading', { name: 'Version 2' })).toBeInTheDocument();
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(within(versions).getByRole('radio', { name: /Version 2/ })).toHaveFocus();
   });
 
   it('compares two saved versions as changed fields and a raw JSON diff', async () => {

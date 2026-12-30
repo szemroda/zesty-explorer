@@ -1,6 +1,6 @@
 // The saved versions list and version pickers shared by item history and code history.
 import { Check, Clock3, History, LoaderCircle, Search } from 'lucide-react';
-import { useId, useRef, type ReactNode, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import type { ExplorerError } from '../../domain';
 import { describeExplorerError } from '../error-message';
 import type { VersionNumberPair, VersionPair } from '../item-version-comparison';
@@ -374,6 +374,7 @@ export function ModeToggle({
 export function SavedVersionsSidebar({
   isLoading,
   total,
+  found,
   search,
   onSearchChange,
   searchRef,
@@ -382,6 +383,8 @@ export function SavedVersionsSidebar({
   readonly isLoading: boolean;
   /** Undefined when the versions could not load, so no count is claimed. */
   readonly total: number | undefined;
+  /** How many versions the search finds. */
+  readonly found: number;
   /** Undefined hides the search, e.g. while the column holds the compared versions. */
   readonly search: string | undefined;
   readonly onSearchChange: (search: string) => void;
@@ -389,6 +392,14 @@ export function SavedVersionsSidebar({
   readonly searchRef?: Ref<HTMLInputElement>;
   readonly children: ReactNode;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const firstVersion = () => list.current?.querySelector<HTMLElement>('[data-version]');
+  // A search shows its first results; otherwise the version on the right is in sight.
+  useLayoutEffect(() => {
+    if (isLoading || !list.current) return;
+    if (search) list.current.scrollTop = 0;
+    else list.current.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [isLoading, search]);
   return (
     <aside
       className="flex min-h-0 flex-col border-r border-border bg-background/70"
@@ -400,8 +411,10 @@ export function SavedVersionsSidebar({
           <span className="flex items-center gap-2 text-xs font-bold tracking-wide uppercase">
             <History className="text-primary" size={14} aria-hidden="true" /> Saved versions
           </span>
-          <span className="text-xs text-muted-foreground">
-            {isLoading ? '…' : (total ?? '—')} total
+          <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+            {search && !isLoading && total !== undefined
+              ? `${found} of ${total}`
+              : `${isLoading ? '…' : (total ?? '—')} total`}
           </span>
         </div>
         {search === undefined ? null : (
@@ -420,6 +433,12 @@ export function SavedVersionsSidebar({
               value={search}
               onChange={(event) => onSearchChange(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  firstVersion()?.focus();
+                }
+                if (event.key === 'Enter') firstVersion()?.click();
                 // Escape clears a search first; only an empty search lets it close the dialog.
                 if (event.key !== 'Escape' || search === '') return;
                 event.preventDefault();
@@ -430,7 +449,7 @@ export function SavedVersionsSidebar({
           </label>
         )}
       </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+      <div ref={list} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {isLoading ? (
           <p
             className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"

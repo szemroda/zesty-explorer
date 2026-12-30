@@ -19,11 +19,7 @@ import {
   type SideBySideRow,
   type VersionNumberPair,
 } from '../item-version-comparison';
-import {
-  authorLabel,
-  matchesVersionPreviewOption,
-  savedDescription,
-} from '../item-version-preview';
+import { authorLabel, savedDescription, searchVersionOptions } from '../item-version-preview';
 import { cn } from '../lib/utils';
 import { IndentGuides, LineTokens, type SourcePresentation } from './CodeSourceView';
 import { CopyButton } from './CopyButton';
@@ -104,10 +100,7 @@ export function CodeFileHistory({
   }, [authenticationFailed, onAuthenticationFailure]);
 
   const { options } = history;
-  const visibleOptions = useMemo(
-    () => options.filter((option) => matchesVersionPreviewOption(option, search)),
-    [options, search],
-  );
+  const visibleOptions = useMemo(() => searchVersionOptions(options, search), [options, search]);
   const selected = options.find((option) => option.number === selectedNumber) ?? options[0];
   const historyLoaded = !history.versions.isLoading && !history.versions.error;
   const pair = useMemo(
@@ -210,7 +203,8 @@ export function CodeFileHistory({
         <div className="grid min-h-0 grid-cols-[285px_minmax(0,1fr)]">
           <SavedVersionsSidebar
             isLoading={history.versions.isLoading}
-            total={history.total}
+            total={search ? options.length : history.total}
+            found={visibleOptions.length}
             search={mode === 'view' ? search : undefined}
             onSearchChange={setSearch}
             searchRef={searchInput}

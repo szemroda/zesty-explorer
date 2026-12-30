@@ -20,12 +20,11 @@ export function usePickerList(
   activeId: string | undefined,
   contents: string,
 ): PickerList {
-  // jsdom has no scrollIntoView.
   useEffect(() => {
-    activeOption(scroller)?.scrollIntoView?.({ block: 'nearest' });
+    activeOption(scroller)?.scrollIntoView({ block: 'nearest' });
   }, [scroller, activeId]);
   useEffect(() => {
-    activeOption(scroller)?.scrollIntoView?.({ block: 'center' });
+    activeOption(scroller)?.scrollIntoView({ block: 'center' });
   }, [scroller, contents]);
 
   return {

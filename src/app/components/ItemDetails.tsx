@@ -18,8 +18,8 @@ import {
 import {
   authorLabel,
   formattedDate,
-  matchesVersionPreviewOption,
   savedDescription,
+  searchVersionOptions,
 } from '../item-version-preview';
 import { CopyButton } from './CopyButton';
 import { FieldName, ShownFieldValue } from './ItemField';
@@ -180,10 +180,7 @@ function ItemDetailsPanel({
     if (authenticationFailed) onAuthenticationFailure();
   }, [authenticationFailed, onAuthenticationFailure]);
   const visibleOptions = useMemo(
-    () =>
-      preview.history.isLoading
-        ? []
-        : preview.options.filter((option) => matchesVersionPreviewOption(option, search)),
+    () => (preview.history.isLoading ? [] : searchVersionOptions(preview.options, search)),
     [preview.history.isLoading, preview.options, search],
   );
   const selected = preview.selectedOption;
@@ -270,6 +267,7 @@ function ItemDetailsPanel({
             isLoading={preview.history.isLoading}
             total={preview.history.error ? undefined : preview.options.length}
             searchRef={searchInput}
+            found={visibleOptions.length}
             search={mode === 'view' ? search : undefined}
             onSearchChange={setSearch}
           >
