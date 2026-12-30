@@ -11,7 +11,16 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { toast } from 'sonner';
 import { instanceReferenceFor, parseInstanceReference } from '../collection-reference';
 import type {
@@ -260,6 +269,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   const [tokenChange, setTokenChange] = useState<TokenChange>();
   const sessionTokens = useSessionTokens(tokenStore);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initial.state?.tab ?? 'explorer');
+  // How far down the window each tab was scrolled when the user left it.
+  const tabScroll = useRef(new Map<WorkspaceTab, number>());
   // The Code and Import check tabs load only once opened, then keep their state while hidden.
   const [codeOpened, setCodeOpened] = useState(initial.state?.tab === 'code');
   const [importOpened, setImportOpened] = useState(initial.state?.tab === 'import');
@@ -285,6 +296,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     initialView?.root.reference,
   );
   const [treeRoot, setTreeRoot] = useState<CollectionNode | undefined>(initialView?.root);
+  // The view's height while other content of the same root loads, so the page keeps its scroll.
+  const [reservedHeight, setReservedHeight] = useState<number>();
+  const viewContent = useRef<HTMLElement>(null);
   const [contentState, setContentState] = useState<ContentState>(
     initialView?.contentState ?? 'latest',
   );
@@ -870,6 +884,18 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     );
   }
 
+  /** Before other content of the open root loads. */
+  function keepHeightWhileLoading() {
+    setReservedHeight(viewContent.current?.offsetHeight);
+  }
+
+  /** Another root starts from its top. */
+  function forgetPlace() {
+    tabScroll.current.delete('explorer');
+    setReservedHeight(undefined);
+    if (visibleTab === 'explorer') window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
   // Keeps the current tree when the selected root is the one already open. `addRelated` fills a
   // root-only tree with related collections once every catalog schema has loaded.
   function openRoot({ label, reference: selectedReference }: RootChoice, addRelated = false) {
@@ -877,6 +903,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       treeRoot && sameCollection(treeRoot.reference, selectedReference)
         ? treeRoot
         : createRootNode(selectedReference, label);
+    if (next !== treeRoot) forgetPlace();
     setReference(selectedReference);
     setTreeRoot(next);
     relatedBuild.start(addRelated ? next : undefined);
@@ -942,6 +969,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   // Clears both tabs and returns to the instance picker, keeping the token.
   function clearView() {
     code.reset();
+    tabScroll.current.clear();
     setActiveTab('explorer');
     setTreeRoot(undefined);
     setReference(undefined);
@@ -973,6 +1001,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   }
 
   function changeTab(tab: WorkspaceTab) {
+    tabScroll.current.set(visibleTab, window.scrollY);
     setActiveTab(tab);
     if (tab === 'code') setCodeOpened(true);
     if (tab === 'import') setImportOpened(true);
@@ -1093,6 +1122,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   // The token form has the page to itself, also when a view waits behind it.
   const showTree = treeRoot !== undefined && screen !== 'credentials';
   const visibleTab: WorkspaceTab = showTabs ? activeTab : 'explorer';
+  useLayoutEffect(() => {
+    window.scrollTo({ top: tabScroll.current.get(visibleTab) ?? 0, behavior: 'instant' });
+  }, [visibleTab]);
 
   // Removes the node straight away; the toast offers to restore the previous tree.
   function removeNode(nodeId: CollectionNodeId) {
@@ -1256,7 +1288,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 aria-label="Content state"
                 value={[contentState]}
                 onValueChange={([next]) => {
-                  if (next) setContentState(next);
+                  if (!next) return;
+                  keepHeightWhileLoading();
+                  setContentState(next);
                 }}
               >
                 <ToggleGroupItem value="latest">Latest</ToggleGroupItem>
@@ -1266,13 +1300,14 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 <LanguagePicker
                   languages={languages}
                   value={contentScope.language}
-                  onChange={(language) =>
+                  onChange={(language) => {
+                    keepHeightWhileLoading();
                     setLanguageChoice(
                       language.isDefault
                         ? undefined
                         : { instance: instanceKey(treeRoot.reference), code: language.code },
-                    )
-                  }
+                    );
+                  }}
                 />
               ) : null}
               <RefreshButton
@@ -1352,7 +1387,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           </aside>
         ) : null}
 
-        <section className="min-w-0 p-4 lg:p-6">
+        <section
+          ref={viewContent}
+          className="min-w-0 p-4 lg:p-6"
+          style={{ minHeight: loadStatus.kind === 'loading-root' ? reservedHeight : undefined }}
+        >
           {encodedView && encodedView.length > 8_000 ? (
             <p
               className="border-border bg-muted mb-4 rounded-md border px-3 py-2 text-sm"
