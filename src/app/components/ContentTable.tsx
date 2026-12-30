@@ -21,6 +21,7 @@ import {
   actionsColumnId,
   hasPagination,
   paginationHeight,
+  stickyColumnCount,
   type ContentTableInstance,
 } from '../content-table-model';
 import { ScrollDockContext } from '../scroll-dock';
@@ -63,16 +64,16 @@ type ContentTableRowModel = ReturnType<ContentTableInstance['getRowModel']>['row
 
 /**
  * Sticky placement of the cell at `index` among a row's visible cells. The row actions and pinned
- * columns come first; their left offsets live in `--pinned-start-<index>` on the table, so they
+ * columns come first, and the leading `stickyCount` of them stick; their left offsets live in `--pinned-start-<index>` on the table, so they
  * stay right even when a memoized row skips rendering. The last of them casts the scroll edge.
  */
 function pinnedCellPlacement(
   index: number,
-  pinnedCount: number,
+  stickyCount: number,
 ): { readonly className: string; readonly style?: CSSProperties } {
-  if (index >= pinnedCount) return { className: '' };
+  if (index >= stickyCount) return { className: '' };
   return {
-    className: index === pinnedCount - 1 ? 'sticky sticky-edge' : 'sticky',
+    className: index === stickyCount - 1 ? 'sticky sticky-edge' : 'sticky',
     style: { left: `var(--pinned-start-${index})` },
   };
 }
@@ -108,8 +109,8 @@ interface ContentTableBodyRowProps {
   readonly canExpand: boolean;
   readonly expanded: boolean;
   readonly visibleColumnCount: number;
-  /** How many leading cells stay in place: the row actions and every pinned column. */
-  readonly pinnedCount: number;
+  /** How many leading cells stay in place, from `stickyColumnCount`. */
+  readonly stickyCount: number;
   readonly toggleExpanded: (itemId: ContentItem['id'], collapsing: HTMLElement | null) => void;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
   readonly renderExpandedRow: (item: ContentItem) => ReactNode;
@@ -122,7 +123,7 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
   canExpand,
   expanded,
   visibleColumnCount,
-  pinnedCount,
+  stickyCount,
   toggleExpanded,
   onOpenDetails,
   renderExpandedRow,
@@ -135,7 +136,7 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
         className={`group hover:bg-transparent ${expanded ? 'sticky-to-window sticky z-8' : ''}`}
       >
         {row.getVisibleCells().map((cell, index) => {
-          const placement = pinnedCellPlacement(index, pinnedCount);
+          const placement = pinnedCellPlacement(index, stickyCount);
           return (
             <TableCell
               key={cell.id}
@@ -143,7 +144,7 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
                 'h-10 max-w-[520px] border-b border-divider-subtle px-3 py-1 align-middle whitespace-nowrap group-hover:bg-surface-hover',
                 cell.column.columnDef.meta?.lead ? 'font-medium' : 'text-foreground/80',
                 cell.column.columnDef.meta?.numeric && 'text-right tabular-nums',
-                index < pinnedCount && 'z-3 bg-panel',
+                index < stickyCount && 'z-3 bg-panel',
                 expanded && 'bg-surface-header',
                 cell.column.id === actionsColumnId && 'px-2',
                 placement.className,
@@ -220,6 +221,8 @@ export function ContentTableGrid({
     },
     [keepRow],
   );
+  // Unknown until the first layout, when every pinned column sticks.
+  const [scrollerWidth, setScrollerWidth] = useState<number>();
   // Stable, so the scroller registers once rather than on every render.
   const scrollerRef = useCallback(
     (element: HTMLDivElement | null) => {
@@ -227,9 +230,13 @@ export function ContentTableGrid({
       const frame = element?.parentElement;
       if (!element || !frame) return;
       const updateEdges = edgeStateUpdater(element, frame);
-      updateEdges();
+      const resized = () => {
+        updateEdges();
+        setScrollerWidth(element.clientWidth || undefined);
+      };
+      resized();
       element.addEventListener('scroll', updateEdges, { passive: true });
-      const unregister = dock.register(element, label, updateEdges);
+      const unregister = dock.register(element, label, resized);
       return () => {
         element.removeEventListener('scroll', updateEdges);
         unregister();
@@ -238,11 +245,14 @@ export function ContentTableGrid({
     [dock, label],
   );
   // Pinning moves the actions and pinned columns ahead of the rest, as headers and cells render.
-  const stickyColumns = table.getStartVisibleLeafColumns();
-  const visibleColumns = [...stickyColumns, ...table.getCenterVisibleLeafColumns()];
+  const pinnedColumns = table.getStartVisibleLeafColumns();
+  const visibleColumns = [...pinnedColumns, ...table.getCenterVisibleLeafColumns()];
   const visibleColumnCount = visibleColumns.length;
+  const pinnedWidths = pinnedColumns.map((column) => column.getSize());
+  const stickyCount = stickyColumnCount(pinnedWidths, scrollerWidth);
+  const stickyWidth = pinnedWidths.slice(0, stickyCount).reduce((sum, width) => sum + width, 0);
   const pinnedOffsets = Object.fromEntries(
-    stickyColumns.map((column, index) => [
+    pinnedColumns.map((column, index) => [
       `--pinned-start-${index}`,
       `${column.getStart('start')}px`,
     ]),
@@ -255,7 +265,7 @@ export function ContentTableGrid({
           ref={scrollerRef}
           className="@container w-full min-w-0 overflow-x-auto has-[>table:focus-visible]:outline-2 has-[>table:focus-visible]:-outline-offset-2 has-[>table:focus-visible]:outline-ring/60"
           // Keeps a focused cell or header from scrolling into view underneath the sticky columns.
-          style={{ scrollPaddingInlineStart: table.getStartTotalSize() }}
+          style={{ scrollPaddingInlineStart: stickyWidth }}
         >
           <Table
             aria-label={label}
@@ -283,13 +293,13 @@ export function ContentTableGrid({
               {table.getHeaderGroups().map((group) => (
                 <TableRow className="hover:bg-transparent" key={group.id}>
                   {group.headers.map((header, index) => {
-                    const placement = pinnedCellPlacement(index, stickyColumns.length);
+                    const placement = pinnedCellPlacement(index, stickyCount);
                     return (
                       <TableHead
                         key={header.id}
                         aria-sort={ariaSort(header.column.getIsSorted())}
                         className={`group/head h-9 max-w-[520px] border-b border-divider-subtle bg-surface-header px-3 py-2 text-left align-middle text-[11px] font-bold tracking-[0.045em] whitespace-nowrap text-foreground/75 uppercase ${
-                          index < stickyColumns.length ? `z-4 ${placement.className}` : 'relative'
+                          index < stickyCount ? `z-4 ${placement.className}` : 'relative'
                         }`}
                         style={placement.style}
                       >
@@ -310,6 +320,12 @@ export function ContentTableGrid({
                                 ),
                               hide: () => header.column.toggleVisibility(false),
                               pinned: header.column.getIsPinned() === 'start',
+                              hasRoomToStick: header.column.getIsPinned()
+                                ? index < stickyCount
+                                : stickyColumnCount(
+                                    [...pinnedWidths, header.column.getSize()],
+                                    scrollerWidth,
+                                  ) > pinnedWidths.length,
                               setPinned: (pinned) => header.column.pin(pinned ? 'start' : false),
                             }}
                           />
@@ -347,7 +363,7 @@ export function ContentTableGrid({
                   canExpand={canExpand}
                   expanded={expanded.has(row.original.id)}
                   visibleColumnCount={visibleColumnCount}
-                  pinnedCount={stickyColumns.length}
+                  stickyCount={stickyCount}
                   toggleExpanded={toggleExpanded}
                   onOpenDetails={onOpenDetails}
                   renderExpandedRow={renderExpandedRow}

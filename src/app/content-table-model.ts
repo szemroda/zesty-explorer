@@ -98,6 +98,26 @@ export function contentActionColumnWidth(canExpand: boolean, hasManagerLink: boo
   return 44 + 32 * (Number(canExpand) + Number(hasManagerLink));
 }
 
+/** Width that pinned columns always leave for the ones scrolling past them. */
+const scrollingRoom = 240;
+
+/**
+ * How many of a table's leading columns, `widths` wide, stay in place while it scrolls sideways:
+ * the row actions, then as many pinned columns as leave room in `scrollerWidth` for the rest.
+ */
+export function stickyColumnCount(
+  widths: readonly number[],
+  scrollerWidth: number | undefined,
+): number {
+  if (scrollerWidth === undefined) return widths.length;
+  let end = 0;
+  const overflowing = widths.findIndex((width, index) => {
+    end += width;
+    return index > 0 && end + scrollingRoom > scrollerWidth;
+  });
+  return overflowing === -1 ? widths.length : overflowing;
+}
+
 interface UseContentTableOptions {
   readonly data: readonly ContentItem[];
   readonly columns: ReturnType<typeof createContentTableColumns>;

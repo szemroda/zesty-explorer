@@ -13,8 +13,10 @@ export interface ColumnHeader {
   readonly sorted: false | 'asc' | 'desc';
   readonly sort: (direction: 'asc' | 'desc') => void;
   readonly hide: () => void;
-  /** Pinned columns stay at the table's start while it scrolls sideways. */
+  /** Pinned columns lead the table and, where there is room, stay in place as it scrolls sideways. */
   readonly pinned: boolean;
+  /** Whether the table is wide enough for the column to stay in place, or to do so once pinned. */
+  readonly hasRoomToStick: boolean;
   readonly setPinned: (pinned: boolean) => void;
 }
 
@@ -49,7 +51,13 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
       >
         <span className="truncate">{header.label}</span>
         {header.pinned ? (
-          <Pin size={11} className="shrink-0 opacity-60" aria-label="pinned" />
+          <Pin
+            size={11}
+            className={cn('shrink-0', header.hasRoomToStick ? 'opacity-60' : 'opacity-30')}
+            aria-label={
+              header.hasRoomToStick ? 'pinned' : 'pinned, scrolling until there is more room'
+            }
+          />
         ) : null}
         {header.sorted === 'asc' ? (
           <ArrowUp size={12} className="shrink-0" aria-label="sorted ascending" />
@@ -102,6 +110,14 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
         ) : null}
         <MenuButton
           icon={header.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+          disabled={!header.pinned && !header.hasRoomToStick}
+          note={
+            header.hasRoomToStick
+              ? undefined
+              : header.pinned
+                ? 'Scrolls until there is more room'
+                : 'Not enough room'
+          }
           onClick={() => {
             setOpen(false);
             header.setPinned(!header.pinned);
@@ -125,20 +141,27 @@ interface MenuButtonProps {
   readonly icon: ReactNode;
   /** Marks the current choice of a group, e.g. the current sort; omit for plain actions. */
   readonly checked?: boolean;
+  readonly disabled?: boolean;
+  /** A second line saying why the action is unavailable or has no effect yet. */
+  readonly note?: string | undefined;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }
 
-function MenuButton({ icon, checked, onClick, children }: MenuButtonProps) {
+function MenuButton({ icon, checked, disabled, note, onClick, children }: MenuButtonProps) {
   return (
     <button
       type="button"
       aria-pressed={checked}
-      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-foreground outline-none hover:bg-surface-menu-hover focus-visible:bg-surface-menu-hover focus-visible:ring-2 focus-visible:ring-ring/45 [&_svg]:shrink-0 [&>svg:first-child]:text-muted-foreground"
+      disabled={disabled}
+      className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 disabled:pointer-events-none text-left text-sm text-foreground outline-none hover:bg-surface-menu-hover focus-visible:bg-surface-menu-hover focus-visible:ring-2 focus-visible:ring-ring/45 [&_svg]:shrink-0 [&>svg:first-child]:text-muted-foreground"
       onClick={onClick}
     >
       {icon}
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span className="min-w-0 flex-1">
+        <span className={cn('block truncate', disabled && 'opacity-50')}>{children}</span>
+        {note ? <span className="block text-xs text-muted-foreground">{note}</span> : null}
+      </span>
       {checked ? <Check size={14} className="text-primary" aria-hidden="true" /> : null}
     </button>
   );
