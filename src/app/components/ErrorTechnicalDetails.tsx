@@ -1,7 +1,6 @@
-import { ChevronDown, Copy } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import type { ExplorerError, ExplorerRequestOperation } from '../../domain';
-import { copyText } from '../copy-text';
-import { Button } from './ui/button';
+import { CopyButton } from './CopyButton';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
 
 const operationLabels: Readonly<Record<ExplorerRequestOperation, string>> = {
@@ -63,16 +62,14 @@ export function ErrorTechnicalDetails({ error }: ErrorTechnicalDetailsProps) {
         >
           {details}
         </pre>
-        <Button
+        <CopyButton
           className="justify-self-start"
           variant="outline"
           size="sm"
-          type="button"
-          onClick={() => void copyText(details, 'Technical details copied')}
-        >
-          <Copy aria-hidden="true" size={14} />
-          Copy technical details
-        </Button>
+          text={details}
+          name="Technical details"
+          label="Copy technical details"
+        />
       </CollapsibleContent>
     </Collapsible>
   );

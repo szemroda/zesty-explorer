@@ -867,7 +867,7 @@ describe('opening a collection', () => {
     expect(screen.queryByText('Loading collection items')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Technical details' }));
     fireEvent.click(screen.getByRole('button', { name: 'Copy technical details' }));
-    expect(await screen.findByText('Technical details copied')).toBeVisible();
+    expect(await screen.findByText('Technical details copied')).toHaveAttribute('role', 'status');
     const expectedDetails = [
       'Error kind: decoding',
       'Operation: Loading collection items',

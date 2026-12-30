@@ -26,6 +26,7 @@ import {
 } from '../item-version-preview';
 import { cn } from '../lib/utils';
 import { IndentGuides, LineTokens, type SourcePresentation } from './CodeSourceView';
+import { CopyButton } from './CopyButton';
 import { SideBySideComparison } from './ItemVersionComparison';
 import {
   HistoryPaneHeader,
@@ -162,6 +163,7 @@ export function CodeFileHistory({
       <DialogContent
         className="grid h-[min(820px,calc(100vh-32px))] w-[min(1120px,calc(100vw-32px))] grid-rows-[65px_minmax(0,1fr)] gap-0 overflow-hidden p-0"
         aria-labelledby="code-history-title"
+        data-over-notices
         initialFocus={searchInput}
         showCloseButton={false}
       >
@@ -174,7 +176,17 @@ export function CodeFileHistory({
             <DialogTitle id="code-history-title" className="truncate font-mono text-base">
               {file.fileName}
             </DialogTitle>
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">{file.id}</span>
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+              <span className="font-mono text-xs">{file.id}</span>
+              <CopyButton
+                iconOnly
+                variant="ghost"
+                size="icon-xs"
+                text={file.id}
+                name="File ZUID"
+                label="Copy file ZUID"
+              />
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <a

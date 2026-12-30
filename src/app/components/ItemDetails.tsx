@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, X } from 'lucide-react';
+import { ExternalLink, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import type { CollectionSchema, ContentItem, ContentItemReference } from '../../domain';
 import type { ItemVersionApi } from '../../zesty-api';
@@ -8,7 +8,6 @@ import {
   managerItemUrl,
   type ItemFieldPresentation,
 } from '../content-item-presentation';
-import { copyText } from '../copy-text';
 import { useItemVersionPreview } from '../hooks/useItemVersionPreview';
 import {
   compareContentItems,
@@ -22,6 +21,7 @@ import {
   matchesVersionPreviewOption,
   savedDescription,
 } from '../item-version-preview';
+import { CopyButton } from './CopyButton';
 import { FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
@@ -66,21 +66,11 @@ function isDetailFormat(value: unknown): value is 'fields' | 'raw' {
   return value === 'fields' || value === 'raw';
 }
 
-function CopyValue({ value, name }: { readonly value: unknown; readonly name: string }) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      className="absolute top-2.5 right-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
-      aria-label={`Copy ${name}`}
-      onClick={() => void copyText(formatted(value), `${name} copied`)}
-    >
-      <Copy size={13} />
-    </Button>
-  );
-}
-
 const htmlTag = /<\/?[a-z][^>]*>/i;
+
+function isHtml(value: unknown): boolean {
+  return typeof value === 'string' && htmlTag.test(value);
+}
 
 /**
  * One value as it reads best: HTML formatted like the table's rich text preview, text with its
@@ -139,7 +129,15 @@ function ValuesList({
           <dd className="m-0 min-w-0 text-xs leading-5 text-foreground [overflow-wrap:anywhere]">
             <FieldValue value={value} shown={fields?.text(name, value)} />
           </dd>
-          <CopyValue name={name} value={value} />
+          <CopyButton
+            iconOnly
+            variant="ghost"
+            size="icon-xs"
+            className="absolute top-2.5 right-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
+            text={formatted(value)}
+            name={fields?.label(name) ?? name}
+            label={`Copy ${fields?.label(name) ?? name}${isHtml(value) ? ' as HTML' : ''}`}
+          />
         </div>
       ))}
     </dl>
@@ -215,6 +213,7 @@ function ItemDetailsPanel({
       <DialogContent
         className="grid h-[min(820px,calc(100vh-32px))] w-[min(1120px,calc(100vw-32px))] grid-rows-[65px_minmax(0,1fr)] gap-0 overflow-hidden p-0"
         aria-labelledby="details-title"
+        data-over-notices
         initialFocus={searchInput}
         finalFocus={finalFocus}
         showCloseButton={false}
@@ -225,10 +224,25 @@ function ItemDetailsPanel({
               Item history
             </span>
             <span className="h-4 w-px bg-border" aria-hidden="true" />
-            <DialogTitle id="details-title" className="truncate text-base">
+            <DialogTitle
+              id="details-title"
+              className="truncate text-base"
+              // Previewed whole when cut off.
+              data-cell-text
+            >
               {itemDisplayLabel(item)}
             </DialogTitle>
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">{item.id}</span>
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+              <span className="font-mono text-xs">{item.id}</span>
+              <CopyButton
+                iconOnly
+                variant="ghost"
+                size="icon-xs"
+                text={item.id}
+                name="Item ZUID"
+                label="Copy item ZUID"
+              />
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {managerUrl ? (
@@ -368,13 +382,13 @@ function ItemDetailsPanel({
                 }
                 action={
                   format === 'raw' && mode === 'view' ? (
-                    <Button
+                    <CopyButton
                       variant="outline"
                       size="sm"
-                      onClick={() => void copyText(rawJson, 'Raw JSON copied')}
-                    >
-                      <Copy size={13} aria-hidden="true" /> Copy JSON
-                    </Button>
+                      text={rawJson}
+                      name="Raw JSON"
+                      label="Copy JSON"
+                    />
                   ) : undefined
                 }
               />
