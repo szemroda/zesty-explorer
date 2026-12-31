@@ -111,7 +111,10 @@ function FilterPopover({
           {...editor}
           search={filters.find(isSearchFilter)}
           onSubmit={(next) => {
-            onChange(withFilter(filters, next));
+            if (next) onChange(withFilter(filters, next));
+            else if (filters.some(isSearchFilter)) {
+              onChange(filters.filter((candidate) => !isSearchFilter(candidate)));
+            }
             setOpen(false);
           }}
         />
@@ -274,6 +277,11 @@ function FilterChip({
     >
       <FilterPopover
         {...context}
+        onChange={(filters) => {
+          // Emptying the search removes its chip.
+          if (!filters.some(({ id }) => id === filter.id)) filterButton.current?.focus();
+          context.onChange(filters);
+        }}
         align="start"
         filter={filter}
         field={description.field}
@@ -369,7 +377,8 @@ interface FilterEditorProps extends FilterContext {
   readonly search: ViewFilter | undefined;
   readonly filter?: ViewFilter | undefined;
   readonly field?: FilterField | undefined;
-  readonly onSubmit: (filter: ViewFilter) => void;
+  /** Receives the written filter, or undefined for an emptied search. */
+  readonly onSubmit: (filter: ViewFilter | undefined) => void;
 }
 
 // One filter, written as `field · condition · value`. Enter in a value input applies it.
@@ -392,6 +401,7 @@ function FilterEditor({
     condition,
     message,
     valueProps,
+    submitButton,
     submit,
     chooseCondition,
     changeField,
@@ -404,6 +414,15 @@ function FilterEditor({
 
   const searches = field !== undefined && isSearchField(field.field);
 
+  const submitLabel = !searches
+    ? filter
+      ? 'Update'
+      : 'Add filter'
+    : !search
+      ? 'Search'
+      : draft.value.trim()
+        ? 'Update search'
+        : 'Clear search';
   const zuidsOnly = field !== undefined && lacksRelatedNames(field.field, root);
   // "is, or a related item is" needs a wider condition menu than the other conditions.
   const offersOrBelow = conditions.some((candidate) => candidate.id === 'one-of-or-below');
@@ -500,8 +519,8 @@ function FilterEditor({
               />
             ) : null}
           </div>
-          <Button type="button" className="shrink-0" onClick={submit}>
-            {searches ? (search ? 'Update search' : 'Search') : filter ? 'Update' : 'Add filter'}
+          <Button ref={submitButton} type="button" className="shrink-0" onClick={submit}>
+            {submitLabel}
             <CornerDownLeft className="size-3 opacity-60" aria-hidden="true" />
           </Button>
         </div>

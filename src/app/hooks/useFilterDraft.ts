@@ -5,6 +5,7 @@ import {
   draftFromFilter,
   emptyDraft,
   filterFromDraft,
+  isSearchField,
   parseScalar,
   type ConditionId,
   type DraftInput,
@@ -26,17 +27,19 @@ export interface DraftValueProps {
 
 /**
  * The condition and value the filter editor edits on `field`, checked on submit. `submit` passes
- * the filter to `onSubmit`, keeping the id of `filter` when it edits one. An editor that opens on a
- * known field starts in its value control.
+ * the filter to `onSubmit`, keeping the id of `filter` when it edits one, or undefined for an
+ * emptied search. An editor that opens on a known field starts in its value control, its text
+ * selected; a condition without a value starts on the submit button, so Enter applies it.
  */
 export function useFilterDraft(
   field: FilterField | undefined,
   filter: ViewFilter | undefined,
-  onSubmit: (filter: ViewFilter) => void,
+  onSubmit: (filter: ViewFilter | undefined) => void,
 ) {
   const [draft, setDraft] = useState(() => (filter ? draftFromFilter(filter) : emptyDraft(field)));
   const valueControl = useRef<HTMLElement | null>(null);
   const upperControl = useRef<HTMLElement | null>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
   const problem = useFieldProblem<DraftInput>({ value: valueControl, upper: upperControl });
   const focusValue = useRef(field !== undefined);
   const conditions = field
@@ -46,7 +49,9 @@ export function useFilterDraft(
   useEffect(() => {
     if (!focusValue.current) return;
     focusValue.current = false;
-    valueControl.current?.focus();
+    const control = valueControl.current ?? submitButton.current;
+    control?.focus();
+    if (control instanceof HTMLInputElement) control.select();
   }, [field, draft.condition]);
 
   function update(patch: Partial<FilterDraft>) {
@@ -56,6 +61,10 @@ export function useFilterDraft(
 
   function submit() {
     if (!field) return;
+    if (isSearchField(field.field) && !draft.value.trim()) {
+      onSubmit(undefined);
+      return;
+    }
     const result = filterFromDraft(draft, field, filter?.id ?? crypto.randomUUID());
     if (!result.ok) {
       problem.report(result.input, result.problem);
@@ -87,8 +96,9 @@ export function useFilterDraft(
     condition: conditions.find((candidate) => candidate.id === draft.condition),
     message: problem.field ? problem.messageFor(problem.field) : undefined,
     valueProps,
+    submitButton,
     submit,
-    /** Sets the condition and moves focus to its value control. */
+    /** Sets the condition and moves focus to its value control, or else to the submit button. */
     chooseCondition: (next: ConditionId) => {
       focusValue.current = true;
       update({ condition: next });

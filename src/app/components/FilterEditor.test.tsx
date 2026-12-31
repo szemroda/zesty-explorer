@@ -176,6 +176,17 @@ describe('table filter controls', () => {
     expect(onChange).toHaveBeenCalledWith('top', [draftState]);
   });
 
+  it('clears the search when its text is emptied', async () => {
+    const onChange = vi.fn();
+    renderControls('searchButton', { freeText: 'bottom', filters: [draftState], onChange });
+    fireEvent.keyDown(document.body, { key: '/' });
+    const value = await screen.findByRole('textbox', { name: 'View filter value' });
+    fireEvent.change(value, { target: { value: ' ' } });
+    expect(screen.getByRole('button', { name: 'Clear search' })).toBeVisible();
+    fireEvent.keyDown(value, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('', [draftState]);
+  });
+
   it('counts beside the search and the other filters, not the one being edited', async () => {
     const noScore: ViewFilter = {
       id: 'f2',
