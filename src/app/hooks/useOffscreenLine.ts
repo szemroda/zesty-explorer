@@ -20,21 +20,8 @@ export function useOffscreenLine(
     if (!container || !highlighted?.size) return;
     const rows = [...container.querySelectorAll<HTMLElement>('[data-highlighted]')];
     const update = () => {
-      const top = container.scrollTop;
-      const bottom = top + container.clientHeight;
-      const above = rows.filter((row) => row.offsetTop + row.offsetHeight <= top);
-      const below = rows.filter((row) => row.offsetTop >= bottom);
-      const row =
-        above.length + below.length === rows.length
-          ? nearest(above.at(-1), below[0], top, bottom)
-          : undefined;
-      const next = row && {
-        line: Number(row.dataset['line']),
-        above: above.includes(row),
-      };
-      setOffscreen((current) =>
-        current?.line === next?.line && current?.above === next?.above ? current : next,
-      );
+      const next = nearestLine(rows, container);
+      setOffscreen((current) => (sameLine(current, next) ? current : next));
     };
     const resize = new ResizeObserver(update);
     resize.observe(container);
@@ -49,12 +36,34 @@ export function useOffscreenLine(
   return offscreen;
 }
 
-function nearest(
-  above: HTMLElement | undefined,
-  below: HTMLElement | undefined,
-  top: number,
-  bottom: number,
-): HTMLElement | undefined {
-  if (!above || !below) return above ?? below;
-  return top - (above.offsetTop + above.offsetHeight) < below.offsetTop - bottom ? above : below;
+/** The window coordinates `scroller` shows lines between, without its horizontal scrollbar. */
+export function visibleSpan(scroller: HTMLElement): {
+  readonly top: number;
+  readonly bottom: number;
+} {
+  const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+  return { top, bottom: top + scroller.clientHeight };
+}
+
+function sameLine(left: OffscreenLine | undefined, right: OffscreenLine | undefined): boolean {
+  return left?.line === right?.line && left?.above === right?.above;
+}
+
+/** The row closest to what `container` shows, or undefined when it shows one of them. */
+function nearestLine(
+  rows: readonly HTMLElement[],
+  container: HTMLElement,
+): OffscreenLine | undefined {
+  // Not `offsetTop`, which counts from the row's block of lines.
+  const { top, bottom } = visibleSpan(container);
+  let nearest:
+    { readonly row: HTMLElement; readonly distance: number; readonly above: boolean } | undefined;
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect();
+    const above = rect.bottom <= top;
+    if (!above && rect.top < bottom) return undefined;
+    const distance = above ? top - rect.bottom : rect.top - bottom;
+    if (!nearest || distance < nearest.distance) nearest = { row, distance, above };
+  }
+  return nearest && { line: Number(nearest.row.dataset['line']), above: nearest.above };
 }

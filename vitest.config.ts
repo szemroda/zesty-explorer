@@ -1,6 +1,9 @@
 import { defineConfig } from 'vitest/config';
+import { reactCompiler } from './vite.config';
 
 export default defineConfig({
+  // The build compiles components, which can change when they render, so the tests do too.
+  plugins: [reactCompiler],
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

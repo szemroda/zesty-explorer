@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type {
   CollectionCatalogEntry,
   CollectionNode,
@@ -62,13 +62,13 @@ export function RelatedCollectionsMenu({
   const referencedBy = suggestions.filter(({ link }) => link.relationship.fieldSide === 'child');
   const full = flattenCollectionNodes(root).length >= viewTreeLimits.nodes;
 
-  function add({ link, name }: RelatedSuggestion) {
+  const add = ({ link, name }: RelatedSuggestion) => {
     const entry = catalogByModel.get(link.modelZuid);
     if (!entry) return;
     setRejection(onAdd(node.id, entry.reference, name, link.relationship));
-  }
+  };
 
-  const section = (title: string, content: React.ReactNode) => (
+  const titled = (title: string, content: ReactNode) => (
     <section className="grid gap-0.5" aria-label={title}>
       <h3 className="text-muted-foreground px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider uppercase">
         {title}
@@ -149,8 +149,8 @@ export function RelatedCollectionsMenu({
             another.
           </p>
         ) : null}
-        {section('Contains', rows(contains, 'Every collection it links to is already shown.'))}
-        {section(
+        {titled('Contains', rows(contains, 'Every collection it links to is already shown.'))}
+        {titled(
           'Referenced by',
           schemaIndex.done ? (
             <>

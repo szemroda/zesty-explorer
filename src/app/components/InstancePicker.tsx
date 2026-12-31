@@ -97,10 +97,10 @@ export function InstancePicker({
       ? current
       : bestMatch(visible, search, (choice) => choice.name ?? choice.reference.instanceZuid)
           ?.reference);
-  const active = Math.max(
-    visible.findIndex((choice) => initial && sameInstance(choice.reference, initial)),
-    0,
-  );
+  const initialIndex = initial
+    ? visible.findIndex((choice) => sameInstance(choice.reference, initial))
+    : -1;
+  const active = Math.max(initialIndex, 0);
   const optionId = (index: number) => `${listId}-option-${index}`;
   const failure = query.error
     ? { ...describeExplorerError(query.error, window.location.origin), error: query.error }

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
 import type { Deployment, ExplorerError, InstanceList } from '../../domain';
 import type { InstanceApi } from '../../zesty-api';
+import { credentialRevision } from '../credential-revision';
 import { explorerFailure, runExplorerQuery } from './explorer-query';
 import type { CheckedToken } from './useTokenCheck';
 
@@ -30,7 +31,7 @@ export function useInstanceList({
 }: InstanceListQueryOptions): InstanceListQueryResult {
   const queryClient = useQueryClient();
   const credentials = useMemo(
-    () => ({ revision: crypto.randomUUID(), sessionToken }),
+    () => ({ revision: credentialRevision(sessionToken), sessionToken }),
     [sessionToken],
   );
   const queryKey = ['instances', credentials.revision, deployment] as const;
@@ -55,7 +56,9 @@ export function useInstanceList({
     queryFn: ({ signal }) =>
       runExplorerQuery(api.loadInstances(deployment, credentials.sessionToken), signal),
   });
-  const refresh = useCallback(async () => !(await query.refetch()).isError, [query]);
+  // Every render has a new query result, but the same `refetch`.
+  const { refetch } = query;
+  const refresh = useCallback(async () => !(await refetch()).isError, [refetch]);
   return {
     list: query.data,
     error: explorerFailure(query.error),

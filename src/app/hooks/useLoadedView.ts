@@ -19,6 +19,7 @@ import {
   type LanguageCode,
 } from '../../domain';
 import { snapshotQueryKey, type CollectionApi, type CollectionLoadProgress } from '../../zesty-api';
+import { credentialRevision } from '../credential-revision';
 import { ExplorerQueryError, explorerFailure, runExplorerQuery } from './explorer-query';
 import {
   fillsItemLimit,
@@ -184,7 +185,7 @@ export function useLoadedView({
 }: LoadedViewQueryOptions): LoadedViewQueryResult {
   const queryClient = useQueryClient();
   const credentials = useMemo(
-    () => ({ revision: crypto.randomUUID(), sessionToken }),
+    () => ({ revision: credentialRevision(sessionToken), sessionToken }),
     [sessionToken],
   );
   // Also feeds the language menu, so it loads even when the view names its language.
@@ -234,6 +235,7 @@ export function useLoadedView({
       setRootProgress(undefined);
       // A refresh keeps the table on screen, so nothing shows its progress.
       const isFirstLoad = queryClient.getQueryData(rootQueryKey) === undefined;
+      const onProgress = isFirstLoad ? setRootProgress : undefined;
       try {
         return await loadCollection(
           api,
@@ -242,7 +244,7 @@ export function useLoadedView({
           credentials.sessionToken,
           collectionItemLimit,
           signal,
-          isFirstLoad ? setRootProgress : undefined,
+          onProgress,
         );
       } catch (error) {
         if (error instanceof ViewLoadError) throw new ExplorerQueryError(error.failure);
@@ -383,9 +385,29 @@ export function useLoadedView({
   const retryFailed = useCallback(async () => {
     await refetchView();
   }, [refetchView]);
+  const refetchFailedRoot = languagesFailure ? languagesQuery.refetch : rootQuery.refetch;
   const retryRoot = useCallback(async () => {
-    await (languagesFailure ? languagesQuery.refetch() : rootQuery.refetch());
-  }, [languagesFailure, languagesQuery, rootQuery]);
+    await refetchFailedRoot();
+  }, [refetchFailedRoot]);
+
+  const hasRoot = rootQuery.data !== undefined;
+  const descendantsAreFetching = viewQuery.isFetching && !viewQuery.isPlaceholderData;
+  const needsCompleteView = requiresCompleteView(rootQuery.data?.schema);
+  // Progress belongs to the running load, not to a root that is still waiting to start.
+  const shownProgress = rootQuery.isFetching ? rootProgress : undefined;
+  // The view's tables render again only when this changes.
+  const status = useMemo(
+    () =>
+      queryStatus(
+        enabled,
+        hasRoot,
+        rootFailure,
+        descendantsAreFetching,
+        needsCompleteView,
+        shownProgress,
+      ),
+    [descendantsAreFetching, enabled, hasRoot, needsCompleteView, rootFailure, shownProgress],
+  );
 
   return {
     contentScope,
@@ -394,15 +416,7 @@ export function useLoadedView({
     rootSchema: rootQuery.data?.schema,
     rootSnapshot: rootQuery.data?.snapshot,
     relatedSettled: !viewQuery.isPending && !viewQuery.isPlaceholderData,
-    status: queryStatus(
-      enabled,
-      Boolean(rootQuery.data),
-      rootFailure,
-      viewQuery.isFetching && !viewQuery.isPlaceholderData,
-      requiresCompleteView(rootQuery.data?.schema),
-      // Progress belongs to the running load, not to a root that is still waiting to start.
-      rootQuery.isFetching ? rootProgress : undefined,
-    ),
+    status,
     authenticationFailed: hasAuthenticationFailure(rootFailure, loadedView),
     refresh,
     retryFailed,

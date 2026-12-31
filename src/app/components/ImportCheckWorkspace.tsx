@@ -114,15 +114,22 @@ export function ImportCheckWorkspace({
     [check, lines],
   );
 
+  function closeLine() {
+    setOpened(undefined);
+    setReturnTo(undefined);
+  }
+
   function pick(id: string) {
     setFindingId((current) => (current === id ? undefined : id));
     setSearch('');
     closeLine();
   }
 
-  function closeLine() {
-    setOpened(undefined);
-    setReturnTo(undefined);
+  // Focus on a row's gutter button, e.g. after Go to row or closing its details.
+  function focusRow(line: number) {
+    requestAnimationFrame(() =>
+      contents.current?.querySelector<HTMLElement>(`tr[data-line="${line}"] button`)?.focus(),
+    );
   }
 
   function selectLine(line: number, byKeyboard: boolean) {
@@ -163,13 +170,6 @@ export function ImportCheckWorkspace({
       [...(summary.current?.querySelectorAll<HTMLElement>('[data-finding]') ?? [])]
         .find(({ dataset }) => dataset.finding === id)
         ?.focus(),
-    );
-  }
-
-  // Focus on a row's gutter button, e.g. after Go to row or closing its details.
-  function focusRow(line: number) {
-    requestAnimationFrame(() =>
-      contents.current?.querySelector<HTMLElement>(`tr[data-line="${line}"] button`)?.focus(),
     );
   }
 

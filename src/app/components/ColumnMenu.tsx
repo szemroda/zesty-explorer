@@ -58,11 +58,11 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
   // one's, or, once no column is left, to the table's Columns button to bring one back.
   function hide() {
     const cell = trigger.current?.closest('th');
-    const neighbor =
-      [cell?.nextElementSibling, cell?.previousElementSibling]
-        .map((sibling) => sibling?.querySelector('button'))
-        .find((button) => button) ??
-      cell?.closest('section')?.querySelector<HTMLButtonElement>(`[${columnsMenuAttribute}]`);
+    const neighbor = [
+      cell?.nextElementSibling?.querySelector('button'),
+      cell?.previousElementSibling?.querySelector('button'),
+      cell?.closest('section')?.querySelector<HTMLButtonElement>(`[${columnsMenuAttribute}]`),
+    ].find((button) => button);
     setOpen(false);
     header.hide();
     requestAnimationFrame(() => neighbor?.focus());

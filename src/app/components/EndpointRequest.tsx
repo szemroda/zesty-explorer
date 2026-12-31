@@ -50,7 +50,7 @@ import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 import { TooltipTrigger } from './ui/tooltip';
 
 interface ParameterRow extends QueryParameter {
-  readonly id: number;
+  readonly id: string;
 }
 
 type RequestResult = {
@@ -78,7 +78,6 @@ interface EndpointForm {
 
 // Forms by deployment, instance, endpoint, and code state, kept until the page reloads.
 const forms = new Map<string, EndpointForm>();
-let nextParameterId = 0;
 
 const passwordHint =
   "This preview is locked. Send adds the instance's preview lock password as ?zpw.";
@@ -121,7 +120,7 @@ export function EndpointRequest({
   const setPane = (next: Pane) => setForm((current) => ({ ...current, pane: next }));
   const [sendingUrl, setSendingUrl] = useState<string>();
   const [focusedRow, setFocusedRow] = useState<{
-    readonly id: number;
+    readonly id: string;
     readonly part: 'name' | 'value';
   }>();
   // Switching endpoint, code state, or instance unmounts the panel and cancels its request.
@@ -204,7 +203,7 @@ export function EndpointRequest({
           ? 'Request failed'
           : '';
 
-  const updateParameter = (id: number, change: Partial<QueryParameter>) =>
+  const updateParameter = (id: string, change: Partial<QueryParameter>) =>
     setForm((current) => ({
       ...current,
       parameters: current.parameters.map((parameter) =>
@@ -212,14 +211,14 @@ export function EndpointRequest({
       ),
     }));
   const addParameter = (name: string) => {
-    const id = nextParameterId++;
+    const id = crypto.randomUUID();
     setForm((current) => ({
       ...current,
       parameters: [...current.parameters, { id, name, value: '' }],
     }));
     setFocusedRow({ id, part: name ? 'value' : 'name' });
   };
-  const removeParameter = (id: number) =>
+  const removeParameter = (id: string) =>
     setForm((current) => ({
       ...current,
       parameters: current.parameters.filter((parameter) => parameter.id !== id),
@@ -265,11 +264,6 @@ export function EndpointRequest({
     handOver(cancelButton, sendButton);
     setSendingUrl(undefined);
   };
-
-  let wildcards = 0;
-  const pathParts = path
-    .split('/')
-    .map((text) => (text === '*' ? { text, wildcard: wildcards++ } : { text }));
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -351,7 +345,7 @@ export function EndpointRequest({
               {baseUrl ?? (baseUrls ? 'no live domain' : 'https://…')}
             </TooltipTrigger>
           )}
-          {pathParts.map(({ text, wildcard }, index) => (
+          {pathParts(path).map(({ text, wildcard }, index) => (
             <Fragment key={index}>
               {index > 0 ? '/' : null}
               {wildcard === undefined ? (
@@ -394,13 +388,13 @@ export function EndpointRequest({
                 onClick={(event) => {
                   // The chip leaves; focus moves to the next parameter, the previous one, or Add.
                   const chip = event.currentTarget.parentElement;
-                  const next =
-                    [chip?.nextElementSibling, chip?.previousElementSibling]
-                      .map((sibling) => sibling?.querySelector('input'))
-                      .find((input) => input) ??
+                  const next = [
+                    chip?.nextElementSibling?.querySelector('input'),
+                    chip?.previousElementSibling?.querySelector('input'),
                     chip
                       ?.closest('form')
-                      ?.querySelector<HTMLElement>('[aria-label="Add a query parameter"]');
+                      ?.querySelector<HTMLElement>('[aria-label="Add a query parameter"]'),
+                  ].find((element) => element);
                   removeParameter(parameter.id);
                   requestAnimationFrame(() => next?.focus());
                 }}
@@ -537,6 +531,12 @@ export function EndpointRequest({
       </div>
     </div>
   );
+}
+
+/** The path's segments, with the place of each `*` among the wildcards. */
+function pathParts(path: string): readonly { readonly text: string; readonly wildcard?: number }[] {
+  let wildcards = 0;
+  return path.split('/').map((text) => (text === '*' ? { text, wildcard: wildcards++ } : { text }));
 }
 
 type BodyPresentation = 'formatted' | 'received';

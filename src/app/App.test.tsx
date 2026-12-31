@@ -591,6 +591,33 @@ describe('session tokens and the instance list', () => {
     await waitFor(() => expect(usedTokens).toEqual(['first-token', 'second-token']));
   });
 
+  it('lists the instances and collections of a replaced token, not those of the old one', async () => {
+    const catalogTokens: string[] = [];
+    renderApp({
+      loadInstances: (deployment, token) =>
+        Effect.succeed({
+          deployment,
+          instances: [{ name: `Instance of ${token}`, reference: production }],
+        }),
+      loadCollectionCatalog: (_instance, token) => {
+        catalogTokens.push(token);
+        return Effect.succeed(catalog);
+      },
+    });
+    await submitStartForm(storiesUrl, { token: 'first-token' });
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Switch instance, Instance of first-token/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use another session token or deployment' }),
+    );
+    await startSession('second-token');
+    expect(
+      await screen.findByRole('button', { name: /^Switch instance, Instance of second-token/ }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(catalogTokens).toEqual(['first-token', 'second-token']));
+  });
+
   it.each<{
     source: string;
     failing: Partial<ZestyApi>;

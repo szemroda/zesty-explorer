@@ -90,10 +90,12 @@ export function useCodeFiles({
       runExplorerQuery(api.loadCodeFiles(instance, state, credentials.sessionToken), signal),
   });
 
+  // Every render has a new query result, but the same `refetch`.
+  const { refetch } = query;
   const refresh = useCallback(async () => {
-    const { isError } = await query.refetch();
+    const { isError } = await refetch();
     return !isError;
-  }, [query]);
+  }, [refetch]);
 
   return {
     list: query.data,
