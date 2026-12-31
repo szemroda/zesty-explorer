@@ -291,7 +291,9 @@ function ColumnHeader({
       data-focused={focused || undefined}
       className={cn(
         'border-border bg-surface-header sticky top-0 z-20 min-w-40 border-r border-b p-0 text-left align-top font-normal',
-        focused && 'bg-primary/15 shadow-[inset_0_-2px_0_var(--color-primary)]',
+        // Laid over the opaque background, so rows don't show through while scrolling.
+        focused &&
+          'bg-linear-to-r from-primary/15 to-primary/15 shadow-[inset_0_-2px_0_var(--color-primary)]',
       )}
     >
       <div className="px-3 pt-2">
