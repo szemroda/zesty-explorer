@@ -82,9 +82,13 @@ function uncheckedFinding({ label, target, because }: UncheckedCollection, index
   };
 }
 
+/** Whether the file and the collection share anything; a column for the URL alone says little. */
+const fillsAnyField = (check: ImportCheck): boolean =>
+  check.columns.some((column) => column.status === 'kept' && column.field !== undefined);
+
 function fileFindings(check: ImportCheck): Finding[] {
   const findings = delimiterFindings(check);
-  if (findings.length === 0 && check.parsed.header.length > 0 && check.columns.every(isDropped)) {
+  if (findings.length === 0 && check.parsed.header.length > 0 && !fillsAnyField(check)) {
     findings.push({
       id: 'no-field',
       label: 'No column fills a field of this collection',
@@ -173,6 +177,12 @@ export function findingsBesideRows(check: ImportCheck, groups: readonly FindingG
     .filter(({ column }) => column === undefined || check.columns[column]?.filled !== 0);
 }
 
+function droppedValues(filled: number): string {
+  if (filled === 0) return 'It has no values, so nothing is lost.';
+  const values = filled === 1 ? 'value' : `${filled.toLocaleString('en-US')} values`;
+  return `Zesty drops its ${values} without a warning.`;
+}
+
 export function summarize(check: ImportCheck): FindingGroup[] {
   if (check.fileRejected) {
     return [
@@ -242,13 +252,14 @@ export function summarize(check: ImportCheck): FindingGroup[] {
     {
       id: 'ignored',
       title: 'Columns that aren’t imported',
-      findings: check.columns.filter(isDropped).map((column) => ({
+      // With no field filled, the finding about the file already says why.
+      findings: (fillsAnyField(check) ? check.columns.filter(isDropped) : []).map((column) => ({
         id: `column-${column.index}`,
         label: column.header,
         fix:
           column.status === 'shadowed'
-            ? `A later column is also called “${column.header}”, so Zesty drops this one.`
-            : `No field is chosen for “${column.header}”, so Zesty drops its ${column.filled} values without a warning.`,
+            ? 'A later column has the same name, so Zesty drops this one.'
+            : `No field is chosen for this column. ${droppedValues(column.filled)}`,
         tone: 'quiet',
         column: column.index,
       })),

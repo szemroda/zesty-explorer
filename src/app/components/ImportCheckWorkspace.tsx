@@ -292,7 +292,7 @@ export function ImportCheckWorkspace({
       {unread.length > 0 ? (
         <MissingDataNotice>
           <p className="m-0">
-            <strong>{listText(unread)} couldn’t load.</strong>{' '}
+            <strong>{listText(unread)} couldn’t be read.</strong>{' '}
             {unread.length === 1 ? 'Its' : 'Their'} ZUIDs weren’t checked.
           </p>
           <RetryButton onRetry={onRetry} finalFocus={searchInput} />
