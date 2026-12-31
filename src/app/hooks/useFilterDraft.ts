@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ViewFilter } from '../../domain';
+import { searchPhrases } from '../../explorer-core';
 import {
   conditionsFor,
   draftFromFilter,
@@ -61,7 +62,7 @@ export function useFilterDraft(
 
   function submit() {
     if (!field) return;
-    if (isSearchField(field.field) && !draft.value.trim()) {
+    if (isSearchField(field.field) && searchPhrases(draft.value).length === 0) {
       onSubmit(undefined);
       return;
     }

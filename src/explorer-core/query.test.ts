@@ -288,9 +288,11 @@ describe('graph queries', () => {
     expect(search('"winter layering"')).toEqual(['7-maya']);
     expect(search('guide "winter layering" maya')).toEqual(['7-maya']);
     expect(search('guide summer')).toEqual([]);
-    // Unfinished quotes are ordinary characters.
-    expect(search('winter "')).toEqual([]);
-    expect(search('""')).toEqual([]);
+    // Quotes are written in several ways, and a phrase may lack its end.
+    expect(search('“winter layering”')).toEqual(['7-maya']);
+    expect(search('"winter layering')).toEqual(['7-maya']);
+    expect(search('19"')).toEqual([]);
+    expect(search('""')).toEqual(search(''));
     // A whole ZUID finds its item; a part of one would find them all.
     expect(search('7-none')).toEqual(['7-none']);
     expect(search('7-')).toEqual([]);

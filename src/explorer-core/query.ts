@@ -456,13 +456,18 @@ function namesIn(
   return names;
 }
 
+// A quote opens a phrase only before a word, so `20"` stays a word. Without a closing quote the
+// phrase runs to the end. Word processors and other languages write quotes in several ways.
+const phrasePattern = /(?<!\S)["“”„«»]([^"“”„«»]*)(?:["“”„«»]|$)|\S+/g;
+
 /**
  * What a search looks for: each of its words, or the words between double quotes as one phrase, in
  * the form that searched text has. Every one has to be found, but not in the same place.
  */
 export function searchPhrases(freeText: string): readonly string[] {
-  const phrases = normalizedText(freeText).matchAll(/"([^"]*[^"\s][^"]*)"|\S+/g);
-  return [...new Set([...phrases].map(([whole, quoted]) => (quoted ?? whole).trim()))];
+  const found = [...normalizedText(freeText).matchAll(phrasePattern)];
+  const phrases = found.map(([whole, quoted]) => (quoted ?? whole).trim());
+  return [...new Set(phrases.filter((phrase) => phrase !== ''))];
 }
 
 // An item's own ZUID counts only when it is searched for whole, since every ZUID looks alike.

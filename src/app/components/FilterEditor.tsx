@@ -495,7 +495,7 @@ function FilterEditor({
       {searches ? (
         <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
           Finds {subject} that hold every word, in their fields or their related items’. Use quotes
-          for an “exact phrase”.
+          for an &quot;exact phrase&quot;.
         </p>
       ) : null}
       {field?.scope ? (
