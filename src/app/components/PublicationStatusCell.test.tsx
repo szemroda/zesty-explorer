@@ -208,6 +208,26 @@ describe('publication status cell', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps the statuses loaded before when a refresh fails', async () => {
+    let online = true;
+    const { client } = renderRows(
+      statusApi({
+        loadModelPublishings: () =>
+          online
+            ? Effect.succeed([live(5)])
+            : Effect.fail({ kind: 'network', message: 'Network unavailable.' }),
+      }),
+      'latest',
+    );
+    const badge = { name: 'Currently published version v5' };
+    await screen.findByRole('img', badge);
+
+    online = false;
+    await act(async () => expect(await refreshActiveModelPublications(client)).toBe(false));
+    expect(screen.getByRole('img', badge)).toBeInTheDocument();
+    expect(screen.queryByText(/couldn’t load/)).not.toBeInTheDocument();
+  });
+
   it('reloads the visible saved versions when Refresh is used', async () => {
     let version = 8;
     const { client } = renderRows(

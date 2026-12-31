@@ -234,9 +234,12 @@ function useSavedVersions(
     : { failure: undefined, versions: latestHasNoHistory };
 }
 
-/** Whether a query failed in a way to show; a load dropped unsent while no row showed it did not. */
+/**
+ * Whether a query failed and has nothing to show. A failed refresh leaves the data loaded before
+ * it, and a load dropped unsent while no row showed it did not fail.
+ */
 function shownFailure(query: UseQueryResult<unknown>): boolean {
-  return query.isError && explorerFailure(query.error)?.kind !== 'cancelled';
+  return query.isError && !query.data && explorerFailure(query.error)?.kind !== 'cancelled';
 }
 
 function ConnectedPublicationStatusCell({

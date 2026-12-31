@@ -17,7 +17,7 @@ import { modelPublicationsQuery, type ModelPublicationsSource } from './model-pu
 export interface Publications {
   /** The version live now, or undefined when the item has none or its model failed. */
   readonly publishedVersion: (itemId: ItemZuid) => number | undefined;
-  /** Models whose publications couldn't load. */
+  /** Models whose publications never loaded. */
   readonly failedModels: ReadonlySet<ModelZuid>;
 }
 
@@ -64,7 +64,8 @@ function combinePublications(results: readonly UseQueryResult<ModelPublications,
   };
   return {
     loading: results.some(({ data, error }) => !data && !error),
-    failed: results.map(({ error }) => error !== null),
+    // A failed refresh leaves the publications loaded before it.
+    failed: results.map(({ data, error }) => !data && error !== null),
     tokenRejected: results.some(
       ({ error }) => error && explorerFailure(error)?.kind === 'authentication',
     ),
