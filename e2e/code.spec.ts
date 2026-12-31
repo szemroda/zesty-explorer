@@ -300,6 +300,8 @@ test('keeps a long request URL inside the address bar on a laptop', async ({ pag
   await expect(send).toBeInViewport({ ratio: 1 });
   const bar = await request(page).boundingBox();
   expect(bar!.x + bar!.width).toBeLessThanOrEqual(1280);
+  // One row, however many parameters it holds, so the code keeps its height.
+  expect(bar!.height).toBeLessThan(48);
 });
 
 test('previews and compares saved versions of an endpoint', async ({ page }) => {
