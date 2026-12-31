@@ -136,6 +136,11 @@ export function ImportCheckWorkspace({
     );
   }
 
+  // Goes to the lines' Tab stop.
+  function focusFirstLine() {
+    contents.current?.querySelector<HTMLElement>('tr[data-line] button[tabindex="0"]')?.focus();
+  }
+
   // What the table says when no line is shown; the heading already counts the matches.
   const emptyNote = (text: string) => (
     <p className="text-muted-foreground p-8 text-center text-sm">{text}</p>
@@ -219,6 +224,20 @@ export function ImportCheckWorkspace({
                 setFindingId(undefined);
                 closeLine();
               }}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowDown' && search === shownSearch) {
+                  event.preventDefault();
+                  focusFirstLine();
+                }
+                if (event.key !== 'Enter') return;
+                // Reads what is typed now; the lines may still be catching up.
+                const typed = parseLineQuery(search);
+                const first =
+                  typed.kind === 'none'
+                    ? undefined
+                    : lines.find((line) => matchesLineQuery(line, typed));
+                if (first) setOpened({ line: first.line, byKeyboard: true });
+              }}
             />
             {search ? (
               <button
@@ -250,6 +269,14 @@ export function ImportCheckWorkspace({
           aria-label="Summary"
         >
           <Headline check={check} />
+          <Button
+            variant="outline"
+            size="sm"
+            className="sr-only focus-visible:not-sr-only focus-visible:mx-4 focus-visible:mt-3 focus-visible:h-7 focus-visible:px-2.5"
+            onClick={focusFirstLine}
+          >
+            Skip to lines
+          </Button>
           {lines.length === 0 && !check.fileRejected ? (
             <p className="text-muted-foreground px-4 pt-4 text-sm">{emptyFileText(check)}</p>
           ) : groups.length === 0 ? (
@@ -267,7 +294,8 @@ export function ImportCheckWorkspace({
           className={cn(
             'flex min-h-0 min-w-0 flex-col',
             // Below xl the details cover the bottom half, so the chosen line stays above them.
-            selected && 'max-xl:[&_table]:mb-[50vh] max-xl:[&_tr]:scroll-mb-[52vh]',
+            selected &&
+              'max-xl:[&_table]:mb-[50vh] max-xl:[&_tr]:scroll-mb-[52vh] max-xl:[&_tr_button]:scroll-mb-[52vh]',
           )}
           aria-label="File contents"
         >

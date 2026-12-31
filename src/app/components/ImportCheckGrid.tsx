@@ -39,6 +39,8 @@ interface GridFocus {
 }
 
 const gutterWidth = 64;
+/** Lines scrolled to stay clear of the sticky header. */
+const headerMargin = 'scroll-mt-[4.625rem] scroll-mb-4';
 
 /** Scrolls sideways to the middle of a cell that the gutter or an edge of the table hides. */
 function revealSideways(scroller: HTMLElement, cell: Element) {
@@ -356,7 +358,11 @@ function FieldSelect({
     >
       <SelectTrigger
         size="sm"
-        className={cn('h-7 w-full', isDropped(column) && 'text-muted-foreground')}
+        className={cn(
+          // Clears the sticky gutter when focus scrolls to it.
+          'h-7 w-full scroll-ml-18',
+          isDropped(column) && 'text-muted-foreground',
+        )}
         aria-label={`Field for column ${column.header}`}
         aria-describedby={hintId}
       >
@@ -401,7 +407,8 @@ function GridRow({
   readonly focus: GridFocus | undefined;
 }) {
   const rowClass = cn(
-    'group scroll-mt-10 scroll-mb-4 cursor-pointer',
+    'group cursor-pointer',
+    headerMargin,
     selected ? 'bg-primary/10' : 'hover:bg-surface-hover',
   );
   // A click without a pointer comes from the keyboard.
@@ -522,7 +529,10 @@ function Gutter({
         aria-pressed={selected}
         tabIndex={tabbable ? 0 : -1}
         aria-describedby={keysHint}
-        className="focus-visible:ring-ring/45 relative block w-16 cursor-pointer px-3 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+        className={cn(
+          'focus-visible:ring-ring/45 relative block w-16 cursor-pointer px-3 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset',
+          headerMargin,
+        )}
       >
         {stripe ? (
           <span
