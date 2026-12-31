@@ -126,20 +126,22 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
   await signIn(page);
   await pasteUrl(page, 'https://8-performance.manager.zesty.io/content/6-performance-root');
   await page.getByRole('button', { name: /^Open (?!a collection$|URL$)/ }).click();
-  await expect(page.getByText('10000 items', { exact: true })).toBeVisible();
+  await expect(page.getByText('10,000 items', { exact: true })).toBeVisible();
 
   const searches = ['8765', '765', '65', '5', '4321'];
-  const expectedCounts = ['1', '11', '111', '1111', '1'].map((count) => `${count} of 10000 items`);
+  const expectedCounts = ['1', '11', '111', '1,111', '1'].map(
+    (count) => `${count} of 10,000 items`,
+  );
   const clearSearch = async () => {
     await page.getByRole('button', { name: /^Remove filter Search:/ }).click();
-    await expect(page.getByText('10000 items', { exact: true })).toBeVisible();
+    await expect(page.getByText('10,000 items', { exact: true })).toBeVisible();
   };
-  await searchUntilPaint(page, 'Performance item 9999', '1 of 10000 items');
+  await searchUntilPaint(page, '"Performance item 9999"', '1 of 10,000 items');
   await clearSearch();
   const filterSamples: number[] = [];
   for (let index = 0; index < searches.length; index += 1) {
     filterSamples.push(
-      await searchUntilPaint(page, `Performance item ${searches[index]}`, expectedCounts[index]),
+      await searchUntilPaint(page, `"Performance item ${searches[index]}"`, expectedCounts[index]),
     );
   }
   const filterTiming = {
