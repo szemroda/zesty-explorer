@@ -1338,8 +1338,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 aria-label="Content state"
                 value={[contentState]}
                 onValueChange={([next]) => {
-                  if (!next) return;
-                  setContentState(next);
+                  if (next) setContentState(next);
                 }}
               >
                 <ToggleGroupItem value="latest">Latest</ToggleGroupItem>
@@ -1349,13 +1348,13 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 <LanguagePicker
                   languages={languages}
                   value={contentScope.language}
-                  onChange={(language) => {
+                  onChange={(language) =>
                     setLanguageChoice(
                       language.isDefault
                         ? undefined
                         : { instance: instanceKey(treeRoot.reference), code: language.code },
-                    );
-                  }}
+                    )
+                  }
                 />
               ) : null}
               <RefreshButton
