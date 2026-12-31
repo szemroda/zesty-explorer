@@ -645,6 +645,19 @@ describe('recursive collection tables', () => {
     expect((await screen.findAllByRole('option'))[0]).toHaveAccessibleName('Title');
   });
 
+  it('keeps the column search while its matches are toggled', async () => {
+    render(rootTable());
+    fireEvent.click(screen.getByRole('button', { name: 'Choose visible columns' }));
+    const search = await screen.findByRole('combobox', { name: 'Search columns' });
+    // Any word order, over labels and API names.
+    fireEvent.change(search, { target: { value: 'key child' } });
+    const option = await screen.findByRole('option', { name: 'Child key' });
+    fireEvent.click(option);
+    expect(option).toHaveAttribute('aria-selected', 'false');
+    expect(search).toHaveValue('key child');
+    expect(screen.getAllByRole('option')).toEqual([option]);
+  });
+
   it('preserves an explicit choice to hide every data column', async () => {
     render(
       rootTable({

@@ -1,11 +1,12 @@
 import { Check, SlidersHorizontal } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   columnsMenuAttribute,
   showDefaultColumns,
   type ContentTableInstance,
 } from '../content-table-model';
 import type { ContentItemColumn } from '../content-item-presentation';
+import { matchesTerms, searchTerms } from '../picker-list';
 import { Button } from './ui/button';
 import { Combobox } from './ui/combobox';
 import { Input } from './ui/input';
@@ -22,9 +23,11 @@ interface ContentColumnsMenuProps {
   readonly label: string;
 }
 
-/** Toolbar button that chooses which columns a table shows. Its search finds a column by name. */
+/** Toolbar button that chooses which columns a table shows. Its search finds a column by its label or API name. */
 export function ContentColumnsMenu({ table, columns, label }: ContentColumnsMenuProps) {
   const search = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState('');
+  const terms = searchTerms(typed);
   const visibility = table.state.columnVisibility;
   const shown = columns.filter(({ id }) => visibility[id] !== false);
   const content = columns.filter(({ technical }) => !technical);
@@ -32,6 +35,12 @@ export function ContentColumnsMenu({ table, columns, label }: ContentColumnsMenu
     { label: 'Content', items: content },
     { label: 'Technical metadata', items: columns.filter(({ technical }) => technical) },
   ];
+  const matching = groups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(({ id, label }) => matchesTerms(terms, [label, id])),
+    }))
+    .filter(({ items }) => items.length > 0);
 
   function show(next: readonly ContentItemColumn[]) {
     const ids = new Set(next.map(({ id }) => id));
@@ -39,7 +48,7 @@ export function ContentColumnsMenu({ table, columns, label }: ContentColumnsMenu
   }
 
   return (
-    <Popover>
+    <Popover onOpenChange={() => setTyped('')}>
       <PopoverTrigger
         render={
           <Button
@@ -64,6 +73,12 @@ export function ContentColumnsMenu({ table, columns, label }: ContentColumnsMenu
           multiple
           autoHighlight
           items={groups}
+          filteredItems={matching}
+          onInputValueChange={(next, details) => {
+            // Choosing a column keeps the search, so several of its matches can be toggled.
+            if (details.reason === 'input-clear') details.cancel();
+            else setTyped(next);
+          }}
           value={shown}
           onValueChange={show}
           itemToStringLabel={(column: ContentItemColumn) => column.label}
