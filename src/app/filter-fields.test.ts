@@ -179,7 +179,7 @@ describe('filter fields', () => {
     [{ upper: '5' }, { ok: false, problem: 'Enter a lower value.', input: 'value' }],
     [
       { value: '1', upper: 'x' },
-      { ok: false, problem: 'Enter a number.', input: 'upper' },
+      { ok: false, problem: 'Enter a number, e.g. 1250.50.', input: 'upper' },
     ],
     [
       { value: '1', upper: ' 5 ' },
@@ -201,13 +201,30 @@ describe('filter fields', () => {
 
   it.each([
     ['  ', 'text', { ok: false, problem: 'Enter a value.' }],
-    ['ten', 'number', { ok: false, problem: 'Enter a number.' }],
+    ['ten', 'number', { ok: false, problem: 'Enter a number, e.g. 1250.50.' }],
     [' 10 ', 'number', { ok: true, value: 10 }],
     ['31/01/2026', 'date', { ok: false, problem: 'Enter a date as YYYY-MM-DD.' }],
     ['2026-01-31 12:00:00', 'date', { ok: true, value: '2026-01-31 12:00:00' }],
   ] as const)('parses %j typed into a %s input', (text, input, expected) => {
     expect(parseScalar(text, input)).toEqual(expected);
   });
+});
+
+it.each([
+  ['$19', 19],
+  ['19,50 €', 19.5],
+  ['1,000', 1000],
+  ['12,500.50', 12500.5],
+  ['1 000,5', 1000.5],
+  ['-1,000', -1000],
+  ['1,00', 1],
+  ['1 00', undefined],
+  ['12,34,567', undefined],
+  ['$', undefined],
+])('reads the number people write as %s', (text, value) => {
+  expect(parseScalar(text, 'number')).toMatchObject(
+    value === undefined ? { ok: false } : { value },
+  );
 });
 
 it('reads related collections only for filters that test or name their items', () => {

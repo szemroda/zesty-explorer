@@ -434,6 +434,23 @@ export type DraftResult =
 
 const isoDate = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
 
+const groupedByComma = /^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+const groupedBySpace = /^[-+]?\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?$/;
+const decimalComma = /^[-+]?\d+,\d{1,2}$/;
+
+/** Reads a number the way people write one: `$19`, `1,000`, `1 000`, or `19,50`. */
+function parseNumber(text: string): number | undefined {
+  const bare = text.replace(/^\p{Sc}\s*|\s*\p{Sc}$/gu, '');
+  if (!bare) return undefined;
+  const plain = groupedByComma.test(bare)
+    ? bare.replaceAll(',', '')
+    : groupedBySpace.test(bare) || decimalComma.test(bare)
+      ? bare.replaceAll(/\s/g, '').replace(',', '.')
+      : bare;
+  const number = Number(plain);
+  return Number.isFinite(number) ? number : undefined;
+}
+
 /** Reads one typed value for an `input`. Dates stay ISO strings, which compare in time order. */
 export function parseScalar(text: string, input: ValueInput): ScalarResult {
   const value = text.trim();
@@ -444,10 +461,10 @@ export function parseScalar(text: string, input: ValueInput): ScalarResult {
       : { ok: false, problem: 'Enter a date as YYYY-MM-DD.' };
   }
   if (input !== 'number') return { ok: true, value };
-  const number = Number(value);
-  return Number.isFinite(number)
-    ? { ok: true, value: number }
-    : { ok: false, problem: 'Enter a number.' };
+  const number = parseNumber(value);
+  return number === undefined
+    ? { ok: false, problem: 'Enter a number, e.g. 1250.50.' }
+    : { ok: true, value: number };
 }
 
 /** Turns a draft into a filter on `field`, keeping `id` when an existing filter is edited. */
