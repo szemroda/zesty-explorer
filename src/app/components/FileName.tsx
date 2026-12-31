@@ -1,16 +1,20 @@
-import { TooltipTrigger } from './ui/tooltip';
+const keptLength = 26;
 
-// Shorter names fit wherever a file name is shown.
-const cutLength = 24;
-
-/** A file's name on one line; a long one is cut off and shown whole in a tooltip. */
+/**
+ * A file name whose end stays readable when it does not fit: folders are cut first. It needs a
+ * `@container` around it, whose width it cuts to whole letters, so no gap follows the ellipsis.
+ */
 export function FileName({ name }: { readonly name: string }) {
   return (
-    <TooltipTrigger
-      text={name.length > cutLength ? name : undefined}
-      render={<span className="max-w-[36ch] truncate" />}
-    >
-      {name}
-    </TooltipTrigger>
+    <>
+      <span className="flex max-w-full min-w-0 whitespace-pre" aria-hidden="true">
+        <span className="max-w-[calc(round(down,100cqw-26ch,1ch)+1px)] truncate" data-cut-part="">
+          {name.slice(0, -keptLength)}
+        </span>
+        <span className="shrink-0">{name.slice(-keptLength)}</span>
+      </span>
+      {/* Assistive technology would read a space between the parts. */}
+      <span className="sr-only select-none">{name}</span>
+    </>
   );
 }

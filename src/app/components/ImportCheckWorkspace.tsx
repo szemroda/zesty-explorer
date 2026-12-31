@@ -27,7 +27,7 @@ import {
   type ImportMapping,
 } from '../../import-check';
 import { cn, formatCount, listText, plural } from '../lib/utils';
-import { FileName } from './FileName';
+import { ImportFileName } from './ImportFileName';
 import { ImportCheckDetails } from './ImportCheckDetails';
 import { ImportCheckExport } from './ImportCheckExport';
 import { ImportCheckGrid } from './ImportCheckGrid';
@@ -230,7 +230,7 @@ export function ImportCheckWorkspace({
             aria-hidden="true"
           />
           <span className="flex min-w-0 font-medium">
-            <FileName name={check.fileName} />
+            <ImportFileName name={check.fileName} />
           </span>
           <HeaderLink onClick={onReplaceFile}>Replace file</HeaderLink>
           <span className="text-muted-foreground" aria-label="into">

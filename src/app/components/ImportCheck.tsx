@@ -14,7 +14,7 @@ import { useImportCheck, type CsvSource, type ImportCheckState } from '../hooks/
 import { describeExplorerError } from '../error-message';
 import { readCsvFile } from '../read-csv-file';
 import { CollectionPicker } from './CollectionPicker';
-import { FileName } from './FileName';
+import { ImportFileName } from './ImportFileName';
 import { PredictionNote } from './ImportCheckSummary';
 import { ImportCheckWorkspace } from './ImportCheckWorkspace';
 import { RetryButton } from './IncompleteViewNotice';
@@ -189,7 +189,7 @@ export function ImportCheck({
                 onClick={() => fileInput.current?.click()}
               >
                 {source ? <FileSpreadsheet size={15} /> : <Upload size={15} />}
-                {source ? <FileName name={source.fileName} /> : 'Choose CSV file'}
+                {source ? <ImportFileName name={source.fileName} /> : 'Choose CSV file'}
               </Button>
               {fileProblem ? (
                 <p className="text-sm wrap-anywhere" role="alert">
