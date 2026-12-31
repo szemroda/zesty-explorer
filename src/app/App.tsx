@@ -951,18 +951,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     if (previous) offerUndo(title, description, undefined, () => restoreView(previous));
   }
 
-  // The notice whose Undo was pressed holds focus and hands it back to where it was before, so it
-  // takes two steps to free it for the restored view's heading.
-  function releaseFocus() {
-    for (let step = 0; step < 2; step += 1) {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    }
-  }
-
   // Restores a view like opening its shared link: the token comes from the store.
   function restoreView(view: PersistedView) {
     const rootReference = view.root.reference;
-    releaseFocus();
+    // Free for the restored view's heading.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     pendingViewFocus.current = true;
     setStep('view');
     setTreeRoot(view.root);
