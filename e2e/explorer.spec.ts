@@ -927,14 +927,15 @@ test.describe('laptop layout', () => {
     // Opening Category's menu scrolled the table to reach it.
     await scrollTo(0);
     const actionsLeft = (await actions.boundingBox())?.x;
+    const titleLeft = await left('Title pinned');
     const categoryLeft = await left('Category pinned');
-    const titleLeft = (await left('Title')) ?? 0;
-    expect(categoryLeft).toBeLessThan(titleLeft);
+    const zuidLeft = (await left('ZUID')) ?? 0;
 
     await scrollTo(300);
     expect((await actions.boundingBox())?.x).toBe(actionsLeft);
     expect(await left('Category pinned')).toBe(categoryLeft);
-    expect(await left('Title')).toBe(titleLeft - 300);
+    expect(await left('Title pinned')).toBe(titleLeft);
+    expect(await left('ZUID')).toBe(zuidLeft - 300);
 
     await page.reload();
     await expect(table.getByRole('button', { name: 'Category pinned', exact: true })).toBeVisible();

@@ -32,6 +32,7 @@ import {
   createContentTableColumns,
   hasPagination,
   paginationHeight,
+  pinnedColumnIds,
   useContentTable,
 } from '../content-table-model';
 import {
@@ -220,8 +221,8 @@ export function RootTable({
     ],
   );
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 100 });
-  const [pinnedColumns, setPinnedColumns] = useState<readonly string[]>(
-    treeRoot.presentation.pinnedColumns ?? [],
+  const [pinnedColumns, setPinnedColumns] = useState(() =>
+    pinnedColumnIds(treeRoot.presentation.pinnedColumns, itemColumnDefinitions),
   );
 
   useEffect(() => {

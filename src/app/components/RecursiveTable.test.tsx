@@ -131,7 +131,7 @@ const headerNames = (table: HTMLElement) =>
 // The resize handle is a mouse-only affordance hidden from assistive technology.
 function resizeHandle(table: HTMLElement, column: string): HTMLElement {
   const handle = within(table)
-    .getByRole('columnheader', { name: column })
+    .getByRole('columnheader', { name: new RegExp(`^${column}`) })
     .querySelector<HTMLElement>('[data-slot="column-resize-handle"]');
   if (!handle) throw new Error(`No resize handle for ${column}`);
   return handle;
@@ -534,7 +534,7 @@ describe('recursive collection tables', () => {
         visibleColumns: ['title', '$status', 'parentKey', '$id'],
         statusColumnHidden: false,
         columnWidths: { title: 90 },
-        pinnedColumns: [],
+        pinnedColumns: ['title'],
       }),
     );
   });
@@ -590,12 +590,17 @@ describe('recursive collection tables', () => {
     expect(headerNames(rootRegion())).not.toContain('publishAt');
   });
 
-  it('pins root and nested columns after the row actions and remembers them', async () => {
+  it('pins the name until told otherwise, and remembers root and nested pins', async () => {
     const onPresentationChange = vi.fn();
     render(rootTable({ onPresentationChange }));
     const collection = rootRegion();
 
     await columnAction(collection, 'Child key', 'Pin column');
+    expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {
+      ...root.presentation,
+      pinnedColumns: ['title', 'childKey'],
+    });
+    await columnAction(collection, 'Title', 'Unpin column');
     expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {
       ...root.presentation,
       pinnedColumns: ['childKey'],
@@ -615,12 +620,11 @@ describe('recursive collection tables', () => {
     );
 
     const nestedTable = await expandFirstParent();
-    await columnAction(nestedTable, 'Title', 'Pin column');
+    await columnAction(nestedTable, 'Title', 'Unpin column');
     expect(onPresentationChange).toHaveBeenLastCalledWith(
       child.id,
-      expect.objectContaining({ pinnedColumns: ['title'] }),
+      expect.objectContaining({ pinnedColumns: [] }),
     );
-    expect(headerNames(nestedTable).slice(0, 2)).toEqual(['Item actions', 'Title']);
 
     await columnAction(collection, 'Child key', 'Unpin column');
     expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {

@@ -97,6 +97,14 @@ export function createContentTableColumns({
   ]);
 }
 
+/** A view's pinned columns; until it saves its own, the item's name, which says whose row it is. */
+export function pinnedColumnIds(
+  saved: readonly string[] | undefined,
+  columns: readonly ContentItemColumn[],
+): readonly string[] {
+  return saved ?? columns.flatMap((column) => (column.lead ? [column.id] : []));
+}
+
 /** Room for one to three 28px buttons, 4px apart, inside 8px of padding. */
 export function contentActionColumnWidth(canExpand: boolean, hasManagerLink: boolean): number {
   return 44 + 32 * (Number(canExpand) + Number(hasManagerLink));

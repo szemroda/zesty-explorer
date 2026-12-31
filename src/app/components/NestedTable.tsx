@@ -28,6 +28,7 @@ import {
 import { snapshotQueryKey } from '../../zesty-api';
 import {
   contentActionColumnWidth,
+  pinnedColumnIds,
   createContentTableColumns,
   useContentTable,
 } from '../content-table-model';
@@ -228,7 +229,7 @@ function stateFor(
         node.presentation.statusColumnHidden,
       ),
       columnWidths: node.presentation.columnWidths,
-      pinnedColumns: node.presentation.pinnedColumns ?? [],
+      pinnedColumns: pinnedColumnIds(node.presentation.pinnedColumns, columns),
     }
   );
 }
