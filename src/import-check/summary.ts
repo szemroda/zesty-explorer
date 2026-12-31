@@ -1,7 +1,13 @@
 // The checker's summary: groups of findings that reconcile the file's line count with the items
 // expected (lines − won't import − lines that aren't rows = items).
 import { collectionItemLimit } from '../domain';
-import { describeFileProblem, isDropped, type ImportCheck, type ReasonGroup } from './analysis';
+import {
+  describeFileProblem,
+  isDropped,
+  issueKey,
+  type ImportCheck,
+  type ReasonGroup,
+} from './analysis';
 import type { FileProblem } from './csv';
 
 export type FindingTone = 'rejected' | 'at-risk' | 'quiet';
@@ -128,6 +134,25 @@ function fileProblemFindings(problems: ImportCheck['fileProblems']): Finding[] {
       lines: new Set([problem.line]),
     }));
   });
+}
+
+/** The columns whose cells a finding is about, as header indexes. */
+export function findingColumns(
+  check: ImportCheck,
+  { column, issueKey: key }: Finding,
+): ReadonlySet<number> {
+  if (column !== undefined) return new Set([column]);
+  const affected = check.reasons.find((reason) => reason.key === key)?.affected ?? [];
+  const headers = new Set(
+    affected
+      .flatMap((row) => row.issues.filter((issue) => issueKey(issue) === key))
+      .map((issue) => issue.column),
+  );
+  return new Set(
+    check.columns
+      .filter((candidate) => candidate.status === 'kept' && headers.has(candidate.header))
+      .map(({ index }) => index),
+  );
 }
 
 /**

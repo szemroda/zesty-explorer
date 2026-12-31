@@ -5,6 +5,7 @@ import {
   describeFileProblem,
   isDropped,
   isHeaderLine,
+  issueKey,
   lineRange,
   type ColumnCheck,
   type FileLine,
@@ -34,6 +35,27 @@ const linesPerPage = 200;
 
 type KeptColumn = Extract<ColumnCheck, { readonly status: 'kept' }>;
 
+/** What the chosen finding is about. */
+interface GridFocus {
+  /** Header indexes. */
+  readonly columns: ReadonlySet<number>;
+  /** The problem its cells have, from `issueKey`. */
+  readonly issueKey: string | undefined;
+}
+
+const gutterWidth = 64;
+
+/** Scrolls sideways to the middle of a cell that the gutter or an edge of the table hides. */
+function revealSideways(scroller: HTMLElement, cell: Element) {
+  const frame = scroller.getBoundingClientRect();
+  const { left, right, width } = cell.getBoundingClientRect();
+  const start = frame.left + gutterWidth;
+  const end = frame.left + scroller.clientWidth;
+  if (left >= start && right <= end) return;
+  const middle = Math.max(0, (end - start - width) / 2);
+  scroller.scrollBy({ left: left - start - middle });
+}
+
 /** The file as a table: one row per record, blank line or unreadable line, marked by outcome. */
 export function ImportCheckGrid({
   check,
@@ -42,7 +64,7 @@ export function ImportCheckGrid({
   selectedLine,
   onSelect,
   highlight,
-  focusColumn,
+  focus,
   onMap,
   empty,
 }: {
@@ -56,8 +78,8 @@ export function ImportCheckGrid({
   readonly onMap: (header: string, field: FieldZuid | undefined) => void;
   /** Text to mark in cells. */
   readonly highlight?: string;
-  /** A header index to emphasise and scroll to. */
-  readonly focusColumn?: number;
+  /** The columns and cells to emphasise and scroll to. */
+  readonly focus: GridFocus | undefined;
   /** Shown instead of “Nothing matches.” when no line is shown. */
   readonly empty?: ReactNode;
 }) {
@@ -83,9 +105,23 @@ export function ImportCheckGrid({
     setPage(pageOf(selectedLine) ?? 0);
   }
   const scroller = useRef<HTMLDivElement>(null);
+  // Other lines start at the top, at the first cell that made them match; the left edge otherwise.
   useLayoutEffect(() => {
-    scroller.current?.scrollTo({ top: 0 });
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollTo({ top: 0 });
+    const target = element.querySelector('[data-found], mark, th[data-focused]');
+    if (target) revealSideways(element, target);
+    else element.scrollTo({ left: 0 });
   }, [filter]);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const row = element?.querySelector(`tr[data-line="${selectedLine}"]`);
+    if (!element || !row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    const problem = row.querySelector('[data-found]') ?? row.querySelector('[data-primary]');
+    if (problem) revealSideways(element, problem);
+  }, [selectedLine]);
   const pageCount = Math.max(1, Math.ceil(lines.length / linesPerPage));
   const pageIndex = Math.min(page, pageCount - 1);
   const pageLines = lines.slice(pageIndex * linesPerPage, (pageIndex + 1) * linesPerPage);
@@ -132,7 +168,7 @@ export function ImportCheckGrid({
                   key={column.index}
                   column={column}
                   check={check}
-                  focused={column.index === focusColumn}
+                  focused={focus?.columns.has(column.index) ?? false}
                   onMap={onMap}
                 />
               ))}
@@ -165,7 +201,7 @@ export function ImportCheckGrid({
                 selected={entry.line === selectedLine}
                 onSelect={onSelect}
                 highlight={highlight}
-                focusColumn={focusColumn}
+                focus={focus}
               />
             ))}
           </tbody>
@@ -340,7 +376,7 @@ function GridRow({
   selected,
   onSelect,
   highlight,
-  focusColumn,
+  focus,
 }: {
   readonly entry: FileLine;
   readonly check: ImportCheck;
@@ -349,7 +385,7 @@ function GridRow({
   readonly selected: boolean;
   readonly onSelect: (line: number) => void;
   readonly highlight: string | undefined;
-  readonly focusColumn: number | undefined;
+  readonly focus: GridFocus | undefined;
 }) {
   const rowClass = cn(
     'group scroll-mt-10 scroll-mb-4 cursor-pointer',
@@ -407,6 +443,12 @@ function GridRow({
   const { row, problem } = entry;
   const lineNumbers = Array.from({ length: row.record.lineSpan }, (_, index) => entry.line + index);
   const { primary } = row;
+  // Of a cell's problems, the one the chosen finding is about.
+  const issueIn = (column: ColumnCheck) => {
+    if (column.status === 'shadowed') return undefined;
+    const issues = row.issues.filter((issue) => issue.column === column.header);
+    return issues.find((issue) => issueKey(issue) === focus?.issueKey) ?? issues[0];
+  };
   return (
     <tr data-line={entry.line} className={rowClass} onClick={() => onSelect(entry.line)}>
       <Gutter
@@ -424,19 +466,20 @@ function GridRow({
           key={column.index}
           column={column}
           value={row.record.cells[column.index] ?? ''}
-          issue={
-            column.status === 'shadowed'
-              ? undefined
-              : row.issues.find((issue) => issue.column === column.header)
-          }
+          issue={issueIn(column)}
+          primary={primary !== undefined && issueIn(column) === primary}
           fileProblem={problem !== undefined}
           highlight={highlight}
-          focused={column.index === focusColumn}
+          focused={focus?.columns.has(column.index) ?? false}
+          found={focus?.issueKey !== undefined && hasKey(issueIn(column), focus.issueKey)}
         />
       ))}
     </tr>
   );
 }
+
+const hasKey = (issue: RowIssue | undefined, key: string) =>
+  issue !== undefined && issueKey(issue) === key;
 
 function Gutter({
   lines,
@@ -502,10 +545,16 @@ function Cell({
   fileProblem,
   highlight,
   focused,
+  primary,
+  found,
 }: {
   readonly column: ColumnCheck;
   readonly value: string;
   readonly issue: RowIssue | undefined;
+  /** The issue decides the row's outcome. */
+  readonly primary: boolean;
+  /** The issue is the one the chosen finding is about. */
+  readonly found: boolean;
   readonly fileProblem: boolean;
   readonly highlight: string | undefined;
   readonly focused: boolean;
@@ -529,6 +578,8 @@ function Cell({
   const tone = issue ? (issue.certainty === 'possible' ? 'at-risk' : 'rejected') : undefined;
   return (
     <td
+      data-primary={primary || undefined}
+      data-found={found || undefined}
       className={cn(
         'border-border/60 relative max-w-64 border-r border-b p-0 align-top',
         isDropped(column) && 'text-muted-foreground/60',

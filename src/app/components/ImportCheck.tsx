@@ -16,6 +16,7 @@ import {
   fileLines,
   canBePathPart,
   describeFileProblem,
+  findingColumns,
   findingsBesideRows,
   isHeaderLine,
   mapColumn,
@@ -252,24 +253,11 @@ function Workspace({
   // A filter can hide the chosen line; its details close with it.
   const selected = visible.find((line) => line.line === selectedLine);
   const openLine = selected?.line;
+  const focus = useMemo(
+    () => finding && { columns: findingColumns(check, finding), issueKey: finding.issueKey },
+    [check, finding],
+  );
   const attentionCount = useMemo(() => lines.filter(needsAttention).length, [lines]);
-
-  useEffect(() => {
-    if (selectedLine === undefined) return;
-    contents.current
-      ?.querySelector(`[data-line="${selectedLine}"]`)
-      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [selectedLine]);
-
-  // A column finding scrolls to its column; anything else starts at the left.
-  useEffect(() => {
-    const focused = contents.current?.querySelector('[data-focused]');
-    if (focused) {
-      focused.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
-      return;
-    }
-    contents.current?.querySelector('[role="region"]')?.scrollTo({ left: 0, behavior: 'smooth' });
-  }, [findingId]);
 
   function pick(id: string) {
     setFindingId((current) => (current === id ? undefined : id));
@@ -476,7 +464,7 @@ function Workspace({
             }}
             onMap={(header, field) => onMappingChange(mapColumn(check.mapping, header, field))}
             {...(query.kind === 'text' ? { highlight: query.text } : {})}
-            {...(finding?.column !== undefined ? { focusColumn: finding.column } : {})}
+            focus={focus}
             {...(gridEmpty ? { empty: gridEmpty } : {})}
           />
         </section>
