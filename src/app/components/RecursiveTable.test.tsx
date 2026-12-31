@@ -436,28 +436,26 @@ describe('recursive collection tables', () => {
     );
   });
 
-  it('says where a search found an item when its row does not show it', () => {
-    const search = (freeText: string, visibleColumns = ['*']) =>
-      rootTable({
-        treeRoot: { ...root, presentation: { ...root.presentation, freeText, visibleColumns } },
-      });
-    const name = () => within(rootRegion()).getByRole('button', { name: 'Parent 1' });
+  it('names the fields where a search found each item in a column of its own', () => {
+    const search = (freeText: string) =>
+      rootTable({ treeRoot: { ...root, presentation: { ...root.presentation, freeText } } });
+    const places = () => {
+      const column = headerNames(rootRegion()).indexOf('Found in');
+      return within(rootRegion()).getAllByRole('row')[1]!.querySelectorAll('td')[column];
+    };
 
-    const { rerender, unmount } = render(search('Parent 1'));
-    expect(name()).not.toHaveAccessibleDescription();
+    const { rerender } = render(search(''));
+    expect(headerNames(rootRegion())).not.toContain('Found in');
 
     rerender(search('"Child 1"'));
-    expect(name()).toHaveAccessibleDescription('Found in Children › Title');
+    expect(headerNames(rootRegion()).slice(1, 5)).toEqual(['Title', 'ZUID', 'Found in', 'Status']);
+    expect(places()).toHaveTextContent('Children › Title');
 
-    rerender(search('Parent value-1', ['title']));
-    expect(name()).toHaveAccessibleDescription('Found in optional');
+    rerender(search('Parent value-1'));
+    expect(places()).toHaveTextContent('Title, optional');
 
-    // On show, but past the edge of a narrow table.
-    unmount();
-    const narrow = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300);
-    render(search('Parent value-1', ['title', 'optional']));
-    expect(name()).toHaveAccessibleDescription('Found in optional');
-    narrow.mockRestore();
+    rerender(search(generated.parents.items[1]!.id));
+    expect(places()).toHaveTextContent('ZUID');
   });
 
   it('adds a filter on a column from its header menu', async () => {

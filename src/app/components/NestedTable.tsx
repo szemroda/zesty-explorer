@@ -50,6 +50,7 @@ import {
   visibleColumnIds,
   statusColumnId,
 } from '../content-item-presentation';
+import { searchPlaces } from '../search-hits';
 import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
 import type { NamesOffer } from './ColumnMenu';
@@ -341,6 +342,7 @@ function NestedTableContent(props: NestedTableProps) {
     renderStatus: (item) => (
       <PublicationStatusCell item={item} reference={{ ...node.reference, itemZuid: item.id }} />
     ),
+    foundIn: searchPlaces(node, graph, loadedView, sharedState.freeText),
   });
   const sorting: SortingState = [
     {
@@ -559,7 +561,7 @@ function NestedTableContent(props: NestedTableProps) {
           label={node.name}
           reference={node.reference}
           canExpand={canExpand}
-          search={{ node, graph, loadedView, freeText: sharedState.freeText }}
+          freeText={sharedState.freeText}
           filterContext={filterContext}
           namesOffer={(columnId) => namesOffer(node.id, columnId)}
           onOpenDetails={onOpenDetails}

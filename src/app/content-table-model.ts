@@ -50,11 +50,16 @@ export function hasPagination(itemCount: number): boolean {
 /** The row actions column, always pinned first. */
 export const actionsColumnId = 'actions';
 
+/** The column that says where a search found each item; there only while the table has a search. */
+export const foundInColumnId = '$found';
+
 interface CreateContentTableColumnsOptions {
   readonly definitions: readonly ContentItemColumn[];
   readonly actionColumnWidth: number;
   readonly renderValue: (value: unknown, column: ContentValueColumn) => ReactNode;
   readonly renderStatus: (item: ContentItem) => ReactNode;
+  /** Names the fields where a search found the item, while the table has a search. */
+  readonly foundIn: ((item: ContentItem) => string) | undefined;
 }
 
 export function createContentTableColumns({
@@ -62,7 +67,22 @@ export function createContentTableColumns({
   actionColumnWidth,
   renderValue,
   renderStatus,
+  foundIn,
 }: CreateContentTableColumnsOptions) {
+  const foundInColumns = foundIn
+    ? [
+        contentColumnHelper.display({
+          id: foundInColumnId,
+          header: 'Found in',
+          size: 170,
+          enableSorting: false,
+          enableHiding: false,
+          enableResizing: false,
+          enablePinning: false,
+          cell: ({ row }) => foundIn(row.original),
+        }),
+      ]
+    : [];
   return contentColumnHelper.columns([
     contentColumnHelper.display({
       id: actionsColumnId,
@@ -73,26 +93,32 @@ export function createContentTableColumns({
       enableResizing: false,
       enablePinning: false,
     }),
-    ...definitions.map((column) =>
+    ...definitions.flatMap((column) =>
       column.kind === 'status'
-        ? contentColumnHelper.display({
-            id: column.id,
-            header: column.label,
-            size: column.defaultWidth,
-            enableSorting: false,
-            cell: ({ row }) => renderStatus(row.original),
-          })
-        : contentColumnHelper.accessor((item) => column.read(item), {
-            id: column.id,
-            header: column.label,
-            size: column.defaultWidth,
-            enableSorting: column.sortable,
-            meta: {
-              ...(column.lead && { lead: true }),
-              ...(column.numeric && { numeric: true }),
-            },
-            cell: ({ getValue }) => renderValue(getValue(), column),
-          }),
+        ? [
+            // After the name and the ZUID, so those stay where they are when a search starts.
+            ...foundInColumns,
+            contentColumnHelper.display({
+              id: column.id,
+              header: column.label,
+              size: column.defaultWidth,
+              enableSorting: false,
+              cell: ({ row }) => renderStatus(row.original),
+            }),
+          ]
+        : [
+            contentColumnHelper.accessor((item) => column.read(item), {
+              id: column.id,
+              header: column.label,
+              size: column.defaultWidth,
+              enableSorting: column.sortable,
+              meta: {
+                ...(column.lead && { lead: true }),
+                ...(column.numeric && { numeric: true }),
+              },
+              cell: ({ getValue }) => renderValue(getValue(), column),
+            }),
+          ],
     ),
   ]);
 }

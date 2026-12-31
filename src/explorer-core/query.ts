@@ -515,7 +515,6 @@ function itemContains(
 export interface SearchHit {
   /** The nodes that lead to the item, below the one searched; empty for the searched item itself. */
   readonly nodePath: readonly CollectionNodeId[];
-  readonly item: ContentItem;
   /** Empty when the phrase is the item's own ZUID. */
   readonly fieldNames: readonly string[];
 }
@@ -546,7 +545,7 @@ export function searchHitFinder(
           scalarText(value).some((text) => text.includes(phrase)) ||
           graph.relatedTexts(owner, item, name)?.some(matches),
       );
-      return { nodePath, item, fieldNames: holding.map(([name]) => name) };
+      return { nodePath, fieldNames: holding.map(([name]) => name) };
     }
     for (const childNodeId of graph.childNodeIds(owner)) {
       for (const childId of graph.relatedItemIds(childNodeId, itemId)) {
