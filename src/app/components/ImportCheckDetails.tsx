@@ -225,17 +225,16 @@ function DetailsBody({
                 key={column.index}
                 className={cn('grid gap-0.5', isDropped(column) && 'opacity-60')}
               >
-                <dt className="text-muted-foreground flex items-center gap-1.5">
+                <dt className="text-muted-foreground">
                   {tone ? (
                     <span
-                      className={cn('size-2 shrink-0 rounded-full', toneDot[tone])}
+                      className={cn('mr-1.5 inline-block size-2 rounded-full', toneDot[tone])}
                       aria-hidden="true"
                     />
                   ) : null}
-                  <span className="font-mono">{column.header}</span>
+                  <span className="font-mono">{column.header}</span>{' '}
                   <span aria-hidden="true">→</span>
-                  <span className="sr-only">goes to</span>
-                  <span>{target}</span>
+                  <span className="sr-only">goes to</span> {target}
                 </dt>
                 <dd
                   className={cn(

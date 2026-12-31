@@ -14,6 +14,7 @@ import { useImportCheck, type CsvSource, type ImportCheckState } from '../hooks/
 import { describeExplorerError } from '../error-message';
 import { readCsvFile } from '../read-csv-file';
 import { CollectionPicker } from './CollectionPicker';
+import { FileName } from './FileName';
 import { PredictionNote } from './ImportCheckSummary';
 import { ImportCheckWorkspace } from './ImportCheckWorkspace';
 import { RetryButton } from './IncompleteViewNotice';
@@ -143,7 +144,7 @@ export function ImportCheck({
       ) : (
         <div className="grid min-h-[calc(100vh-72px)] place-items-center p-6">
           <section
-            className="grid w-full max-w-md gap-5"
+            className="grid w-full max-w-md grid-cols-[minmax(0,1fr)] gap-5"
             aria-labelledby="import-check-title"
             // Escape closes the picker's list first. Its closed field would clear itself.
             onKeyDownCapture={(event) => {
@@ -179,10 +180,10 @@ export function ImportCheck({
                 onClick={() => fileInput.current?.click()}
               >
                 {source ? <FileSpreadsheet size={15} /> : <Upload size={15} />}
-                {source ? source.fileName : 'Choose CSV file'}
+                {source ? <FileName name={source.fileName} /> : 'Choose CSV file'}
               </Button>
               {fileProblem ? (
-                <p className="text-sm" role="alert">
+                <p className="text-sm wrap-anywhere" role="alert">
                   <span className="text-destructive font-medium">{fileProblem.problem}</span>{' '}
                   <span className="text-muted-foreground">{fileProblem.recovery}</span>
                 </p>

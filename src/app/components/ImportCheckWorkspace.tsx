@@ -27,6 +27,7 @@ import {
   type ImportMapping,
 } from '../../import-check';
 import { cn, listText } from '../lib/utils';
+import { FileName } from './FileName';
 import { ImportCheckDetails } from './ImportCheckDetails';
 import { ImportCheckExport } from './ImportCheckExport';
 import { ImportCheckGrid } from './ImportCheckGrid';
@@ -217,7 +218,9 @@ export function ImportCheckWorkspace({
             className="text-muted-foreground shrink-0"
             aria-hidden="true"
           />
-          <span className="truncate font-medium">{check.fileName}</span>
+          <span className="flex min-w-0 font-medium">
+            <FileName name={check.fileName} />
+          </span>
           <HeaderLink onClick={onReplaceFile}>Replace file</HeaderLink>
           <span className="text-muted-foreground" aria-label="into">
             →
@@ -486,7 +489,7 @@ function GridHeading({
   if (search !== undefined) {
     return (
       <div className={base} role="status">
-        <span className="text-muted-foreground">
+        <span className="text-muted-foreground truncate">
           {shown === 1 ? '1 match' : `${shown} matches`} for “{search}”
         </span>
       </div>
