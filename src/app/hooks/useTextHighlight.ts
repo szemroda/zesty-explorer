@@ -2,6 +2,9 @@ import { useEffect, type RefObject } from 'react';
 
 const highlightName = 'search-match';
 
+// The text each highlighted range marks.
+const markedTexts = new WeakMap<AbstractRange, string>();
+
 // Every caller shares one highlight, since the browser finds highlights by name.
 function sharedHighlight(): Highlight | undefined {
   if (typeof Highlight === 'undefined') return undefined;
@@ -10,8 +13,11 @@ function sharedHighlight(): Highlight | undefined {
   return highlight;
 }
 
-/** The parts of the element's text that match, across the elements that format it. */
-function matchingRanges(element: Element, pattern: RegExp): readonly Range[] {
+/**
+ * The parts of the element's text that match, across the elements that format it. Static, since
+ * the browser updates every live range each time an element leaves the page.
+ */
+function matchingRanges(element: Element, pattern: RegExp): readonly StaticRange[] {
   const texts: { readonly node: Text; readonly start: number }[] = [];
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   let whole = '';
@@ -24,9 +30,13 @@ function matchingRanges(element: Element, pattern: RegExp): readonly Range[] {
     const end = match.index + match[0].length;
     const from = texts.findLast(({ start }) => start <= match.index)!;
     const to = texts.findLast(({ start }) => start < end)!;
-    const range = document.createRange();
-    range.setStart(from.node, match.index - from.start);
-    range.setEnd(to.node, end - to.start);
+    const range = new StaticRange({
+      startContainer: from.node,
+      startOffset: match.index - from.start,
+      endContainer: to.node,
+      endOffset: end - to.start,
+    });
+    markedTexts.set(range, match[0].toLowerCase());
     return range;
   });
 }
@@ -34,10 +44,10 @@ function matchingRanges(element: Element, pattern: RegExp): readonly Range[] {
 /** The texts tinted in an element, so a preview of it can tint them too. */
 export function tintedTexts(element: Element): readonly string[] {
   if (typeof Highlight === 'undefined') return [];
-  const ranges = [...(CSS.highlights.get(highlightName) ?? [])].filter(
-    (range): range is Range => range instanceof Range && element.contains(range.startContainer),
-  );
-  return [...new Set(ranges.map((range) => range.toString().toLowerCase()))];
+  const texts = [...(CSS.highlights.get(highlightName) ?? [])]
+    .filter((found) => element.contains(found.startContainer))
+    .map((found) => markedTexts.get(found)!);
+  return [...new Set(texts)];
 }
 
 /**
@@ -53,7 +63,7 @@ export function useTextHighlight(
     const element = container.current;
     const highlight = pattern && element ? sharedHighlight() : undefined;
     if (!pattern || !element || !highlight) return;
-    let ranges: readonly Range[] = [];
+    let ranges: readonly StaticRange[] = [];
     let frame = 0;
     const clear = () => ranges.forEach((range) => highlight.delete(range));
     const mark = () => {

@@ -197,6 +197,13 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
   }
   const sortTiming = summarizeChanges(sortSamples);
 
+  const pageSamples: ChangeTiming[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    const nextPage = page.getByRole('button', { name: 'Next page' });
+    pageSamples.push(await changeTimingAfterClick(nextPage, pageRows, 100));
+  }
+  const pageTiming = summarizeChanges(pageSamples);
+
   await page.getByRole('button', { name: /^Add related collections to / }).click();
   await page.getByRole('button', { name: 'Other collection or custom relationship…' }).click();
   await page
@@ -249,6 +256,7 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
     filter: filterTiming,
     typing: { p50: percentile(typingSamples, 0.5), p95: percentile(typingSamples, 0.95) },
     sort: sortTiming,
+    page: pageTiming,
     expansion: expansionTiming,
     longTaskP95: percentile(metrics.longTasks, 0.95),
     mountedRows: await page.locator('tbody > tr').count(),
@@ -261,8 +269,11 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
   expect(filterTiming.p95).toBeLessThan(600 * 2);
   expect(percentile(typingSamples, 0.95)).toBeLessThan(100);
   expect(percentile(typingSamples, 0.95)).toBeLessThan(12 * 2);
-  expect(sortTiming.p50).toBeLessThan(250);
-  expect(sortTiming.p95).toBeLessThan(250);
+  expect(sortTiming.p50).toBeLessThan(80);
+  expect(sortTiming.p95).toBeLessThan(100);
+  expect(sortTiming.settledP95).toBeLessThan(400);
+  expect(pageTiming.p95).toBeLessThan(100);
+  expect(pageTiming.settledP95).toBeLessThan(400);
   expect(expansionTiming.p95).toBeLessThan(100);
   expect(expansionTiming.p95).toBeLessThan(40 * 2);
   expect(await page.locator('tbody > tr').count()).toBeLessThanOrEqual(100);

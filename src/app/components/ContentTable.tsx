@@ -1,3 +1,4 @@
+import { FlexRender } from '@tanstack/react-table';
 import { ChevronDown, ChevronLeft, ChevronRight, Eye, ExternalLink } from 'lucide-react';
 import {
   Fragment,
@@ -6,11 +7,13 @@ import {
   type ReactNode,
   use,
   useCallback,
+  useDeferredValue,
   useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import type { CollectionReference, ContentItem } from '../../domain';
 import { searchPhrases } from '../../explorer-core';
 import {
@@ -69,6 +72,7 @@ interface ContentTableGridProps {
 }
 
 type ContentTableRowModel = ReturnType<ContentTableInstance['getRowModel']>['rows'][number];
+type ContentTableColumn = ReturnType<ContentTableInstance['getStartVisibleLeafColumns']>[number];
 
 /**
  * Sticky placement of the cell at `index` among a row's visible cells. The row actions and pinned
@@ -118,12 +122,12 @@ const gridCellFocus =
   'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
 
 interface ContentTableBodyRowProps {
-  readonly table: ContentTableInstance;
   readonly row: ContentTableRowModel;
+  /** The visible columns, in the order their cells render. */
+  readonly columns: readonly ContentTableColumn[];
   readonly reference: CollectionReference;
   readonly canExpand: boolean;
   readonly expanded: boolean;
-  readonly visibleColumnCount: number;
   /** How many leading cells stay in place, from `stickyColumnCount`. */
   readonly stickyCount: number;
   readonly toggleExpanded: (itemId: ContentItem['id'], collapsing: HTMLElement | null) => void;
@@ -163,18 +167,38 @@ function ItemNameButton({
   );
 }
 
+/**
+ * Whether a row would render the same. The table makes new row objects as items are filtered or
+ * sorted, and new column lists on every render, so their contents are compared.
+ */
+function sameBodyRow(left: ContentTableBodyRowProps, right: ContentTableBodyRowProps): boolean {
+  return (
+    left.row.original === right.row.original &&
+    left.columns.length === right.columns.length &&
+    left.columns.every((column, index) => column === right.columns[index]) &&
+    left.reference === right.reference &&
+    left.canExpand === right.canExpand &&
+    left.expanded === right.expanded &&
+    left.stickyCount === right.stickyCount &&
+    left.toggleExpanded === right.toggleExpanded &&
+    left.onOpenDetails === right.onOpenDetails &&
+    // Only an expanded row shows its related tables.
+    (!right.expanded || left.renderExpandedRow === right.renderExpandedRow)
+  );
+}
+
 const ContentTableBodyRow = memo(function ContentTableBodyRow({
-  table,
   row,
+  columns,
   reference,
   canExpand,
   expanded,
-  visibleColumnCount,
   stickyCount,
   toggleExpanded,
   onOpenDetails,
   renderExpandedRow,
 }: ContentTableBodyRowProps) {
+  const cells = row.getAllCellsByColumnId();
   return (
     <Fragment>
       {/* Expanded, the row sticks over the table's header while its related tables scroll by, so it
@@ -183,7 +207,8 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
         {...gridRowAttribute}
         className={`group hover:bg-transparent ${expanded ? 'sticky-to-window sticky z-8' : ''}`}
       >
-        {row.getVisibleCells().map((cell, index) => {
+        {columns.map((column, index) => {
+          const cell = cells[column.id]!;
           const placement = pinnedCellPlacement(index, stickyCount);
           return (
             <TableCell
@@ -191,16 +216,16 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
               className={cn(
                 gridCellFocus,
                 'h-10 max-w-[520px] border-b border-divider-subtle px-3 py-1 align-middle whitespace-nowrap group-hover:bg-surface-hover',
-                cell.column.columnDef.meta?.lead ? 'font-medium' : 'text-foreground/80',
-                cell.column.columnDef.meta?.numeric && 'text-right tabular-nums',
+                column.columnDef.meta?.lead ? 'font-medium' : 'text-foreground/80',
+                column.columnDef.meta?.numeric && 'text-right tabular-nums',
                 index < stickyCount && 'z-3 bg-panel',
                 expanded && 'bg-surface-header',
-                cell.column.id === actionsColumnId && 'px-2',
+                column.id === actionsColumnId && 'px-2',
                 placement.className,
               )}
               style={placement.style}
             >
-              {cell.column.id === actionsColumnId ? (
+              {column.id === actionsColumnId ? (
                 <ContentItemActions
                   item={row.original}
                   reference={reference}
@@ -211,12 +236,12 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
                   }
                   onOpenDetails={onOpenDetails}
                 />
-              ) : cell.column.columnDef.meta?.lead && !isBlankValue(cell.getValue()) ? (
+              ) : column.columnDef.meta?.lead && !isBlankValue(cell.getValue()) ? (
                 <ItemNameButton onOpen={(trigger) => onOpenDetails(row.original, trigger)}>
-                  <table.FlexRender cell={cell} />
+                  <FlexRender cell={cell} />
                 </ItemNameButton>
               ) : (
-                <table.FlexRender cell={cell} />
+                <FlexRender cell={cell} />
               )}
             </TableCell>
           );
@@ -226,7 +251,7 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
         <TableRow className="hover:bg-transparent">
           <TableCell
             className="h-auto bg-surface-recessed p-0 hover:bg-surface-recessed"
-            colSpan={visibleColumnCount}
+            colSpan={columns.length}
           >
             {/* Pinned to the scroller's visible width, so scrolling it never moves related tables. */}
             <div className="sticky left-0 z-6 w-[100cqw] bg-surface-recessed">
@@ -237,7 +262,35 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
       ) : null}
     </Fragment>
   );
-});
+}, sameBodyRow);
+
+// More rows than a window shows at once.
+const firstRowCount = 30;
+// Every collapsed row's height, in pixels.
+const rowHeight = 40;
+const noRows: readonly ContentTableRowModel[] = [];
+
+/**
+ * A page of rows in two steps: the first ones at once, the rest right after they are on screen, so
+ * sorting, searching, and paging answer sooner. Rows on the page before stay, with their state.
+ * `completeRows` renders the rest now, for a key or a press that may need the whole page.
+ */
+function useRowsInSteps(rows: readonly ContentTableRowModel[]) {
+  const settledRows = useDeferredValue(rows, noRows);
+  const [completedRows, setCompletedRows] = useState(noRows);
+  const steps = useMemo(() => {
+    if (settledRows === rows || completedRows === rows) return { shownRows: rows, missingRows: 0 };
+    const kept = new Set(settledRows.map((row) => row.original.id));
+    const shownRows = rows.filter(
+      (row, index) => index < firstRowCount || kept.has(row.original.id),
+    );
+    return { shownRows, missingRows: rows.length - shownRows.length };
+  }, [completedRows, rows, settledRows]);
+  const completeRows = () => {
+    if (steps.missingRows > 0) flushSync(() => setCompletedRows(rows));
+  };
+  return { ...steps, completeRows };
+}
 
 export function ContentTableGrid({
   table,
@@ -329,6 +382,7 @@ export function ContentTableGrid({
   const visibleColumnCount = visibleColumns.length;
   const allHidden = visibleColumns.every((column) => column.id === actionsColumnId);
   const { rows } = table.getRowModel();
+  const { shownRows, missingRows, completeRows } = useRowsInSteps(rows);
   const foundWords = useMemo(() => {
     const phrases = searchPhrases(freeText);
     return phrases.length > 0 ? termsPattern(phrases) : undefined;
@@ -359,6 +413,8 @@ export function ContentTableGrid({
             role="grid"
             tabIndex={-1}
             {...navigation}
+            onKeyDownCapture={completeRows}
+            onPointerDownCapture={completeRows}
             onCopy={onCopy}
             className="border-separate border-spacing-0 text-xs outline-none"
             style={{
@@ -459,21 +515,23 @@ export function ContentTableGrid({
                   </TableCell>
                 </TableRow>
               ) : null}
-              {(allHidden ? [] : rows).map((row) => (
+              {(allHidden ? [] : shownRows).map((row) => (
                 <ContentTableBodyRow
                   key={row.original.id}
-                  table={table}
                   row={row}
+                  columns={visibleColumns}
                   reference={reference}
                   canExpand={canExpand}
                   expanded={expanded.has(row.original.id)}
-                  visibleColumnCount={visibleColumnCount}
                   stickyCount={stickyCount}
                   toggleExpanded={toggleExpanded}
                   onOpenDetails={onOpenDetails}
                   renderExpandedRow={renderExpandedRow}
                 />
               ))}
+              {missingRows > 0 && !allHidden ? (
+                <tr aria-hidden="true" style={{ height: missingRows * rowHeight }} />
+              ) : null}
             </TableBody>
           </Table>
         </div>
