@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   EyeOff,
+  FoldHorizontal,
   ListFilter,
   Pin,
   PinOff,
@@ -24,6 +25,8 @@ export interface ColumnHeader {
   readonly sort: (direction: 'asc' | 'desc') => void;
   /** The editor for a new filter on this column; undefined for a column no filter can test. */
   readonly filterEditor: ((onDone: () => void) => ReactNode) | undefined;
+  /** Makes the column as wide as its header and values need. */
+  readonly fitToContent: (header: HTMLTableCellElement) => void;
   readonly hide: () => void;
   /** Pinned columns lead the table and, where there is room, stay in place as it scrolls sideways. */
   readonly pinned: boolean;
@@ -142,6 +145,16 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
               <MenuSeparator />
             </>
           ) : null}
+          <MenuButton
+            icon={<FoldHorizontal size={14} />}
+            onClick={() => {
+              const cell = trigger.current?.closest('th');
+              setOpen(false);
+              if (cell) header.fitToContent(cell);
+            }}
+          >
+            Fit to content
+          </MenuButton>
           <MenuButton
             icon={header.pinned ? <PinOff size={14} /> : <Pin size={14} />}
             disabled={!header.pinned && !header.hasRoomToStick}

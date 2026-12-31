@@ -30,6 +30,7 @@ import {
   isBlankValue,
 } from '../content-item-presentation';
 import { columnFilterField } from '../filter-fields';
+import { fittingColumnWidth } from '../fit-column';
 import { unseenSearchHits, type TableSearch } from '../search-hits';
 import { termsPattern } from '../picker-list';
 import { useCellCopy } from '../hooks/useCellCopy';
@@ -282,6 +283,10 @@ export function ContentTableGrid({
   const { startAtTop, keepRow, reveal } = useReadingPlace(scroller, dock);
   const navigation = useGridNavigation(scroller, reveal);
   const { copied, onCopy } = useCellCopy();
+  const fitToContent = (header: HTMLTableCellElement, columnId: string) => {
+    const width = fittingColumnWidth(header);
+    table.setColumnSizing((sizing) => ({ ...sizing, [columnId]: width }));
+  };
   const hintId = useId();
   // Set once the user pages or sorts, so only the table they used announces its rows.
   const [announced, setAnnounced] = useState<'page' | 'sort'>();
@@ -428,6 +433,7 @@ export function ContentTableGrid({
                                   header.column.toggleSorting(direction === 'desc'),
                                 ),
                               filterEditor: columnFilterEditor(header.column.id),
+                              fitToContent: (cell) => fitToContent(cell, header.column.id),
                               hide: () => header.column.toggleVisibility(false),
                               pinned: header.column.getIsPinned() === 'start',
                               hasRoomToStick: header.column.getIsPinned()
@@ -447,6 +453,10 @@ export function ContentTableGrid({
                             className="absolute inset-y-1.5 -right-0.5 w-1.5 cursor-col-resize rounded-full hover:bg-accent/50"
                             onMouseDown={header.getResizeHandler()}
                             onTouchStart={header.getResizeHandler()}
+                            onDoubleClick={(event) => {
+                              const cell = event.currentTarget.closest('th');
+                              if (cell) fitToContent(cell, header.column.id);
+                            }}
                           />
                         ) : null}
                       </TableHead>
