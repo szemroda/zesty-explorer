@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { CollectionNode, ContentScope, ModelZuid } from '../../domain';
 import { flattenCollectionNodes, nodesByLoadState, type LoadedView } from '../load-view';
 import { listNames } from '../lib/utils';
@@ -14,6 +14,18 @@ interface IncompleteViewNoticeProps {
   readonly finalFocus: RefObject<HTMLElement | null>;
 }
 
+/** A line under a table's toolbar about data it is missing. */
+export function MissingDataNotice({ children }: { readonly children: ReactNode }) {
+  return (
+    <div
+      className="flex items-center justify-between gap-4 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
+      role="status"
+    >
+      {children}
+    </div>
+  );
+}
+
 /** Names the view's collections that failed to load or loaded only in part; nothing while all is well. */
 export function IncompleteViewNotice({
   root,
@@ -27,10 +39,7 @@ export function IncompleteViewNotice({
   const unknown = nodes.filter(({ reference }) => failedPublications.has(reference.modelZuid));
   if (failed.length + partial.length + unknown.length === 0) return null;
   return (
-    <div
-      className="flex items-center justify-between gap-4 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
-      role="status"
-    >
+    <MissingDataNotice>
       <div className="grid gap-1">
         {failed.length > 0 ? (
           <p className="m-0">
@@ -52,7 +61,7 @@ export function IncompleteViewNotice({
         ) : null}
       </div>
       {failed.length + unknown.length > 0 ? <RetryButton {...retry} /> : null}
-    </div>
+    </MissingDataNotice>
   );
 }
 

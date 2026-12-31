@@ -41,6 +41,7 @@ import {
   initialColumnVisibility,
   cellText,
   sortForColumn,
+  statusColumnId,
   visibleColumnIds,
 } from '../content-item-presentation';
 import {
@@ -58,7 +59,7 @@ import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
 import { IncompleteViewNotice } from './IncompleteViewNotice';
 import { NestedTable, type SharedNodeTableState } from './NestedTable';
 import { RootTableExport } from './TableExport';
-import { PublicationStatusCell } from './PublicationStatusCell';
+import { PublicationStatusCell, PublicationStatusNotice } from './PublicationStatusCell';
 import { ScrollDockProvider } from './ScrollDock';
 import { TableSkeleton } from './TableSkeleton';
 import { UncertainResults } from './UncertainResults';
@@ -462,6 +463,11 @@ export function RootTable({
           onRetry={onRetry}
           finalFocus={filterButton}
         />
+        {/* The notice above already names a status that filters read. */}
+        {columnVisibility[statusColumnId] !== false &&
+        !graph.failedPublications.has(reference.modelZuid) ? (
+          <PublicationStatusNotice name={title} reference={reference} finalFocus={filterButton} />
+        ) : null}
         {snapshot.items.length === 0 ? (
           <p className="m-0 p-7 text-center text-sm text-muted-foreground">
             {contentScope.state === 'published'

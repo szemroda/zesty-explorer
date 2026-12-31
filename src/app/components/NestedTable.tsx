@@ -51,7 +51,7 @@ import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { cn, shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
-import { PublicationStatusCell } from './PublicationStatusCell';
+import { PublicationStatusCell, PublicationStatusNotice } from './PublicationStatusCell';
 import { NestedTableExport } from './TableExport';
 import { TableSkeleton } from './TableSkeleton';
 import { UncertainResults } from './UncertainResults';
@@ -540,6 +540,15 @@ function NestedTableContent(props: NestedTableProps) {
           relationship to repair it.
         </p>
       ) : null}
+      {nothingRelated ||
+      sharedState.hiddenColumns.has(statusColumnId) ||
+      graph.failedPublications.has(node.reference.modelZuid) ? null : (
+        <PublicationStatusNotice
+          name={node.name}
+          reference={node.reference}
+          finalFocus={filterButton}
+        />
+      )}
       {nothingRelated ? null : (
         <ContentTableGrid
           table={table}

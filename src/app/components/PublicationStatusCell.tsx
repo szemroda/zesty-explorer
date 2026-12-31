@@ -16,7 +16,12 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { ContentItem, ContentItemReference, ContentItemVersion } from '../../domain';
+import type {
+  CollectionReference,
+  ContentItem,
+  ContentItemReference,
+  ContentItemVersion,
+} from '../../domain';
 import type { BackgroundStanding } from '../../zesty-api';
 import { explorerFailure } from '../hooks/explorer-query';
 import { modelPublicationsQuery } from '../hooks/model-publications-query';
@@ -31,6 +36,7 @@ import { useNearViewport } from '../hooks/useNearViewport';
 import { contentItemVersionNumber } from '../item-version-preview';
 import { publicationStatus, type PublicationStatus } from '../publication-status';
 import { cn } from '../lib/utils';
+import { MissingDataNotice, RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
@@ -254,22 +260,24 @@ function ConnectedPublicationStatusCell({
         : undefined,
     [item, publications.data, publications.dataUpdatedAt, reference.itemZuid, versions],
   );
-  const failed = [
-    shownFailure(publications) ? publications : undefined,
-    savedVersions.failure,
-  ].filter((query) => query !== undefined);
 
   return (
     // Pills wrap rather than draw over the next column if the column is made narrow.
     <span ref={cell} className="flex min-w-0 flex-wrap items-center gap-1">
-      {failed.length ? (
+      {shownFailure(publications) ? (
+        // The table says so once, with Retry, in <PublicationStatusNotice />.
+        <span className="text-muted-foreground">
+          <span aria-hidden="true">—</span>
+          <span className="sr-only">Publication status unavailable</span>
+        </span>
+      ) : savedVersions.failure ? (
         <>
           <span className="text-muted-foreground">Unavailable</span>
           <Button
             variant="ghost"
             size="sm"
             tabIndex={-1}
-            onClick={() => void Promise.all(failed.map((query) => query.refetch()))}
+            onClick={() => void savedVersions.failure?.refetch()}
           >
             Retry
           </Button>
@@ -357,4 +365,44 @@ export function PublicationStatusCell(props: PublicationStatusCellProps) {
   const source = useContext(StatusSourceContext);
   if (!source) return null;
   return <ConnectedPublicationStatusCell source={source} {...props} />;
+}
+
+interface PublicationStatusNoticeProps {
+  /** The collection's display name. */
+  readonly name: string;
+  readonly reference: CollectionReference;
+  /** Takes the focus Retry held once the notice goes. */
+  readonly finalFocus: RefObject<HTMLElement | null>;
+}
+
+/** Says once that a table's Status column couldn't load, as one request reads all of it. */
+export function PublicationStatusNotice(props: PublicationStatusNoticeProps) {
+  const source = useContext(StatusSourceContext);
+  if (!source) return null;
+  return <ConnectedPublicationStatusNotice source={source} {...props} />;
+}
+
+function ConnectedPublicationStatusNotice({
+  source,
+  name,
+  reference,
+  finalFocus,
+}: PublicationStatusNoticeProps & { readonly source: PublicationStatusSource }) {
+  // The cells load it; this only watches.
+  const publications = useQuery({ ...modelPublicationsQuery(source, reference), enabled: false });
+  const [retrying, setRetrying] = useState(false);
+  if (!retrying && !shownFailure(publications)) return null;
+  return (
+    <MissingDataNotice>
+      <p className="m-0">Couldn’t load publication status for {name}.</p>
+      <RetryButton
+        finalFocus={finalFocus}
+        onRetry={async () => {
+          setRetrying(true);
+          await publications.refetch();
+          setRetrying(false);
+        }}
+      />
+    </MissingDataNotice>
+  );
 }
