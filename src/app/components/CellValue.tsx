@@ -5,7 +5,10 @@ import { RichTextCell } from './RichText';
 
 interface CellValueProps {
   readonly value: unknown;
-  /** Show a string value as formatted WYSIWYG HTML; markup that shows nothing reads as empty. */
+  /**
+   * Show a string value as formatted WYSIWYG HTML; markup that shows nothing reads as empty. Off
+   * for an item's name, whose click opens the item instead of a preview.
+   */
   readonly richText: boolean;
   /** Text to show instead of the stored value, from cellText. */
   readonly text?: string | undefined;

@@ -333,7 +333,7 @@ function NestedTableContent(props: NestedTableProps) {
     renderValue: (value, column) => (
       <CellValue
         value={value}
-        richText={column.richText}
+        richText={column.richText && !column.lead}
         text={cellText(column, value, () => loadedItemsById(loadedView))}
         awaitsNames={awaitingNames.has(column.id)}
       />

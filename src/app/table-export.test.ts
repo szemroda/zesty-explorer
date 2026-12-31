@@ -102,6 +102,15 @@ const columnsOf = (schema: CollectionSchema, items: readonly ContentItem[], ids:
   exportableColumns(contentItemColumns(schema, items)).filter((column) => ids.includes(column.id));
 
 describe('table export', () => {
+  it('keeps plain text that only looks like markup', () => {
+    const rows = [item('7-a3', { title: '<unknown>', body: '<p>&nbsp;</p>' })];
+    const table = exportTable(view, {
+      rows: rows.map((row) => ({ item: row })),
+      columns: columnsOf(articleSchema, rows, ['title', 'body']),
+    });
+    expect(table.rows).toEqual([['<unknown>', null]]);
+  });
+
   it('writes cells as the table shows them, without publication status, and sums up related items after them', () => {
     const table = exportTable(view, {
       rows: articles.map((article) => ({ item: article })),

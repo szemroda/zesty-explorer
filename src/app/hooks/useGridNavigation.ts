@@ -139,7 +139,9 @@ export function useGridNavigation(
     // Clicking plain text focuses the table; the arrow keys then start from the clicked cell.
     onMouseDown: (event: MouseEvent<HTMLTableElement>) => {
       const stop = stopAt(event.currentTarget, event.target);
-      if (stop) setCurrent(current, stop);
+      if (!stop) return;
+      control.current = stopsIn(stop.cell).indexOf(stop.element);
+      setCurrent(current, stop);
     },
     onKeyDown: (event: KeyboardEvent<HTMLTableElement>) => {
       const table = event.currentTarget;
