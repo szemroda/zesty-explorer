@@ -90,6 +90,8 @@ interface FilterPopoverProps extends FilterListContext {
   readonly filter?: ViewFilter | undefined;
   /** The field the editor is fixed on; omit to let the user pick one. */
   readonly field?: FilterField | undefined;
+  /** Takes focus when the editor closes, if set by then; otherwise the trigger does. */
+  readonly returnFocus?: RefObject<HTMLElement | null>;
 }
 
 // Opens the filter editor from `trigger` and writes the submitted filter into `filters`.
@@ -99,6 +101,7 @@ function FilterPopover({
   align,
   filters,
   onChange,
+  returnFocus,
   ...editor
 }: FilterPopoverProps) {
   const own = useState(false);
@@ -106,7 +109,7 @@ function FilterPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {trigger}
-      <PopoverContent align={align} className="p-0">
+      <PopoverContent align={align} className="p-0" finalFocus={() => returnFocus?.current ?? true}>
         <FilterEditor
           {...editor}
           search={filters.find(isSearchFilter)}
@@ -148,35 +151,53 @@ export function AddFilterButton({
 
 /**
  * Toolbar button that searches the whole table, on the field "Any field". With `shortcut`, "/"
- * opens it from anywhere on the page but a text field or an open panel.
+ * opens it from anywhere on the page but a text field or an open panel, scrolling back to it. Escape
+ * then returns to where "/" was pressed.
  */
 export function SearchButton({
   shortcut = false,
   searchLabel,
   ...context
 }: FilterListContext & { searchLabel: string; shortcut?: boolean }) {
-  const control = useState(false);
-  const [, setOpen] = control;
+  const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const pressedFrom = useRef<HTMLElement>(null);
   const field = context.fields.search;
 
   useEffect(() => {
     if (!shortcut) return;
-    const open = (event: globalThis.KeyboardEvent) => {
+    const openOnSlash = (event: globalThis.KeyboardEvent) => {
       if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.defaultPrevented || isTyping(event.target) || !isReachable(button.current)) return;
       event.preventDefault();
+      const { activeElement } = document;
+      pressedFrom.current =
+        activeElement instanceof HTMLElement && activeElement !== document.body
+          ? activeElement
+          : null;
+      button.current?.scrollIntoView({ block: 'nearest' });
       setOpen(true);
     };
-    document.addEventListener('keydown', open);
-    return () => document.removeEventListener('keydown', open);
+    document.addEventListener('keydown', openOnSlash);
+    return () => document.removeEventListener('keydown', openOnSlash);
   }, [setOpen, shortcut]);
 
   if (!field) return null;
   return (
     <FilterPopover
       {...context}
-      control={control}
+      control={[
+        open,
+        (next) => {
+          if (next) pressedFrom.current = null;
+          setOpen(next);
+        },
+      ]}
+      returnFocus={pressedFrom}
+      onChange={(filters) => {
+        pressedFrom.current = null;
+        context.onChange(filters);
+      }}
       align="end"
       field={field}
       filter={context.filters.find(isSearchFilter)}
@@ -187,6 +208,7 @@ export function SearchButton({
               ref={button}
               variant="outline"
               size="sm"
+              className="scroll-mt-24"
               aria-label={searchLabel}
               aria-keyshortcuts={shortcut ? '/' : undefined}
             >
