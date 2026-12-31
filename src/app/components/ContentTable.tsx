@@ -142,6 +142,7 @@ function ItemNameButton({
   readonly onOpen: (trigger: HTMLElement) => void;
   readonly children: ReactNode;
 }) {
+  const pressedAt = useRef<{ readonly x: number; readonly y: number }>(undefined);
   return (
     <button
       type="button"
@@ -152,9 +153,15 @@ function ItemNameButton({
         'block max-w-full cursor-pointer rounded-sm text-left underline-offset-3 select-text hover:text-content-hover hover:underline',
         !foundInId && 'min-h-6',
       )}
+      onPointerDown={({ clientX, clientY }) => {
+        pressedAt.current = { x: clientX, y: clientY };
+      }}
       onClick={(event) => {
-        // Dragging over the name selects its text.
-        if (event.detail > 0 && window.getSelection()?.isCollapsed === false) return;
+        const pressed = pressedAt.current;
+        pressedAt.current = undefined;
+        // Dragging over the name selects its text; a hand may shake a click by a few pixels.
+        const drag = pressed ? Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) : 0;
+        if (event.detail > 0 && drag > 4) return;
         onOpen(event.currentTarget);
       }}
     >
