@@ -21,15 +21,15 @@ import {
   type VersionNumberPair,
 } from '../item-version-comparison';
 import { authorLabel, savedDescription, searchVersionOptions } from '../item-version-preview';
-import { SourceLines, type SourcePresentation } from './CodeSourceView';
+import type { SourcePresentation } from './CodeSourceView';
+import { HistoryNotices, NoVersionsFound } from './HistoryNotices';
+import { SourceLines } from './SourceLines';
 import { CopyButton } from './CopyButton';
 import { SideBySideComparison } from './ItemVersionComparison';
 import {
-  HistoryNotices,
   HistoryPaneBody,
   HistoryPaneHeader,
   ModeToggle,
-  NoVersionsFound,
   VersionBadges,
   VersionCardList,
   SavedVersionsSidebar,

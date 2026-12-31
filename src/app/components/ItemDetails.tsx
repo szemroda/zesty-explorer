@@ -25,14 +25,13 @@ import {
 } from '../item-version-preview';
 import { CopyButton } from './CopyButton';
 import { FoundText } from './FoundText';
+import { HistoryNotices, NoVersionsFound } from './HistoryNotices';
 import { CopyFieldValue, FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
-  HistoryNotices,
   HistoryPaneBody,
   HistoryPaneHeader,
   ModeToggle,
-  NoVersionsFound,
   VersionBadges,
   VersionCardList,
   SavedVersionsSidebar,

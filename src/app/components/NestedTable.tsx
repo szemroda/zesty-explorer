@@ -57,7 +57,7 @@ import { ContentColumnsMenu } from './ContentColumnsMenu';
 import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { cn, shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
-import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterControls';
 import { PublicationStatusCell } from './PublicationStatusCell';
 import { NestedTableExport } from './TableExport';
 import { TableSkeleton } from './TableSkeleton';

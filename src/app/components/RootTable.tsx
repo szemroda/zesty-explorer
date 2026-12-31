@@ -57,7 +57,7 @@ import type { NamesOffer } from './ColumnMenu';
 import { ContentColumnsMenu } from './ContentColumnsMenu';
 import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { formatCount, plural, shownCount } from '../lib/utils';
-import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterControls';
 import { IncompleteViewNotice } from './IncompleteViewNotice';
 import { NestedTable, type SharedNodeTableState } from './NestedTable';
 import { RootTableExport } from './TableExport';

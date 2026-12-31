@@ -12,7 +12,7 @@ import { choose } from '../../test/app-helpers';
 import { collectionNode, latestScope } from '../../test/fixtures';
 import { buildLoadedViewGraph, rootLoadedView, type LoadedView } from '../load-view';
 import { tableFilterContext } from '../table-filter-context';
-import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterControls';
 
 const node = { ...collectionNode('node-articles', '6-articles'), name: 'Articles' };
 const schema: CollectionSchema = {
