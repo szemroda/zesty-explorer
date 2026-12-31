@@ -1,7 +1,7 @@
 // The file as the checker shows it: one entry per record, blank line or unreadable line, and the
 // searches that narrow it.
 import type { ImportCheck, RowCheck } from './analysis';
-import type { FileProblem } from './csv';
+import type { FileProblem, ParsedCsv } from './csv';
 
 /** One entry per physical line a record starts on, blank line, or line Zesty could not read. */
 export type FileLine =
@@ -16,10 +16,8 @@ export type FileLine =
 
 /** Lays out every physical line but the header's. */
 export function fileLines(check: ImportCheck): FileLine[] {
-  const { headerLine, headerLineSpan, physicalLines } = check.parsed;
-  const covered = new Set(
-    Array.from({ length: headerLineSpan }, (_, offset) => headerLine + offset),
-  );
+  const { parsed } = check;
+  const covered = new Set<number>();
   const problemOn = new Map(check.fileProblems.map((problem) => [problem.line, problem]));
   const lines: FileLine[] = check.rows.map((row) => {
     const { line, lineSpan } = row.record;
@@ -30,12 +28,13 @@ export function fileLines(check: ImportCheck): FileLine[] {
     }
     return { kind: 'record', line, row, problem };
   });
-  for (const line of check.parsed.skippedBlankLines) {
+  for (const line of parsed.skippedBlankLines) {
     covered.add(line);
     lines.push({ kind: 'blank', line });
   }
-  for (let line = 1; line <= physicalLines; line += 1) {
-    if (!covered.has(line)) lines.push({ kind: 'unread', line, problem: problemOn.get(line) });
+  for (let line = 1; line <= parsed.physicalLines; line += 1) {
+    if (!covered.has(line) && !isHeaderLine(parsed, line))
+      lines.push({ kind: 'unread', line, problem: problemOn.get(line) });
   }
   return lines.toSorted((a, b) => a.line - b.line);
 }
@@ -54,6 +53,11 @@ export function takesAnyLine(entry: FileLine, lines: ReadonlySet<number>): boole
 export function needsAttention(entry: FileLine): boolean {
   if (entry.kind !== 'record') return true;
   return entry.row.outcome !== 'created' || entry.row.record.lineSpan > 1 || Boolean(entry.problem);
+}
+
+/** Whether the physical line belongs to the header, which may span several. */
+export function isHeaderLine({ headerLine, headerLineSpan }: ParsedCsv, line: number): boolean {
+  return line >= headerLine && line < headerLine + headerLineSpan;
 }
 
 export function lineRange(row: RowCheck): string {

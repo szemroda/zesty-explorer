@@ -1,4 +1,5 @@
 import {
+  CircleAlert,
   CircleCheck,
   Columns3,
   FileSpreadsheet,
@@ -14,6 +15,9 @@ import type { CollectionCatalog, CollectionCatalogEntry, ModelZuid } from '../..
 import {
   fileLines,
   canBePathPart,
+  describeFileProblem,
+  findingsBesideRows,
+  isHeaderLine,
   mapColumn,
   matchesLineQuery,
   needsAttention,
@@ -313,8 +317,13 @@ function Workspace({
   const emptyNote = (text: string) => (
     <p className="text-muted-foreground p-8 text-center text-sm">{text}</p>
   );
+  const headerProblem = check.fileProblems.find(({ line }) => isHeaderLine(check.parsed, line));
   const gridEmpty =
-    lines.length === 0 ? (
+    query.kind === 'none' && headerProblem ? (
+      emptyNote(`${describeFileProblem(headerProblem)} That line is the header.`)
+    ) : query.kind === 'line' && isHeaderLine(check.parsed, query.line) ? (
+      emptyNote(`Line ${query.line} is the header, above.`)
+    ) : lines.length === 0 ? (
       emptyNote(`${emptyFileText(check)} Choose another file with Change.`)
     ) : query.kind === 'text' ? (
       emptyNote('Search looks in cell text. Type “line 12” or “row 12” to go to a line.')
@@ -324,6 +333,7 @@ function Workspace({
       emptyNote(`The file has no row ${query.row}.`)
     ) : !finding && !showAll ? (
       <NothingNeedsAttention
+        otherFindings={findingsBesideRows(check, groups).length}
         totalLines={check.funnel.dataLines}
         onShowAll={() => setShowAll(true)}
       />
@@ -419,7 +429,7 @@ function Workspace({
           aria-label="Summary"
         >
           <Headline check={check} />
-          {lines.length === 0 ? (
+          {lines.length === 0 && !check.fileRejected ? (
             <p className="text-muted-foreground px-4 pt-4 text-sm">{emptyFileText(check)}</p>
           ) : groups.length === 0 ? (
             <p className="text-muted-foreground px-4 pt-4 text-sm">
@@ -530,7 +540,9 @@ function Headline({ check }: { readonly check: Check }) {
         <span
           className={cn(
             'text-4xl font-semibold tabular-nums',
-            check.fileRejected && 'text-destructive',
+            // A file without rows has nothing to lose.
+            (check.fileRejected || (funnel.created === 0 && check.rows.length > 0)) &&
+              'text-destructive',
           )}
         >
           {funnel.created}
@@ -564,17 +576,33 @@ function PredictionNote({ className }: { readonly className?: string }) {
 }
 
 function NothingNeedsAttention({
+  otherFindings,
   totalLines,
   onShowAll,
 }: {
+  /** Findings that no row shows, e.g. a column that isn't imported. */
+  readonly otherFindings: number;
   readonly totalLines: number;
   readonly onShowAll: () => void;
 }) {
   return (
     <div className="grid justify-items-center gap-2 p-10 text-center text-sm" role="status">
-      <CircleCheck size={22} className="text-emerald-500" aria-hidden="true" />
-      <p className="font-medium">Nothing needs attention</p>
-      <p className="text-muted-foreground">Zesty should import every row in the file.</p>
+      {otherFindings === 0 ? (
+        <>
+          <CircleCheck size={22} className="text-emerald-500" aria-hidden="true" />
+          <p className="font-medium">Nothing needs attention</p>
+          <p className="text-muted-foreground">Zesty should import every row in the file.</p>
+        </>
+      ) : (
+        <>
+          <CircleAlert size={22} className="text-amber-400" aria-hidden="true" />
+          <p className="font-medium">No row problems found</p>
+          <p className="text-muted-foreground">
+            Review the {otherFindings === 1 ? 'other finding' : `${otherFindings} other findings`}{' '}
+            on the left before you import.
+          </p>
+        </>
+      )}
       <Button variant="outline" size="sm" className="mt-2" onClick={onShowAll}>
         {totalLines === 1 ? 'Show the line' : `Show all ${totalLines} lines`}
       </Button>

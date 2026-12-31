@@ -66,7 +66,7 @@ function fileFindings(check: ImportCheck): Finding[] {
   if (findings.length === 0 && check.parsed.header.length > 0 && check.columns.every(isDropped)) {
     findings.push({
       id: 'no-field',
-      label: `No column fills a field of ${check.schema.label}`,
+      label: 'No column fills a field of this collection',
       fix: 'Check that this is the right file and collection, or choose fields in the column headers.',
       tone: 'rejected',
     });
@@ -128,6 +128,16 @@ function fileProblemFindings(problems: ImportCheck['fileProblems']): Finding[] {
       lines: new Set([problem.line]),
     }));
   });
+}
+
+/**
+ * What to look into besides rows: findings about the file, and columns whose values Zesty drops.
+ */
+export function findingsBesideRows(check: ImportCheck, groups: readonly FindingGroup[]): Finding[] {
+  return groups
+    .filter(({ id }) => id === 'file' || id === 'ignored')
+    .flatMap(({ findings }) => findings)
+    .filter(({ column }) => column === undefined || check.columns[column]?.filled !== 0);
 }
 
 export function summarize(check: ImportCheck): FindingGroup[] {

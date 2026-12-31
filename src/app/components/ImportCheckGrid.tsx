@@ -4,6 +4,7 @@ import type { FieldZuid } from '../../domain';
 import {
   describeFileProblem,
   isDropped,
+  isHeaderLine,
   lineRange,
   type ColumnCheck,
   type FileLine,
@@ -72,6 +73,7 @@ export function ImportCheckGrid({
     setPagedTo(selectedLine);
     setPage(pageOf(selectedLine) ?? page);
   }
+  const headerProblem = check.fileProblems.some(({ line }) => isHeaderLine(check.parsed, line));
   const scroller = useRef<HTMLDivElement>(null);
   const pageCount = Math.max(1, Math.ceil(lines.length / linesPerPage));
   const pageIndex = Math.min(page, pageCount - 1);
@@ -104,7 +106,11 @@ export function ImportCheckGrid({
             <tr>
               <th
                 scope="col"
-                className="border-border bg-surface-header text-muted-foreground sticky top-0 left-0 z-30 w-16 border-r border-b px-3 py-2 text-right font-mono font-normal"
+                className={cn(
+                  'border-border bg-surface-header text-muted-foreground sticky top-0 left-0 z-30 w-16 border-r border-b px-3 py-2 text-right font-mono font-normal',
+                  headerProblem &&
+                    'text-destructive shadow-[inset_3px_0_0_var(--color-destructive)]',
+                )}
               >
                 <span className="sr-only">Line </span>
                 {check.parsed.headerLine}

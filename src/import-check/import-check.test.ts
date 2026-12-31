@@ -390,8 +390,8 @@ describe('summarize', () => {
   });
 
   it('asks about the file and collection when no column fills a field', () => {
-    const [file] = summarize(check('sku,price\nA1,20\n', { ...schema, label: 'Cities' }));
-    expect(file?.findings[0]?.label).toBe('No column fills a field of Cities');
+    const [file] = summarize(check('sku,price\nA1,20\n'));
+    expect(file?.findings[0]?.label).toBe('No column fills a field of this collection');
   });
 
   it('names a semicolon delimiter as the cause when it breaks the line structure', () => {
