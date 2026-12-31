@@ -118,7 +118,18 @@ export function tableFilterContext(options: TableFilterOptions): TableFilters {
       const snapshot = loadedSnapshot(field.node, loadedView, contentScope);
       if (!snapshot) return undefined;
       const others = filters.filter(({ id }) => id !== edited?.id);
-      if (missingData(table, loadedView, contentScope, false, others, freeText)) return undefined;
+      // Counting reads the collections down to the field, like a filter on it would.
+      const counted = {
+        id: 'counted',
+        nodePath: field.nodePath,
+        fieldPath: [field.field.name],
+        operator: 'is-not-empty',
+      } as const;
+      if (
+        missingData(table, loadedView, contentScope, findingRelated, [...others, counted], freeText)
+      ) {
+        return undefined;
+      }
       const rowIds = filterNodeItemIds(graph, node.id, itemIds, others, freeText);
       const rows = rowIds.map((rowId) =>
         relatedItemsAlong(graph, [rowId], field.nodePath).flatMap(

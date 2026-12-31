@@ -779,7 +779,7 @@ function ValueControl({
         <CheckboxGroup
           aria-label={`${label} value`}
           aria-invalid={invalid}
-          className="grid max-h-52 overflow-y-auto rounded-lg border border-input bg-input/30 p-1 aria-invalid:border-destructive/60"
+          className="grid max-h-52 auto-rows-max overflow-y-auto rounded-lg border border-input bg-input/30 p-1 aria-invalid:border-destructive/60"
           value={[...draft.options]}
           onValueChange={(options) => onChange({ options })}
           onKeyDown={onKeyDown}
@@ -817,8 +817,10 @@ function ValueControl({
         </CheckboxGroup>
         {counts ? (
           <span className="px-1 text-[10px] text-muted-foreground">
-            Across {plural(counts.rows, 'item', 'items')}
-            {counts.narrowed ? ' matching the other filters' : ''}
+            Of{' '}
+            {counts.narrowed
+              ? plural(counts.rows, 'filtered item', 'filtered items')
+              : plural(counts.rows, 'item', 'items')}
           </span>
         ) : null}
       </div>
