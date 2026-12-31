@@ -110,7 +110,7 @@ export function ContentColumnsMenu({ table, columns, label }: ContentColumnsMenu
                     <Combobox.Item
                       key={column.id}
                       value={column}
-                      className="group/column flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1 text-xs outline-none select-none data-highlighted:bg-surface-menu-hover"
+                      className="group/column flex min-h-8 scroll-mt-8 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1 text-xs outline-none select-none data-highlighted:bg-surface-menu-hover"
                     >
                       <span
                         aria-hidden="true"

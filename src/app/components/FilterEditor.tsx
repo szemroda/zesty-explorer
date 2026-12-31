@@ -596,7 +596,9 @@ function matchingFields(
   terms: readonly string[],
 ): readonly FilterFieldGroup[] {
   const matches = groups.flatMap(({ items }) =>
-    items.filter(({ field, scope }) => matchesTerms(terms, [field.label, field.name, scope ?? ''])),
+    items.filter(({ field, scope, node }) =>
+      matchesTerms(terms, [field.label, field.name, scope ?? node.name]),
+    ),
   );
   const own = matches.filter(({ field }) => matchesTerms(terms, [field.label, field.name]));
   const others = matches.filter((candidate) => !own.includes(candidate));
@@ -668,14 +670,14 @@ function FieldPicker({ label, groups, missing, field, onChoose }: FieldPickerPro
                       <Combobox.Item
                         key={candidate.key}
                         value={candidate}
-                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-highlighted:bg-surface-menu-hover"
+                        className="flex cursor-pointer scroll-mt-7 items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-highlighted:bg-surface-menu-hover"
                       >
                         <span className="flex size-3.5 shrink-0 items-center justify-center text-primary">
                           <Combobox.ItemIndicator className="flex">
                             <Check size={13} />
                           </Combobox.ItemIndicator>
                         </span>
-                        <span className="min-w-0 flex-1 truncate">
+                        <span className="min-w-0 flex-1 wrap-anywhere">
                           {terms.length > 0 && candidate.scope ? (
                             <span className="text-muted-foreground">{candidate.scope} › </span>
                           ) : null}
@@ -787,7 +789,7 @@ function ValueControl({
             return (
               <label
                 key={option.key}
-                className="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-surface-menu-hover has-focus-visible:bg-surface-menu-hover"
+                className="flex min-h-7 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-sm hover:bg-surface-menu-hover has-focus-visible:bg-surface-menu-hover"
               >
                 <Checkbox
                   ref={index === 0 ? controlRef : undefined}
@@ -798,7 +800,7 @@ function ValueControl({
                 <span id={`${optionIdPrefix}-${index}`} className="sr-only">
                   {count === undefined ? option.label : `${option.label} (${count})`}
                 </span>
-                <span className="min-w-0 flex-1 truncate" aria-hidden="true">
+                <span className="min-w-0 flex-1 wrap-anywhere" aria-hidden="true">
                   {option.label}
                 </span>
                 {count === undefined ? null : (
