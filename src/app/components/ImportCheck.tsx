@@ -64,6 +64,7 @@ export function ImportCheck({
   }>();
   const fileInput = useRef<HTMLInputElement>(null);
   const fileButton = useRef<HTMLButtonElement>(null);
+  const latestFile = useRef<File>(null);
   const area = useRef<HTMLDivElement>(null);
   const dragging = useFileDrop(area, (files) => void chooseFiles(files));
   // Change starts in the collection picker it came to change.
@@ -93,8 +94,11 @@ export function ImportCheck({
     const [file] = files;
     if (!file) return;
     setOpenedFrom(document.activeElement);
+    latestFile.current = file;
     const read =
       files.length > 1 ? { problem: 'Drop one CSV file at a time.' } : await readCsvFile(file);
+    // A larger file chosen before this one may finish reading after it.
+    if (latestFile.current !== file) return;
     if ('problem' in read) {
       if (showsResults) toast.error(read.problem, { description: read.recovery });
       else setFileProblem(read);
