@@ -676,7 +676,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           pendingViewFocus.current = true;
           setStep((current) => (current === 'credentials' ? 'picker' : current));
         },
-        onReject: () => setRejection({ deployment, draft: token }),
+        onReject: () => {
+          // The form fills in the saved token, which may have expired.
+          if (sessionTokens.read(deployment) === token) sessionTokens.clear(deployment);
+          setRejection({ deployment, draft: token });
+        },
       },
       tokenCheckPatience,
     );
@@ -983,6 +987,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
 
   // Clears both tabs and returns to the instance picker, keeping the token.
   function clearView() {
+    tokenCheck.cancel();
     code.reset();
     tabScroll.current.clear();
     setActiveTab('explorer');
@@ -1150,7 +1155,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     );
   }
 
-  // Shows an undo toast that stays usable only until the tree changes again.
   // An undo offer only makes sense until the user moves on to another change.
   function withdrawUndo() {
     if (!pendingUndo.current) return;
@@ -1158,6 +1162,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     pendingUndo.current = undefined;
   }
 
+  // Shows an undo toast that stays usable only until the tree changes again.
   function offerUndo(
     title: string,
     description: string,
@@ -1499,6 +1504,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                 // Back from a token request for a pasted URL's deployment.
                 step === 'picker' && catalogInstance
                   ? () => {
+                      tokenCheck.cancel();
                       setCatalogInstance(undefined);
                       setSelectedRootZuid(undefined);
                     }

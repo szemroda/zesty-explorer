@@ -476,6 +476,18 @@ describe('session tokens and the instance list', () => {
     expect(await screen.findByRole('heading', { name: 'Stories' })).toBeInTheDocument();
   });
 
+  it('forgets an expired saved token that the form submits again', async () => {
+    const store = memoryTokenStore([['stage', 'expired-token']]);
+    renderApp({ loadInstances: () => Effect.fail(expired) }, store);
+    fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
+    expect(tokenField()).toHaveValue('expired-token');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await expectTokenRequest();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Zesty rejected/);
+    expect(store.read('stage')).toBeNull();
+    expect(tokenField()).toHaveValue('expired-token');
+  });
+
   it('says when the item of a pasted URL is not in its collection', async () => {
     renderApp();
     await submitStartForm(`${storiesUrl}/7-missing123`);
