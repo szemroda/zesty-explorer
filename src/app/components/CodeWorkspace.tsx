@@ -516,7 +516,7 @@ function ExplainedFile({
   onOpenCollection,
 }: ExplainedFileProps) {
   const [requested, setRequested] = useState<readonly ModelZuid[]>([]);
-  const { schemas, isLoading } = useCodeSchemas({
+  const { schemas, isLoading, failed, retryFailed } = useCodeSchemas({
     api,
     instance,
     modelZuids: requested,
@@ -556,6 +556,7 @@ function ExplainedFile({
       onPresentationChange={onPresentationChange}
       {...(initialPinned ? { initialPinned } : {})}
       fieldsLoading={isLoading || missing.length > 0}
+      {...(failed ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}
       onOpenSnippet={onOpenSnippet}
       onOpenCollection={onOpenCollection}

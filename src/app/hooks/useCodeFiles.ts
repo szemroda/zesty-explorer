@@ -190,9 +190,12 @@ interface CodeSchemasOptions {
 export interface CodeSchemasResult {
   readonly schemas: ReadonlyMap<ModelZuid, CollectionSchema>;
   readonly isLoading: boolean;
+  /** Whether a schema failed, so fields and the collections they relate to may be missing. */
+  readonly failed: boolean;
+  readonly retryFailed: () => Promise<void>;
 }
 
-/** Field schemas for the collections a file refers to. A failed schema only leaves fields unlabeled. */
+/** Field schemas for the collections a file refers to. */
 export function useCodeSchemas({
   api,
   instance,
@@ -241,6 +244,10 @@ function combineSchemas(
       ),
     ),
     isLoading: results.some((result) => result.isLoading),
+    failed: results.some((result) => result.isError),
+    retryFailed: async () => {
+      await Promise.all(results.filter(({ isError }) => isError).map(({ refetch }) => refetch()));
+    },
   };
 }
 

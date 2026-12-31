@@ -45,6 +45,7 @@ import {
 import { copyText } from '../copy-text';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
+import { RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
@@ -63,6 +64,8 @@ interface CodeSourceViewProps {
   /** Pinned when the view opens, e.g. the include a user returns to. */
   readonly initialPinned?: string;
   readonly fieldsLoading: boolean;
+  /** Set when fields failed to load, so the explanation may lack collections they relate to. */
+  readonly onRetryFields?: () => Promise<void>;
   /** Collection colors, shared by every file of the instance. */
   readonly toneFor: ToneLookup;
   readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: string) => void;
@@ -95,6 +98,7 @@ export function CodeSourceView({
   onPresentationChange,
   initialPinned,
   fieldsLoading,
+  onRetryFields,
   toneFor,
   onOpenSnippet,
   onOpenCollection,
@@ -109,6 +113,7 @@ export function CodeSourceView({
   );
   const activeTone = toneForTarget(active, analysis.steps, toneFor);
   const codeRef = useRef<HTMLDivElement>(null);
+  const usageCard = useRef<HTMLElement>(null);
   const { usage, steps } = analysis;
   const togglePin = (target: string) =>
     setPinned((current) => (current === target ? undefined : target));
@@ -288,7 +293,9 @@ export function CodeSourceView({
 
       <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1.25fr)] gap-4 max-xl:grid-cols-2 max-xl:grid-rows-1">
         <aside
-          className="border-border bg-card flex min-h-0 flex-col gap-4 overflow-auto rounded-xl border p-4"
+          ref={usageCard}
+          tabIndex={-1}
+          className="border-border bg-card flex min-h-0 flex-col gap-4 overflow-auto rounded-xl border p-4 outline-none"
           aria-label="What this code uses"
           onKeyDown={moveBetweenEntries}
         >
@@ -301,6 +308,15 @@ export function CodeSourceView({
               Arrow keys move between entries.
             </span>
           </div>
+          {onRetryFields ? (
+            <div
+              className="flex items-center justify-between gap-3 rounded-md border border-warning-border bg-warning px-2.5 py-1.5 text-xs text-warning-foreground"
+              role="status"
+            >
+              Some fields couldn’t load, so related collections may be missing.
+              <RetryButton onRetry={onRetryFields} finalFocus={usageCard} />
+            </div>
+          ) : null}
           {nothingUsed ? (
             <p className="text-muted-foreground text-xs">
               Zesty Explorer found no collections, inputs, variables, snippets, or remote requests
