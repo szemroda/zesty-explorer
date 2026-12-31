@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
 import type { CollectionCatalog, ExplorerError, InstanceReference } from '../../domain';
 import type { CollectionApi } from '../../zesty-api';
+import { credentialRevision } from '../credential-revision';
 import { explorerFailure, runExplorerQuery } from './explorer-query';
 
 interface CollectionCatalogQueryOptions {
@@ -27,7 +28,7 @@ export function useCollectionCatalog({
 }: CollectionCatalogQueryOptions): CollectionCatalogQueryResult {
   const queryClient = useQueryClient();
   const credentials = useMemo(
-    () => ({ revision: crypto.randomUUID(), sessionToken }),
+    () => ({ revision: credentialRevision(sessionToken), sessionToken }),
     [sessionToken],
   );
   const queryKey = [
@@ -58,10 +59,12 @@ export function useCollectionCatalog({
     },
   });
 
+  // Every render has a new query result, but the same `refetch`.
+  const { refetch } = query;
   const refresh = useCallback(async () => {
-    const result = await query.refetch();
+    const result = await refetch();
     return !result.isError;
-  }, [query]);
+  }, [refetch]);
 
   return {
     catalog: query.data,

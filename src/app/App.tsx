@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useEffectEvent,
   useId,
@@ -21,6 +22,7 @@ import {
   useState,
 } from 'react';
 import { toast } from 'sonner';
+import { credentialRevision as newCredentialRevision } from './credential-revision';
 import { instanceReferenceFor, parseInstanceReference } from '../collection-reference';
 import type {
   CollectionCatalogEntry,
@@ -93,6 +95,7 @@ import { copyText } from './copy-text';
 import { describeExplorerError } from './error-message';
 import { useLoadedView } from './hooks/useLoadedView';
 import { useShownView } from './hooks/useShownView';
+import { actionToastDuration, useUndoOffer } from './hooks/useUndoOffer';
 import { LanguagePicker } from './components/LanguagePicker';
 import { useCollectionCatalog } from './hooks/useCollectionCatalog';
 import { useRelatedBuild } from './hooks/useRelatedBuild';
@@ -142,8 +145,6 @@ interface ExplorerProps {
 }
 
 const defaultApi = createZestyApi(fetchZestyTransport);
-// Toasts with an action stay long enough to reach the button.
-const actionToastDuration = 8_000;
 // How long the token form waits for Zesty to accept a token before moving on without an answer.
 const tokenCheckPatience = 1_500;
 const noNodeSchemas: ReadonlyMap<CollectionNodeId, CollectionSchema> = new Map();
@@ -159,27 +160,6 @@ interface RootChoice {
 interface TokenChange {
   readonly returnTo: ExplorerStep;
   readonly deployment: Deployment;
-}
-
-interface PendingUndo {
-  readonly toastId: string | number;
-  // The tree the action left behind; any other structure makes the undo stale.
-  structure: string;
-  // Undo brings back the whole view that another root replaced.
-  readonly restoresView: boolean;
-}
-
-// A tree without its presentation. Tables save sorting and columns into the tree on their own, so
-// a presentation change is not a change the user made to the tree.
-function treeStructure(root: CollectionNode | undefined): string {
-  const structure = ({ id, name, reference, relationship, children }: CollectionNode): unknown => ({
-    id,
-    name,
-    reference,
-    relationship,
-    children: children.map(structure),
-  });
-  return JSON.stringify(root ? structure(root) : null);
 }
 
 type InvalidSharedView = Extract<ViewDecodeResult, { readonly ok: false }>;
@@ -341,7 +321,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   // Counts the collection URLs opened from the instance list; each starts a fresh root picker.
   const [rootRequests, setRootRequests] = useState(0);
   const rootPickerTitle = useId();
-  const pendingUndo = useRef<PendingUndo | undefined>(undefined);
+  const undoOffer = useUndoOffer();
   const pageHeader = useRef<HTMLElement>(null);
   const instanceSwitcher = useRef<HTMLButtonElement>(null);
   const pickerSearch = useRef<HTMLInputElement>(null);
@@ -385,11 +365,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     checked: tokenCheck.checked,
   });
   const screen: ExplorerStep = activeToken ? step : 'credentials';
-  const credentialRevision = useMemo(
-    () => (activeToken ? crypto.randomUUID() : 'no-credentials'),
-    [activeToken],
+  const credentialRevision = useMemo(() => newCredentialRevision(activeToken), [activeToken]);
+  const credentials = useMemo(
+    () => ({ revision: credentialRevision, sessionToken: activeToken }),
+    [activeToken, credentialRevision],
   );
   const code = useCodeTab(instance, initial.state);
+  const { reset: resetCodeTab } = code;
+  // Typing stays quick; the link follows.
+  const linkedFileFilter = useDeferredValue(code.fileFilter);
   const chosenLanguage: LanguageCode | undefined =
     treeRoot && languageChoice?.instance === instanceKey(treeRoot.reference)
       ? languageChoice.code
@@ -420,7 +404,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           } as const)
         : undefined;
     const selection = code.selection;
-    const fileFilter = shareableFileFilter(code.fileFilter);
+    const fileFilter = shareableFileFilter(linkedFileFilter);
     const importModelZuid =
       importCollection?.instance === instanceKey(instance) ? importCollection.modelZuid : undefined;
     return ViewCodec.encode({
@@ -434,12 +418,12 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     });
   }, [
     activeTab,
-    code.fileFilter,
     code.selection,
     chosenLanguage,
     contentState,
     importCollection,
     instance,
+    linkedFileFilter,
     treeRoot,
     viewDecodeError,
     viewFilters,
@@ -543,9 +527,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       succeeded = results.every(Boolean);
     } catch {
       succeeded = false;
-    } finally {
-      setIsRefreshing(false);
     }
+    setIsRefreshing(false);
     setRefreshFailed(!succeeded);
     if (succeeded) {
       toast.dismiss('refresh-failed');
@@ -656,16 +639,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     rootFailed: rootFailure !== undefined,
     nodeSchemas: loadedView?.schemas ?? noNodeSchemas,
     loadSchema: loadIndexedSchema,
-    offerUndo,
-    extendViewUndo,
+    offerUndo: undoOffer.offer,
+    extendViewUndo: undoOffer.extendTo,
   });
   const { schemaIndex } = relatedBuild;
 
   // Runs after the related build settles, which may extend an undo offer to the filled tree.
   useEffect(() => {
-    if (pendingUndo.current?.structure === treeStructure(treeRoot)) return;
-    withdrawUndo();
-  }, [treeRoot]);
+    undoOffer.withdrawUnlessFor(treeRoot);
+  }, [treeRoot, undoOffer]);
 
   function saveSessionToken(token: string) {
     setRejection(undefined);
@@ -750,10 +732,120 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       )?.name
     : undefined;
 
+  // Tabs belong to a selected instance and appear after credentials are available.
+  const showTabs = Boolean(instance) && !viewDecodeError && screen !== 'credentials';
+  // The token form has the page to itself, also when a view waits behind it.
+  const showTree = treeRoot !== undefined && screen !== 'credentials';
+  const visibleTab: WorkspaceTab = showTabs ? activeTab : 'explorer';
+
+  function currentView(): PersistedView | undefined {
+    if (!treeRoot) return undefined;
+    return {
+      version: 2,
+      root: treeRoot,
+      contentState,
+      ...(chosenLanguage ? { language: chosenLanguage } : {}),
+      viewFilters,
+    };
+  }
+
+  // Clears both tabs and returns to the instance picker, keeping the token.
+  function clearView() {
+    tokenCheck.cancel();
+    resetCodeTab();
+    tabScroll.current.clear();
+    setActiveTab('explorer');
+    setTreeRoot(undefined);
+    setReference(undefined);
+    setChosenDeployment(deployment);
+    setContentState('latest');
+    setLanguageChoice(undefined);
+    setViewFilters([]);
+    setSelectedItemId(undefined);
+    setViewDecodeError(undefined);
+    setStep('picker');
+    setTokenChange(undefined);
+    setInstanceDialogOpen(false);
+    setRootPickerOpen(false);
+    setCatalogInstance(undefined);
+    setSelectedRootZuid(undefined);
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }
+
+  // Restores a view like opening its shared link: the token comes from the store.
+  function restoreView(view: PersistedView) {
+    const rootReference = view.root.reference;
+    // Free for the restored view's heading.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    pendingViewFocus.current = true;
+    setStep('view');
+    setTreeRoot(view.root);
+    setReference(rootReference);
+    setContentState(view.contentState);
+    setLanguageChoice(
+      view.language ? { instance: instanceKey(rootReference), code: view.language } : undefined,
+    );
+    setViewFilters(view.viewFilters);
+    setCatalogInstance(instanceReference(rootReference));
+    setSelectedRootZuid(rootReference.modelZuid);
+  }
+
+  // Closes the view straight away; the toast offers to restore it.
+  function closeView(title: string, description: string) {
+    const previous = currentView();
+    clearView();
+    if (previous) undoOffer.offer(title, description, undefined, () => restoreView(previous));
+  }
+
+  /** Another root starts from its top. */
+  function forgetPlace() {
+    tabScroll.current.delete('explorer');
+    if (visibleTab === 'explorer') window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  // Keeps the current tree when the selected root is the one already open. `addRelated` fills a
+  // root-only tree with related collections once every catalog schema has loaded.
+  function openRoot({ label, reference: selectedReference }: RootChoice, addRelated = false) {
+    const next =
+      treeRoot && sameCollection(treeRoot.reference, selectedReference)
+        ? treeRoot
+        : createRootNode(selectedReference, label);
+    if (next !== treeRoot) forgetPlace();
+    setReference(selectedReference);
+    setTreeRoot(next);
+    relatedBuild.start(addRelated ? next : undefined);
+    setSelectedItemId(selectedReference.itemZuid);
+    detailsTrigger.current = null;
+    // An item deep link opens its details, which take focus instead.
+    pendingViewFocus.current = !selectedReference.itemZuid;
+    setStep('view');
+    return next;
+  }
+
+  // Opens another root straight away; the toast offers to restore the view it replaced.
+  function replaceRoot(replacement: RootChoice, addRelated = false) {
+    const previous = currentView();
+    setViewFilters([]);
+    setContentState('latest');
+    const root = openRoot(replacement, addRelated);
+    if (!previous) return;
+    undoOffer.offer(
+      `Opened ${replacement.label}`,
+      `Undo to restore your ${rootName} view.`,
+      root,
+      () => {
+        relatedBuild.cancel();
+        setSelectedItemId(undefined);
+        restoreView(previous);
+      },
+      true,
+    );
+  }
+
   // Opens another instance in the open tab. An open view closes, and the notice can bring it back.
   function switchInstance(next: InstanceReference) {
     // A new setup withdraws the undo of an earlier reset or switch.
-    withdrawUndo();
+    undoOffer.withdraw();
     const tab = activeTab;
     closeView('Switched instance', 'Undo to reopen the previous view.');
     setActiveTab(tab);
@@ -785,18 +877,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     }
   }
 
-  // The token in use stays until Zesty accepts the new one, however long that takes.
-  function changeToken(change: TokenChange, token: string) {
-    setRejection(undefined);
-    void tokenCheck.check(
-      { deployment: change.deployment, sessionToken: token },
-      {
-        onAccept: () => applyChangedToken(change, token),
-        onReject: () => setRejection({ deployment: change.deployment, draft: token }),
-      },
-    );
-  }
-
   function applyChangedToken(change: TokenChange, token: string) {
     sessionTokens.save(change.deployment, token);
     setTokenChange(undefined);
@@ -808,6 +888,18 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     // The open view and instance belong to the deployment being left.
     closeView('Switched deployment', 'Undo to reopen the previous view.');
     setChosenDeployment(change.deployment);
+  }
+
+  // The token in use stays until Zesty accepts the new one, however long that takes.
+  function changeToken(change: TokenChange, token: string) {
+    setRejection(undefined);
+    void tokenCheck.check(
+      { deployment: change.deployment, sessionToken: token },
+      {
+        onAccept: () => applyChangedToken(change, token),
+        onReject: () => setRejection({ deployment: change.deployment, draft: token }),
+      },
+    );
   }
 
   /**
@@ -835,7 +927,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       return undefined;
     }
     // Over an open view the picker changes nothing yet, so its undo stays.
-    if (!treeRoot) withdrawUndo();
+    if (!treeRoot) undoOffer.withdraw();
     setCatalogInstance(next);
     setSelectedRootZuid(next.suggestedModelZuid);
     setInstanceDialogOpen(false);
@@ -890,56 +982,11 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     setRootPickerOpen(false);
     const choice = { label: selected.label, reference: selectedReference };
     if (treeRoot && sameCollection(treeRoot.reference, selectedReference)) {
-      withdrawUndo();
+      undoOffer.withdraw();
       openRoot(choice, addRelatedOnOpen);
       return;
     }
     replaceRoot(choice, addRelatedOnOpen);
-  }
-
-  // Opens another root straight away; the toast offers to restore the view it replaced.
-  function replaceRoot(replacement: RootChoice, addRelated = false) {
-    const previous = currentView();
-    setViewFilters([]);
-    setContentState('latest');
-    const root = openRoot(replacement, addRelated);
-    if (!previous) return;
-    offerUndo(
-      `Opened ${replacement.label}`,
-      `Undo to restore your ${rootName} view.`,
-      root,
-      () => {
-        relatedBuild.cancel();
-        setSelectedItemId(undefined);
-        restoreView(previous);
-      },
-      true,
-    );
-  }
-
-  /** Another root starts from its top. */
-  function forgetPlace() {
-    tabScroll.current.delete('explorer');
-    if (visibleTab === 'explorer') window.scrollTo({ top: 0, behavior: 'instant' });
-  }
-
-  // Keeps the current tree when the selected root is the one already open. `addRelated` fills a
-  // root-only tree with related collections once every catalog schema has loaded.
-  function openRoot({ label, reference: selectedReference }: RootChoice, addRelated = false) {
-    const next =
-      treeRoot && sameCollection(treeRoot.reference, selectedReference)
-        ? treeRoot
-        : createRootNode(selectedReference, label);
-    if (next !== treeRoot) forgetPlace();
-    setReference(selectedReference);
-    setTreeRoot(next);
-    relatedBuild.start(addRelated ? next : undefined);
-    setSelectedItemId(selectedReference.itemZuid);
-    detailsTrigger.current = null;
-    // An item deep link opens its details, which take focus instead.
-    pendingViewFocus.current = !selectedReference.itemZuid;
-    setStep('view');
-    return next;
   }
 
   function clearToken() {
@@ -948,65 +995,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
 
   function resetView() {
     closeView('View reset', 'Your session token was kept.');
-  }
-
-  function currentView(): PersistedView | undefined {
-    if (!treeRoot) return undefined;
-    return {
-      version: 2,
-      root: treeRoot,
-      contentState,
-      ...(chosenLanguage ? { language: chosenLanguage } : {}),
-      viewFilters,
-    };
-  }
-
-  // Closes the view straight away; the toast offers to restore it.
-  function closeView(title: string, description: string) {
-    const previous = currentView();
-    clearView();
-    if (previous) offerUndo(title, description, undefined, () => restoreView(previous));
-  }
-
-  // Restores a view like opening its shared link: the token comes from the store.
-  function restoreView(view: PersistedView) {
-    const rootReference = view.root.reference;
-    // Free for the restored view's heading.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    pendingViewFocus.current = true;
-    setStep('view');
-    setTreeRoot(view.root);
-    setReference(rootReference);
-    setContentState(view.contentState);
-    setLanguageChoice(
-      view.language ? { instance: instanceKey(rootReference), code: view.language } : undefined,
-    );
-    setViewFilters(view.viewFilters);
-    setCatalogInstance(instanceReference(rootReference));
-    setSelectedRootZuid(rootReference.modelZuid);
-  }
-
-  // Clears both tabs and returns to the instance picker, keeping the token.
-  function clearView() {
-    tokenCheck.cancel();
-    code.reset();
-    tabScroll.current.clear();
-    setActiveTab('explorer');
-    setTreeRoot(undefined);
-    setReference(undefined);
-    setChosenDeployment(deployment);
-    setContentState('latest');
-    setLanguageChoice(undefined);
-    setViewFilters([]);
-    setSelectedItemId(undefined);
-    setViewDecodeError(undefined);
-    setStep('picker');
-    setTokenChange(undefined);
-    setInstanceDialogOpen(false);
-    setRootPickerOpen(false);
-    setCatalogInstance(undefined);
-    setSelectedRootZuid(undefined);
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   }
 
   function changeTab(tab: WorkspaceTab) {
@@ -1132,11 +1120,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     loadSchema: loadRelationshipSchema,
   };
 
-  // Tabs belong to a selected instance and appear after credentials are available.
-  const showTabs = Boolean(instance) && !viewDecodeError && screen !== 'credentials';
-  // The token form has the page to itself, also when a view waits behind it.
-  const showTree = treeRoot !== undefined && screen !== 'credentials';
-  const visibleTab: WorkspaceTab = showTabs ? activeTab : 'explorer';
   useLayoutEffect(() => {
     window.scrollTo({ top: tabScroll.current.get(visibleTab) ?? 0, behavior: 'instant' });
   }, [visibleTab]);
@@ -1147,56 +1130,13 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     const previous = treeRoot;
     const next = removeCollectionNode(previous, nodeId);
     setTreeRoot(next);
-    offerUndo(
+    undoOffer.offer(
       `Removed ${subtreeNodeNames(previous, nodeId).join(', ')}`,
       'Its saved table state was removed too.',
       next,
       // Keeps the sorting and columns chosen since the removal.
       () => setTreeRoot((current) => (current ? withPresentationsOf(previous, current) : previous)),
     );
-  }
-
-  // An undo offer only makes sense until the user moves on to another change.
-  function withdrawUndo() {
-    if (!pendingUndo.current) return;
-    toast.dismiss(pendingUndo.current.toastId);
-    pendingUndo.current = undefined;
-  }
-
-  // Shows an undo toast that stays usable only until the tree changes again.
-  function offerUndo(
-    title: string,
-    description: string,
-    nextTreeRoot: CollectionNode | undefined,
-    undo: () => void,
-    restoresView = false,
-  ) {
-    withdrawUndo();
-    const forget = (closed: { readonly id: string | number }) => {
-      if (pendingUndo.current?.toastId === closed.id) pendingUndo.current = undefined;
-    };
-    const toastId = toast(title, {
-      description,
-      duration: actionToastDuration,
-      onDismiss: forget,
-      onAutoClose: forget,
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          pendingUndo.current = undefined;
-          undo();
-        },
-      },
-    });
-    pendingUndo.current = { toastId, structure: treeStructure(nextTreeRoot), restoresView };
-  }
-
-  // Opening a root together with its related collections is one action, so the undo that brings
-  // the replaced view back stays valid for the filled tree. False when there is no such undo.
-  function extendViewUndo(filledTree: CollectionNode): boolean {
-    if (!pendingUndo.current?.restoresView) return false;
-    pendingUndo.current.structure = treeStructure(filledTree);
-    return true;
   }
 
   function addRelatedCollection(
@@ -1219,13 +1159,14 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
   const linkedCollections = useMemo(
     () =>
       treeRoot &&
+      !relatedBuild.pending &&
       relatedCollectionsFor(
         treeRoot.reference,
         catalogQuery.catalog?.collections ?? [],
         schemaIndex,
         loadedView?.schemas ?? noNodeSchemas,
       ),
-    [catalogQuery.catalog, loadedView?.schemas, schemaIndex, treeRoot],
+    [catalogQuery.catalog, loadedView?.schemas, relatedBuild.pending, schemaIndex, treeRoot],
   );
 
   /**
@@ -1233,7 +1174,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
    * names. Nothing to offer once the view has that collection, or when it can't take it.
    */
   function namesOffer(nodeId: CollectionNodeId, fieldName: string): NamesOffer | undefined {
-    if (!treeRoot || !linkedCollections || relatedBuild.pending) return undefined;
+    if (!treeRoot || !linkedCollections) return undefined;
     const nodes = flattenCollectionNodes(treeRoot);
     if (nodes.length >= viewTreeLimits.nodes) return undefined;
     const { collections, catalogByModel } = linkedCollections;
@@ -1255,7 +1196,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         const result = addCollectionNode(treeRoot, nodeId, child);
         if (!result.ok) return;
         setTreeRoot(result.root);
-        offerUndo(`Added ${entry.label}`, 'Its items now show by name.', result.root, () =>
+        undoOffer.offer(`Added ${entry.label}`, 'Its items now show by name.', result.root, () =>
           setTreeRoot((root) => root && removeCollectionNode(root, child.id)),
         );
       },
@@ -1266,6 +1207,10 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     (nodeId: CollectionNodeId, presentation: NodePresentation) =>
       setTreeRoot((root) => (root ? updateNodePresentation(root, nodeId, presentation) : root)),
     [],
+  );
+  const reportWorkspaceTokenRejected = useCallback(
+    () => setWorkspaceAuthenticationFailureRevision(credentialRevision),
+    [credentialRevision],
   );
   const openDetails = useCallback((item: ContentItem, trigger: HTMLElement) => {
     detailsTrigger.current = trigger;
@@ -1645,19 +1590,14 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
             key={code.instanceKey}
             api={api}
             instance={instance}
-            credentials={{
-              revision: credentialRevision,
-              sessionToken: activeToken,
-            }}
+            credentials={credentials}
             catalog={catalogQuery.catalog}
             selection={code.selection}
             onSelectionChange={code.select}
             fileFilter={code.fileFilter}
             onFileFilterChange={code.setFileFilter}
             onOpenCollection={requestOpenCollection}
-            onAuthenticationFailure={() =>
-              setWorkspaceAuthenticationFailureRevision(credentialRevision)
-            }
+            onAuthenticationFailure={reportWorkspaceTokenRejected}
           />
         </div>
       ) : null}
@@ -1667,10 +1607,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           <ImportCheck
             key={instanceKey(instance)}
             api={api}
-            credentials={{
-              revision: credentialRevision,
-              sessionToken: activeToken,
-            }}
+            credentials={credentials}
             catalog={catalogQuery.catalog}
             initialModelZuid={
               (importCollection?.instance === instanceKey(instance)
@@ -1680,9 +1617,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               instance.suggestedModelZuid
             }
             onModelZuidChange={onImportModelZuidChange}
-            onAuthenticationFailure={() =>
-              setWorkspaceAuthenticationFailureRevision(credentialRevision)
-            }
+            onAuthenticationFailure={reportWorkspaceTokenRejected}
           />
         </div>
       ) : null}

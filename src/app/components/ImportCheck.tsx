@@ -66,7 +66,6 @@ export function ImportCheck({
   const fileButton = useRef<HTMLButtonElement>(null);
   const latestFile = useRef<File>(null);
   const area = useRef<HTMLDivElement>(null);
-  const dragging = useFileDrop(area, (files) => void chooseFiles(files));
   // Change starts in the collection picker it came to change.
   const pickerInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -113,6 +112,8 @@ export function ImportCheck({
     setCanceled(false);
     setBefore(undefined);
   }
+
+  const dragging = useFileDrop(area, (files) => void chooseFiles(files));
 
   function cancelChange() {
     // A file still being read belongs to the change.
