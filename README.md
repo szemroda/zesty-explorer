@@ -101,11 +101,11 @@ V1 assumes one open tab: multiple tabs can multiply the request rate, and a cool
 
 ## Check a CSV import
 
-The `Import check` tab predicts what Zesty's `Import CSV` would do with a file before you import it. Choose the collection and a CSV file. The file is read in the browser, and nothing is written to Zesty.
+The `Import check` tab predicts what Zesty's `Import CSV` would do with a file before you import it. Choose the collection, and choose or drop a CSV file. The file is read in the browser, and nothing is written to Zesty. `Replace file`, or dropping another file, checks a corrected version; it keeps your column mapping when the header is the same.
 
-The summary reconciles the file's line count with the items expected. Lines that won't import, and lines that aren't entries (blank lines and line breaks inside quoted cells), are subtracted from the total; rows that may fail are counted as imported. Pick a finding to see its lines, search by value, `line 12` or `row 12`, and select a line to see why. The `More actions` menu downloads the rows with problems or the importable rows as CSV, and copies a Markdown report.
+The summary reconciles the file's line count with the items expected. Lines that won't import, and lines that aren't entries (blank lines and line breaks inside quoted cells), are subtracted from the total; rows that may fail are counted as imported. Pick a finding to see its lines, search by value, `line 12` or `row 12`, and select a line to see why; the arrow keys then step through the lines shown. `Export` downloads the rows with problems or the importable rows of the entire file as CSV, and copies a Markdown report.
 
-Zesty's validation rules are not public, so row findings are predictions. The check reads the collection's schema, its latest saved items, and the items of related collections, at most 200,000 items each. Zesty's `Import CSV` creates items in the instance's default language, so the check reads items in that language.
+Zesty's validation rules are not public, so row findings are predictions. The check reads the collection's schema, its latest saved items, and the items of related collections, at most 200,000 items each, and names any collection it couldn't read. Zesty's `Import CSV` creates items in the instance's default language, so the check reads items in that language.
 
 ## Limits and failures
 
