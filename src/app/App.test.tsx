@@ -907,9 +907,7 @@ describe('shared views', () => {
 
     // The table carries the node's name, like the collection tree.
     expect(await screen.findByRole('heading', { name: 'Saved stories' })).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Edit filter Any field contains “First”' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit filter Search: First' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Published' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -1003,7 +1001,7 @@ describe('shared views', () => {
       await screen.findByRole('status', { name: 'Loading related collections' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('grid')).not.toBeInTheDocument();
-    const chip = screen.getByRole('button', { name: 'Edit filter Any field contains “First”' });
+    const chip = screen.getByRole('button', { name: 'Edit filter Search: First' });
     await waitFor(() => expect(linkedView()?.root.presentation.freeText).toBe('First'));
 
     await settle(childItems, { ...snapshot, modelZuid: '6-child123' });

@@ -261,7 +261,7 @@ describe('recursive collection tables', () => {
     fireEvent.click(
       within(within(nestedTable).getByRole('group', { name: 'Table filters' })).getByRole(
         'button',
-        { name: 'Remove filter Any field contains “no matching child”' },
+        { name: 'Remove filter Search: no matching child' },
       ),
     );
 

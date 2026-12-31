@@ -239,10 +239,8 @@ describe('table filter controls', () => {
       screen
         .getAllByRole('button', { name: /^Edit filter/ })
         .map((chip) => chip.getAttribute('aria-label')),
-    ).toEqual(['Edit filter Any field contains “bottom”', 'Edit filter State is Draft']);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Remove filter Any field contains “bottom”' }),
-    );
+    ).toEqual(['Edit filter Search: bottom', 'Edit filter State is Draft']);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Search: bottom' }));
     expect(onChange).toHaveBeenLastCalledWith('', [draftState]);
     fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
     expect(onChange).toHaveBeenLastCalledWith('', []);

@@ -264,6 +264,38 @@ describe('graph queries', () => {
     expect(filterNodeItemIds(graph, 'node-root', rootIds, [], 'excluded')).toEqual([]);
   });
 
+  it('finds every searched word in an item or its related items, and quoted words together', () => {
+    const root = snapshot([
+      item('7-maya', { title: 'Winter layering' }),
+      item('7-both', { title: 'Layering for a mild winter' }),
+      item('7-none', { title: 'Summer hats' }),
+    ]);
+    const graph = parentChildGraph(
+      root,
+      snapshot([item('7-author', { name: 'Maya' }), item('7-tag', { name: 'Guide' })]),
+      new Map([['7-maya', ['7-author', '7-tag']]]),
+    );
+    const search = (text: string) =>
+      filterNodeItemIds(
+        graph,
+        'node-root',
+        root.items.map(({ id }) => id),
+        [],
+        text,
+      );
+
+    expect(search('layering winter')).toEqual(['7-maya', '7-both']);
+    expect(search('"winter layering"')).toEqual(['7-maya']);
+    expect(search('guide "winter layering" maya')).toEqual(['7-maya']);
+    expect(search('guide summer')).toEqual([]);
+    // Unfinished quotes are ordinary characters.
+    expect(search('winter "')).toEqual([]);
+    expect(search('""')).toEqual([]);
+    // A whole ZUID finds its item; a part of one would find them all.
+    expect(search('7-none')).toEqual(['7-none']);
+    expect(search('7-')).toEqual([]);
+  });
+
   it('matches rich text by the characters its entities show', () => {
     const root = snapshot([
       item('7-fish', { body: '<p>Fish &amp; chips</p>' }),

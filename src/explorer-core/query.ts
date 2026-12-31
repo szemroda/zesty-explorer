@@ -456,12 +456,23 @@ function namesIn(
   return names;
 }
 
+/**
+ * What a search looks for: each of its words, or the words between double quotes as one phrase, in
+ * the form that searched text has. Every one has to be found, but not in the same place.
+ */
+export function searchPhrases(freeText: string): readonly string[] {
+  const phrases = normalizedText(freeText).matchAll(/"([^"]*[^"\s][^"]*)"|\S+/g);
+  return [...new Set([...phrases].map(([whole, quoted]) => (quoted ?? whole).trim()))];
+}
+
+// An item's own ZUID counts only when it is searched for whole, since every ZUID looks alike.
 function itemContains(
   graph: ExplorerGraph,
   nodeId: CollectionNodeId,
   item: ContentItem,
   search: string,
 ): boolean {
+  if (item.id.toLowerCase() === search) return true;
   let values = searchableTextByItem.get(item);
   if (!values) {
     values = Object.values(item.fields).flatMap(scalarText);
@@ -478,21 +489,21 @@ export function filterNodeItemIds(
   filters: readonly ViewFilter[],
   freeText = '',
 ): readonly ItemZuid[] {
-  const search = normalizedText(freeText);
-  if (filters.length === 0 && !search) return itemIds;
-  const searchMemo = emptyTreeMemo();
-  const containsSearch: ItemTest = (item, owner) => itemContains(graph, owner, item, search);
+  const phrases = searchPhrases(freeText);
+  if (filters.length === 0 && phrases.length === 0) return itemIds;
+  const searchChecks = phrases.map((phrase) => {
+    const memo = emptyTreeMemo();
+    const contains: ItemTest = (item, owner) => itemContains(graph, owner, item, phrase);
+    return (itemId: ItemZuid) => matchesHereOrBelow(graph, nodeId, itemId, contains, memo);
+  });
   const filterChecks = filters.map((filter) => {
     const memo = emptyTreeMemo();
     const matches = itemTest(graph, filter);
     return (itemId: ItemZuid) =>
       matchesPath(graph, nodeId, itemId, filter.nodePath, filter, matches, memo);
   });
-  return itemIds.filter(
-    (itemId) =>
-      filterChecks.every((check) => check(itemId)) &&
-      (!search || matchesHereOrBelow(graph, nodeId, itemId, containsSearch, searchMemo)),
-  );
+  const checks = [...filterChecks, ...searchChecks];
+  return itemIds.filter((itemId) => checks.every((check) => check(itemId)));
 }
 
 /** The value an item sorts by: the scalar at `fieldPath`, or undefined to sort it last. */

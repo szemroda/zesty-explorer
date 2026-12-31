@@ -13,7 +13,7 @@ function percentile(samples: readonly number[], percentage: number): number {
 
 // Opens the root search in the filter editor: its chip once set, otherwise Filter → "Any field".
 async function openSearch(page: Page): Promise<Locator> {
-  const chip = page.getByRole('button', { name: /^Edit filter Any field/ });
+  const chip = page.getByRole('button', { name: /^Edit filter Search:/ });
   if ((await chip.count()) > 0) await chip.click();
   else {
     await page.getByRole('button', { name: 'Add view filter' }).click();
@@ -131,7 +131,7 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
   const searches = ['8765', '765', '65', '5', '4321'];
   const expectedCounts = ['1', '11', '111', '1111', '1'].map((count) => `${count} of 10000 items`);
   const clearSearch = async () => {
-    await page.getByRole('button', { name: /^Remove filter Any field/ }).click();
+    await page.getByRole('button', { name: /^Remove filter Search:/ }).click();
     await expect(page.getByText('10000 items', { exact: true })).toBeVisible();
   };
   await searchUntilPaint(page, 'Performance item 9999', '1 of 10000 items');

@@ -522,9 +522,17 @@ function formatValue(value: unknown, field: CollectionField | undefined): string
   return String(value);
 }
 
-/** Reads a filter as a short sentence, e.g. `Active is Yes` or `Score between 10 and 20`. */
+/** Reads a filter as a short sentence, e.g. `Active is Yes`, `Score between 10 and 20`, or `Search: tent`. */
 export function describeFilter(filter: ViewFilter, fields: FilterFields): FilterDescription {
   const found = findFilterField(fields, filter);
+  if (found && isSearchFilter(filter)) {
+    return {
+      field: found,
+      scope: undefined,
+      text: `Search: ${String(filter.value)}`,
+      state: 'editable',
+    };
+  }
   const label = found?.field.label ?? filter.fieldPath.join('.');
   const condition = found ? conditionOf(filter, found.field) : undefined;
   const operator = condition?.label ?? filter.operator.replaceAll('-', ' ');
