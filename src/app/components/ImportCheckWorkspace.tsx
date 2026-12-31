@@ -160,7 +160,9 @@ export function ImportCheckWorkspace({
     const id = findingId;
     setFindingId(undefined);
     requestAnimationFrame(() =>
-      summary.current?.querySelector<HTMLElement>(`[data-finding="${id}"]`)?.focus(),
+      [...(summary.current?.querySelectorAll<HTMLElement>('[data-finding]') ?? [])]
+        .find(({ dataset }) => dataset.finding === id)
+        ?.focus(),
     );
   }
 
