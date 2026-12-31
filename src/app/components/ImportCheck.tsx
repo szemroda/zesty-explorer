@@ -115,6 +115,8 @@ export function ImportCheck({
   }
 
   function cancelChange() {
+    // A file still being read belongs to the change.
+    latestFile.current = null;
     setModelZuid(before?.modelZuid);
     setMapping(before?.mapping);
     setFileProblem(undefined);

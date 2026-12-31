@@ -51,6 +51,12 @@ export interface ImportCheckQuery {
 
 const queryRoot = 'import-check';
 
+/** The ZUIDs in each related collection, and the collections that couldn't be read completely. */
+interface RelatedItems {
+  readonly items: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly unchecked: ReadonlyMap<ModelZuid, UncheckedCollection['because']>;
+}
+
 /**
  * Reads the open check's Zesty data again; the results stay on screen until it arrives. Data of
  * other collections is read again when they are next checked.
@@ -144,16 +150,22 @@ export function useImportCheck({
   );
   // A related collection that can't be read completely is left out, so its ZUIDs go unchecked
   // instead of failing the whole check; `unchecked` tells which.
-  const related = useQuery({
-    queryKey: [...scope, 'related', relatedModels, language],
+  const relatedKey = [...scope, 'related', relatedModels, language];
+  const related = useQuery<RelatedItems>({
+    queryKey: relatedKey,
     enabled: enabled && schema.isSuccess && Boolean(importScope),
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: async ({ signal }) => {
       // One collection at a time, keeping only its ZUIDs, so large collections don't add up in memory.
-      const items = new Map<string, ReadonlySet<string>>();
-      const unchecked = new Map<ModelZuid, UncheckedCollection['because']>();
+      // Refresh marks the earlier data invalid; Retry keeps what it read.
+      const earlier = queryClient.getQueryState<RelatedItems>(relatedKey);
+      const kept = earlier?.isInvalidated ? undefined : earlier?.data;
+      const items = new Map(kept?.items);
+      const unchecked = new Map(kept?.unchecked);
       for (const modelZuid of relatedModels) {
+        if (items.has(modelZuid) || unchecked.get(modelZuid) === 'item-limit') continue;
+        unchecked.delete(modelZuid);
         const relatedReference: CollectionReference = { ...reference!, modelZuid, area: 'other' };
         const snapshot = await runExplorerQuery(
           api.loadCollectionSnapshot(relatedReference, importScope!, credentials.sessionToken),

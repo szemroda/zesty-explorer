@@ -44,7 +44,8 @@ export function ImportCheckDetails({
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (takesFocus) headingRef.current?.focus();
-  }, [entry, takesFocus]);
+    // By line, as checking the file again makes new entries for the same lines.
+  }, [entry.line, takesFocus]);
   // Stepping keeps focus on its button, so the new line is announced instead.
   const [steppedTo, setSteppedTo] = useState<number>();
   const index = lines.indexOf(entry);

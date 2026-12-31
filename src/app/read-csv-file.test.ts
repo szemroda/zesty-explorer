@@ -12,6 +12,12 @@ describe('reading a chosen CSV file', () => {
     });
   });
 
+  it('says when a file can’t be read, e.g. because it moved', async () => {
+    const file = new File(['PK,name'], 'stores.csv');
+    file.text = () => Promise.reject(new DOMException('Gone', 'NotReadableError'));
+    expect(await readCsvFile(file)).toHaveProperty('problem', 'stores.csv couldn’t be read.');
+  });
+
   it('refuses an empty file, and reads any other text', async () => {
     expect(await readCsvFile(new File([], 'stores.csv'))).toEqual({
       problem: 'stores.csv is empty.',
