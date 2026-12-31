@@ -93,8 +93,8 @@ interface EndpointRequestProps {
   readonly files: readonly CodeFile[];
   /** Where WebEngine serves the endpoint in this code state. */
   readonly hosts: WebEngineBaseUrlsResult;
-  /** What to show the source for, whichever pane was shown last; a new object shows it again. */
-  readonly showSourceFor?: object | undefined;
+  /** Opens on the source, whichever pane was shown last. */
+  readonly opensOnSource: boolean;
   /** The source view the response replaces. */
   readonly children: ReactNode;
 }
@@ -105,20 +105,15 @@ export function EndpointRequest({
   file,
   files,
   hosts,
-  showSourceFor,
+  opensOnSource,
   children,
 }: EndpointRequestProps) {
   const formKey = `${instance.deployment}:${instance.instanceZuid}:${file.id}:${state}`;
   const path = endpointPath(file);
   const [form, setForm] = useState<EndpointForm>(() => ({
     ...(forms.get(formKey) ?? { parameters: [], segments: [], pane: 'source' }),
-    ...(showSourceFor ? { pane: 'source' } : {}),
+    ...(opensOnSource ? { pane: 'source' } : {}),
   }));
-  const [shownFor, setShownFor] = useState(showSourceFor);
-  if (showSourceFor !== shownFor) {
-    setShownFor(showSourceFor);
-    if (showSourceFor) setForm((current) => ({ ...current, pane: 'source' }));
-  }
   useEffect(() => {
     forms.set(formKey, form);
   }, [form, formKey]);

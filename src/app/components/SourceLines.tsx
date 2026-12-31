@@ -53,7 +53,6 @@ export function SourceLines({
               </span>
             </span>
             <span
-              data-code-text=""
               className={cn(
                 'min-w-0 pr-4',
                 saved ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',

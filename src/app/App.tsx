@@ -88,7 +88,7 @@ import { useCodeTab } from './hooks/useCodeTab';
 import { refreshCodeFiles } from './hooks/useCodeFiles';
 import { refreshImportCheck } from './hooks/useImportCheck';
 import { useRefresh } from './hooks/useRefresh';
-import { codeStateLabels } from './code-presentation';
+import { codeStateLabels, shareableFileFilter } from './code-presentation';
 import { copyText } from './copy-text';
 import { describeExplorerError } from './error-message';
 import { useLoadedView } from './hooks/useLoadedView';
@@ -420,6 +420,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           } as const)
         : undefined;
     const selection = code.selection;
+    const fileFilter = shareableFileFilter(code.fileFilter);
     const importModelZuid =
       importCollection?.instance === instanceKey(instance) ? importCollection.modelZuid : undefined;
     return ViewCodec.encode({
@@ -428,12 +429,12 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       tab: activeTab,
       ...(view ? { view } : {}),
       ...(selection.fileId || selection.state !== 'latest' ? { codeSelection: selection } : {}),
-      ...(code.linkedFileFilter ? { codeFileFilter: code.linkedFileFilter } : {}),
+      ...(fileFilter ? { codeFileFilter: fileFilter } : {}),
       ...(importModelZuid ? { importModelZuid } : {}),
     });
   }, [
     activeTab,
-    code.linkedFileFilter,
+    code.fileFilter,
     code.selection,
     chosenLanguage,
     contentState,

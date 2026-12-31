@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CodeFile } from '../domain';
-import { codeFileMatches, codeHits, shareableFileFilter } from './code-presentation';
+import { codeFileMatches, shareableFileFilter } from './code-presentation';
 
 const endpoint = {
   id: '11-events-json',
@@ -50,16 +49,6 @@ describe('codeFileMatches', () => {
     const url = 'https://8-abc123.manager.zesty.io/code/file/views/11-helpers001';
     expect(codeFileMatches(snippet, url)).toBe(true);
     expect(codeFileMatches(endpoint, url)).toBe(false);
-  });
-});
-
-describe('codeHits', () => {
-  it('counts matches in code, ignoring case, but not for one character or a full URL', () => {
-    const file = (id: string, code: string) => ({ id, code }) as unknown as CodeFile;
-    const files = [file('a', '{{Get_Var.page}}{{get_var.size}}'), file('b', 'https://x.test')];
-    expect(codeHits(files, ' get_var ')).toEqual([{ file: files[0], count: 2 }]);
-    expect(codeHits(files, 'h')).toEqual([]);
-    expect(codeHits(files, 'https://x.test')).toEqual([]);
   });
 });
 

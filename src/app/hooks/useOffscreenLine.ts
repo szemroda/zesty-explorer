@@ -3,20 +3,15 @@ import { useEffect, useState, type RefObject } from 'react';
 export interface OffscreenLine {
   readonly line: number;
   readonly above: boolean;
-  /** Leads back to the first highlighted line, after the last one. */
-  readonly wraps: boolean;
 }
 
 /**
- * A highlighted line (`data-line`, `data-highlighted`) that `scroller` doesn't show, if any.
- *
- * - `closest`: the one nearest to what shows, unless some highlighted line does.
- * - `next`: the next one below, then the first one.
+ * The highlighted line (`data-line`, `data-highlighted`) closest to what `scroller` shows, or
+ * undefined while one is in view or nothing is highlighted.
  */
 export function useOffscreenLine(
   scroller: RefObject<HTMLElement | null>,
   highlighted: ReadonlySet<number> | undefined,
-  which: 'closest' | 'next',
 ): OffscreenLine | undefined {
   const [offscreen, setOffscreen] = useState<OffscreenLine>();
 
@@ -29,22 +24,16 @@ export function useOffscreenLine(
       const bottom = top + container.clientHeight;
       const above = rows.filter((row) => row.offsetTop + row.offsetHeight <= top);
       const below = rows.filter((row) => row.offsetTop >= bottom);
-      let row: HTMLElement | undefined;
-      if (which === 'next') row = below[0] ?? above[0];
-      else if (above.length + below.length === rows.length) {
-        row = nearest(above.at(-1), below[0], top, bottom);
-      }
+      const row =
+        above.length + below.length === rows.length
+          ? nearest(above.at(-1), below[0], top, bottom)
+          : undefined;
       const next = row && {
         line: Number(row.dataset['line']),
         above: above.includes(row),
-        wraps: which === 'next' && above.includes(row),
       };
       setOffscreen((current) =>
-        current?.line === next?.line &&
-        current?.above === next?.above &&
-        current?.wraps === next?.wraps
-          ? current
-          : next,
+        current?.line === next?.line && current?.above === next?.above ? current : next,
       );
     };
     const resize = new ResizeObserver(update);
@@ -55,7 +44,7 @@ export function useOffscreenLine(
       container.removeEventListener('scroll', update);
       setOffscreen(undefined);
     };
-  }, [scroller, highlighted, which]);
+  }, [scroller, highlighted]);
 
   return offscreen;
 }

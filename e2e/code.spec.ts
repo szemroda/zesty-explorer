@@ -127,7 +127,7 @@ test('filters files by name or URL and restores the filter from the link', async
   await expect(page.getByRole('heading', { name: '/data/drafts.json' })).toBeVisible();
 
   await filter.fill('no such file');
-  await expect(page.getByText('No file name or code matches.')).toBeVisible();
+  await expect(page.getByText('No files match this filter.')).toBeVisible();
 });
 
 test('shows a missing published version without switching code states', async ({ page }) => {
@@ -344,21 +344,4 @@ test('previews and compares saved versions of an endpoint', async ({ page }) => 
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Latest · version 28')).toBeVisible();
   await expect(page.getByRole('button', { name: 'History' })).toBeFocused();
-});
-
-test('finds a file by its code and keeps that text out of the link', async ({ page }) => {
-  await openCodeInstance(page);
-  await page.getByRole('tab', { name: 'Code' }).click();
-  await expect(fileButton(page, '/data/articles.json')).toBeVisible();
-  const link = page.url();
-  await page.keyboard.press('/');
-  await expect(page.getByRole('searchbox', { name: 'Filter code files' })).toBeFocused();
-  await page.keyboard.insertText('getImage(800)');
-  await page.keyboard.press('Enter');
-
-  await expect(page.getByRole('heading', { name: '/data/articles.json' })).toBeVisible();
-  await expect.poll(() => firstHighlightVisible(page)).toBe(true);
-  const state = ViewCodec.decode(new URL(page.url()).hash);
-  expect(page.url()).not.toBe(link);
-  expect(JSON.stringify(state)).not.toContain('getImage');
 });

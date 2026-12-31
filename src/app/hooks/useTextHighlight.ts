@@ -11,7 +11,7 @@ function sharedHighlight(): Highlight | undefined {
 }
 
 /** The parts of the element's text that match, across the elements that format it. */
-export function matchingRanges(element: Element, pattern: RegExp): readonly Range[] {
+function matchingRanges(element: Element, pattern: RegExp): readonly Range[] {
   const texts: { readonly node: Text; readonly start: number }[] = [];
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   let whole = '';

@@ -24,11 +24,9 @@ import {
 } from 'react';
 import type { CodeFileZuid, ModelZuid } from '../../domain';
 import {
-  isTextTarget,
   matchingLines,
   refCollection,
   targetNodeId,
-  textTarget,
   type CodeAnalysis,
   type CollectionAccess,
   type DisplayLine,
@@ -36,9 +34,7 @@ import {
 } from '../../parsley';
 import { neutralTone, type CollectionTone, type ToneLookup } from '../code-presentation';
 import { useOffscreenLine, type OffscreenLine } from '../hooks/useOffscreenLine';
-import { termsPattern } from '../picker-list';
 import { isReachable } from '../hooks/useSlashKey';
-import { matchingRanges, useTextHighlight } from '../hooks/useTextHighlight';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
 import { CopyButton } from './CopyButton';
@@ -65,11 +61,6 @@ export interface CallSite {
   readonly openedFrom: Card | 'source';
 }
 
-/** Text to mark in the source. Each new object marks it and shows its first match again. */
-export interface FoundText {
-  readonly text: string;
-}
-
 interface CodeSourceViewProps {
   readonly analysis: CodeAnalysis;
   /** The source as saved, for Copy. */
@@ -80,8 +71,6 @@ interface CodeSourceViewProps {
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
   /** The include a user returns to: pinned and focused when the view opens. */
   readonly returnTo?: CallSite;
-  /** Text whose lines are pinned; without it, a pin on found text goes. */
-  readonly find?: FoundText;
   readonly fieldsLoading: boolean;
   /** Set when fields failed to load, so the explanation may lack collections they relate to. */
   readonly onRetryFields?: () => Promise<void>;
@@ -118,7 +107,6 @@ export function CodeSourceView({
   presentation,
   onPresentationChange,
   returnTo,
-  find,
   fieldsLoading,
   onRetryFields,
   toneFor,
@@ -127,16 +115,7 @@ export function CodeSourceView({
   onOpenCollection,
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
-  const [pinned, setPinned] = useState(
-    returnTo?.target ?? (find ? textTarget(find.text) : undefined),
-  );
-  const [shownFind, setShownFind] = useState(find);
-  if (find !== shownFind) {
-    setShownFind(find);
-    setHovered(undefined);
-    if (find) setPinned(textTarget(find.text));
-    else if (pinned && isTextTarget(pinned)) setPinned(undefined);
-  }
+  const [pinned, setPinned] = useState(returnTo?.target);
   const lines = presentation === 'formatted' ? formatted : saved;
   // A refresh can bring other source, where a tag's id may belong to another tag.
   const [shownCode, setShownCode] = useState(code);
@@ -154,17 +133,7 @@ export function CodeSourceView({
   );
   const activeTone = toneForTarget(active, analysis.steps, toneFor);
   const codeRef = useRef<HTMLDivElement>(null);
-  const foundPattern = useMemo(
-    () => (find && pinned && isTextTarget(pinned) ? termsPattern([find.text]) : undefined),
-    [find, pinned],
-  );
-  useTextHighlight(codeRef, codeText, foundPattern);
-  // Found text leads on from match to match; other highlights only point to the closest line.
-  const offscreen = useOffscreenLine(
-    codeRef,
-    matches,
-    foundPattern && !hovered ? 'next' : 'closest',
-  );
+  const offscreen = useOffscreenLine(codeRef, matches);
   const usageCard = useRef<HTMLElement>(null);
   const notRecognized = useRef<HTMLElement>(null);
   const { usage, steps } = analysis;
@@ -206,17 +175,7 @@ export function CodeSourceView({
     const visible =
       top >= container.scrollTop &&
       top + line.offsetHeight <= container.scrollTop + container.clientHeight;
-    const [found] = foundPattern ? matchingRanges(line.querySelector(codeText)!, foundPattern) : [];
-    const left =
-      found && hiddenSideways(container, found) ? sidewaysTo(container, found) : undefined;
-    if (visible && left === undefined) return;
-    const far = left !== undefined && Math.abs(left - container.scrollLeft) > maxSmoothScroll;
-    container.scrollTo?.({
-      // A smooth scroll along a very long line takes seconds.
-      ...(far ? { behavior: 'instant' } : {}),
-      ...(visible ? {} : { top: Math.max(0, top - container.clientHeight / 4) }),
-      ...(left === undefined ? {} : { left }),
-    });
+    if (!visible) container.scrollTo?.({ top: Math.max(0, top - container.clientHeight / 4) });
   };
   const entryProps = (target: string, card: Card) => ({
     active: active === target,
@@ -238,7 +197,7 @@ export function CodeSourceView({
   const revealPinned = useEffectEvent((target: string) => reveal(target));
   useEffect(() => {
     if (pinned) revealPinned(pinned);
-  }, [pinned, lines, find]);
+  }, [pinned, lines]);
 
   const returnsToSource = useEffectEvent(() => returnTo?.openedFrom === 'source');
   useEffect(() => {
@@ -593,30 +552,10 @@ type Card = 'usage' | 'steps';
 // A card's heading stays while its entries scroll.
 const cardHeader = 'bg-card sticky top-0 z-10 -mx-4 px-4 pt-4 pb-2';
 
-/** The part of a line that holds its code, without the line number. */
-const codeText = '[data-code-text]';
-
-const gutterWidth = 48;
-
-const maxSmoothScroll = 3000;
-
-function hiddenSideways(container: HTMLElement, range: Range): boolean {
-  const pane = container.getBoundingClientRect();
-  const text = range.getBoundingClientRect();
-  return text.left < pane.left + gutterWidth || text.right > pane.left + container.clientWidth;
-}
-
-// The scroll offset that shows the text a quarter of the way into the pane.
-function sidewaysTo(container: HTMLElement, range: Range): number {
-  const offset = range.getBoundingClientRect().left - container.getBoundingClientRect().left;
-  return Math.max(0, container.scrollLeft + offset - gutterWidth - container.clientWidth / 4);
-}
-
 // Says where the closest highlighted line is while none is in view.
 function OffscreenLineHint({
   line,
   above,
-  wraps,
   onGo,
 }: OffscreenLine & { readonly onGo: (() => void) | undefined }) {
   const className = cn(
@@ -626,7 +565,7 @@ function OffscreenLineHint({
   const Arrow = above ? ArrowUp : ArrowDown;
   const label = (
     <>
-      {wraps ? 'First match' : `Line ${line + 1}`} <Arrow size={13} aria-hidden="true" />
+      Line {line + 1} <Arrow size={13} aria-hidden="true" />
     </>
   );
   if (onGo) {
@@ -635,7 +574,7 @@ function OffscreenLineHint({
         variant="outline"
         size="sm"
         className={className}
-        aria-label={wraps ? 'Go to the first match' : `Go to line ${line + 1}`}
+        aria-label={`Go to line ${line + 1}`}
         onClick={onGo}
       >
         {label}

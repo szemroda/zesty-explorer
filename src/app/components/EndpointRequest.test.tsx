@@ -58,6 +58,7 @@ function renderPanel(
       state={state}
       file={current}
       files={[current, helpers]}
+      opensOnSource={false}
       hosts={{ ...hosts, ...(state === 'published' && { baseUrls: [] }), ...hostOverrides }}
     >
       <p>Source view</p>

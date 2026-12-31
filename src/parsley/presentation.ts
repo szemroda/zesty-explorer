@@ -566,36 +566,14 @@ export function formattedLines(
   return writer.lines;
 }
 
-const textPrefix = 'text:';
-
-/** The highlight target for lines that contain `text`, ignoring case. */
-export function textTarget(text: string): string {
-  return `${textPrefix}${text.toLowerCase()}`;
-}
-
-export function isTextTarget(target: string): boolean {
-  return target.startsWith(textPrefix);
-}
-
-/**
- * Line indexes that mention a reference (`collection:…`), belong to a node (`node:…`), or contain
- * text (`text:…`).
- */
+/** Line indexes that mention a reference (`collection:…`) or belong to a node (`node:…`). */
 export function matchingLines(lines: readonly DisplayLine[], target: string): ReadonlySet<number> {
   const matches = new Set<number>();
   const nodeId = targetNodeId(target);
-  const text = target.startsWith(textPrefix) ? target.slice(textPrefix.length) : undefined;
   lines.forEach((line, index) => {
-    const found =
-      text === undefined
-        ? line.tokens.some((token) =>
-            nodeId ? token.owners.includes(nodeId) : token.ref === target,
-          )
-        : line.tokens
-            .map((token) => token.text)
-            .join('')
-            .toLowerCase()
-            .includes(text);
+    const found = line.tokens.some((token) =>
+      nodeId ? token.owners.includes(nodeId) : token.ref === target,
+    );
     if (found) matches.add(index);
   });
   return matches;

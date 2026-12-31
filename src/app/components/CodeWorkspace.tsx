@@ -1,7 +1,7 @@
 // The Code tab: every `/web/views` file of the instance and the selected file's explained source.
 import { ArrowLeft, ExternalLink, FileCode2, FileQuestion, History, Search } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   CodeFile,
   CodeFileZuid,
@@ -14,24 +14,20 @@ import type {
 import {
   analyzeParsley,
   formattedLines,
-  matchingLines,
   parseParsley,
   savedLines,
   sourceModeFor,
-  textTarget,
   type CodeCollection,
   type CodeFileSummary,
 } from '../../parsley';
 import type { CodeFileApi, CollectionApi, ItemVersionApi } from '../../zesty-api';
 import {
   catalogTones,
-  codeHits,
   codeFileMatches,
   codeStateLabels,
   fileFormatLabel,
   fileTypeLabel,
   managerCodeFileUrl,
-  type CodeHit,
   type ToneLookup,
 } from '../code-presentation';
 import type { CodeSelection } from '../../domain';
@@ -48,12 +44,7 @@ import type { VersionNumberPair } from '../item-version-comparison';
 import { useCutFileName } from '../hooks/useCutFileName';
 import { useSlashKey } from '../hooks/useSlashKey';
 import { CodeFileHistory } from './CodeFileHistory';
-import {
-  CodeSourceView,
-  type CallSite,
-  type FoundText,
-  type SourcePresentation,
-} from './CodeSourceView';
+import { CodeSourceView, type CallSite, type SourcePresentation } from './CodeSourceView';
 import { EndpointRequest } from './EndpointRequest';
 import { FileName } from './FileName';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
@@ -72,14 +63,6 @@ function byFileName(left: CodeFile, right: CodeFile): number {
   return left.fileName.localeCompare(right.fileName, 'en', { numeric: true, sensitivity: 'base' });
 }
 
-/** The code matches in files the list doesn't already show by name, in its order. */
-function hitsBeyond(listed: readonly CodeFile[], hits: readonly CodeHit[]): readonly CodeHit[] {
-  const ids = new Set(listed.map(({ id }) => id));
-  return hits
-    .filter(({ file }) => !ids.has(file.id))
-    .sort((left, right) => byFileName(left.file, right.file));
-}
-
 interface CodeWorkspaceProps {
   readonly api: CodeFileApi &
     Pick<CollectionApi, 'loadCollectionSchema'> &
@@ -90,7 +73,7 @@ interface CodeWorkspaceProps {
   readonly selection: CodeSelection;
   readonly onSelectionChange: (selection: CodeSelection) => void;
   readonly fileFilter: string;
-  readonly onFileFilterChange: (fileFilter: string, inLink: boolean) => void;
+  readonly onFileFilterChange: (fileFilter: string) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
   readonly onAuthenticationFailure: () => void;
 }
@@ -116,8 +99,6 @@ export function CodeWorkspace({
   const [returnTo, setReturnTo] = useState<CallSite>();
   // Whether the file Back returned to changed since, which may have moved its include.
   const [callerChanged, setCallerChanged] = useState(false);
-  // The filter text to mark in a file opened from its code matches; a new object marks it again.
-  const [find, setFind] = useState<FoundText>();
   // Code history opens on the shown version, or on a comparison.
   const [history, setHistory] = useState<{ readonly compare?: VersionNumberPair }>();
   const { state, fileId } = selection;
@@ -132,7 +113,6 @@ export function CodeWorkspace({
     setCallSites([]);
     setReturnTo(undefined);
     setCallerChanged(false);
-    setFind(undefined);
   }
 
   useEffect(
@@ -179,7 +159,6 @@ export function CodeWorkspace({
   const select = (next: CodeSelection) => {
     setReturnTo(undefined);
     setCallerChanged(false);
-    setFind(undefined);
     onSelectionChange(next);
   };
   // The button that asked for it goes away, so focus moves to what it opened.
@@ -190,18 +169,6 @@ export function CodeWorkspace({
   const openFromList = (id: CodeFileZuid) => {
     setCallSites([]);
     select({ state, fileId: id });
-  };
-  // Opens a listed file, at the first match when the filter's text is in its code.
-  const openListed = (id: CodeFileZuid) => {
-    openFromList(id);
-    const file = stateQuery.list?.files.find((candidate) => candidate.id === id);
-    if (!file || codeHits([file], fileFilter).length === 0) return;
-    const text = fileFilter.trim();
-    setFind({ text });
-    // Formatting may split the text over lines; the saved source always has it on one.
-    const document = parseParsley(file.code);
-    const formatted = formattedLines(document, [], sourceModeFor(file.fileName, document));
-    if (!matchingLines(formatted, textTarget(text)).size) setPresentation('saved');
   };
   const openSnippet = (snippetId: CodeFileZuid, callSite: CallSite) => {
     if (!fileId || !selected) return;
@@ -214,7 +181,6 @@ export function CodeWorkspace({
     if (!callSite) return;
     setCallSites((current) => current.slice(0, -1));
     onSelectionChange({ state, fileId: callSite.fileId });
-    setFind(undefined);
     const caller = stateFiles?.find((file) => file.id === callSite.fileId);
     const changed = caller !== undefined && caller.version !== callSite.version;
     setCallerChanged(changed);
@@ -239,21 +205,6 @@ export function CodeWorkspace({
     () => files.filter((file) => codeFileMatches(file, fileFilter)),
     [fileFilter, files],
   );
-  const searchedText = useDeferredValue(fileFilter);
-  const allCodeHits = useMemo(
-    () => codeHits(stateFiles ?? [], searchedText),
-    [searchedText, stateFiles],
-  );
-  const listedCodeHits = useMemo(
-    () => hitsBeyond(listedFiles, allCodeHits),
-    [allCodeHits, listedFiles],
-  );
-  const listedCount = listedFiles.length + listedCodeHits.length;
-  // A link keeps only text that names a file; anything else may be code.
-  const changeFileFilter = (text: string) => {
-    setFind(undefined);
-    onFileFilterChange(text, !text || files.some((file) => codeFileMatches(file, text)));
-  };
   // A failed refresh leaves the files loaded before it; only a first load has nothing to show.
   const shownQueries = state === 'latest' ? [latest] : [stateQuery, latest];
   const outdated = shownQueries.filter(({ error, list }) => error && list);
@@ -283,7 +234,9 @@ export function CodeWorkspace({
             <FileCode2 size={15} aria-hidden="true" /> Files
             {latest.list ? (
               <span className="text-muted-foreground/70">
-                {listedCount >= files.length ? files.length : `${listedCount} of ${files.length}`}
+                {listedFiles.length === files.length
+                  ? files.length
+                  : `${listedFiles.length} of ${files.length}`}
               </span>
             ) : null}
           </p>
@@ -299,19 +252,16 @@ export function CodeWorkspace({
               type="search"
               aria-label="Filter code files"
               aria-keyshortcuts="/"
-              placeholder="Filter by name, URL, or code"
+              placeholder="Filter by name or URL"
               value={fileFilter}
-              onChange={(event) => changeFileFilter(event.target.value)}
+              onChange={(event) => onFileFilterChange(event.target.value)}
               // ArrowDown moves from the filter into the files it left; Enter opens the first.
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  // Right after typing, the listed matches may still be those of the text before.
-                  const first =
-                    listedFiles[0] ??
-                    hitsBeyond(listedFiles, codeHits(stateFiles ?? [], fileFilter))[0]?.file;
+                  const [first] = listedFiles;
                   if (!first) return;
                   event.preventDefault();
-                  openListed(first.id);
+                  openFromList(first.id);
                   return;
                 }
                 if (event.key !== 'ArrowDown') return;
@@ -356,9 +306,9 @@ export function CodeWorkspace({
               This instance returned no code files.
             </p>
           ) : null}
-          {files.length > 0 && listedCount === 0 ? (
+          {files.length > 0 && listedFiles.length === 0 ? (
             <p className="text-muted-foreground px-2 text-xs" role="status">
-              No file name or code matches.
+              No files match this filter.
             </p>
           ) : null}
           <CodeFileList
@@ -366,10 +316,7 @@ export function CodeWorkspace({
             files={listedFiles}
             openId={fileId}
             filtered={listedFiles.length < files.length}
-            codeHits={listedCodeHits}
-            hitCounts={new Map(allCodeHits.map(({ file, count }) => [file.id, count]))}
-            codeHitsLabel={state === 'latest' ? 'In code' : 'In published code'}
-            onOpen={openListed}
+            onOpen={openFromList}
             onLeaveTop={() => fileFilterInput.current?.focus()}
           />
         </div>
@@ -505,7 +452,7 @@ export function CodeWorkspace({
                 title="No code files"
                 description="Zesty returned no templates, snippets, or endpoints for this instance."
               />
-            ) : listedCount === 0 ? (
+            ) : listedFiles.length === 0 ? (
               <Empty
                 title="No files match"
                 description={`None of the ${files.length} files matches “${fileFilter.trim()}”.`}
@@ -513,7 +460,7 @@ export function CodeWorkspace({
                   <Button
                     variant="outline"
                     onClick={() => {
-                      changeFileFilter('');
+                      onFileFilterChange('');
                       fileFilterInput.current?.focus();
                     }}
                   >
@@ -544,7 +491,6 @@ export function CodeWorkspace({
               presentation={presentation}
               onPresentationChange={setPresentation}
               {...(returnTo ? { returnTo } : {})}
-              {...(find ? { find } : {})}
               onOpenSnippet={openSnippet}
               onViewLatest={(id) => viewState('latest', id)}
               onOpenCollection={onOpenCollection}
@@ -590,7 +536,6 @@ interface ExplainedFileProps {
   readonly presentation: SourcePresentation;
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
   readonly returnTo?: CallSite;
-  readonly find?: FoundText;
   readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
   readonly onViewLatest: (fileId: CodeFileZuid) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
@@ -653,7 +598,6 @@ function ExplainedFile({
   presentation,
   onPresentationChange,
   returnTo,
-  find,
   onOpenSnippet,
   onViewLatest,
   onOpenCollection,
@@ -701,7 +645,6 @@ function ExplainedFile({
       presentation={presentation}
       onPresentationChange={onPresentationChange}
       {...(returnTo ? { returnTo } : {})}
-      {...(find ? { find } : {})}
       fieldsLoading={isLoading || missing.length > 0}
       // A schema this version of the file no longer needs may have failed too.
       {...(failed && analysis.wantedModels.length > 0 ? { onRetryFields: retryFailed } : {})}
@@ -719,7 +662,7 @@ function ExplainedFile({
       file={file}
       files={files}
       hosts={hosts}
-      showSourceFor={find ?? returnTo}
+      opensOnSource={returnTo !== undefined}
     >
       {source}
     </EndpointRequest>

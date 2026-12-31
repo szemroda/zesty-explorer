@@ -1,25 +1,21 @@
-import { useEffect, useId, useState, type ComponentProps, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useId, useState, type RefObject } from 'react';
 import type { CodeFile, CodeFileZuid } from '../../domain';
-import { fileTypeLabel, type CodeHit } from '../code-presentation';
+import { fileTypeLabel } from '../code-presentation';
 import { useCutFileName } from '../hooks/useCutFileName';
 import { listKeys } from '../lib/list-keys';
-import { cn, plural } from '../lib/utils';
+import { cn } from '../lib/utils';
 import { FileName } from './FileName';
 import { TooltipTrigger } from './ui/tooltip';
 
 /**
- * The listed files, then the ones whose code matches, as one Tab stop: the last focused file, else
- * the open one, else the first. Arrow keys, Home and End move between files; a real instance lists
- * hundreds.
+ * The listed files as one Tab stop: the last focused file, else the open one, else the first. Arrow
+ * keys, Home and End move between files; a real instance lists hundreds.
  */
 export function CodeFileList({
   ref,
   files,
   openId,
   filtered,
-  codeHits,
-  hitCounts,
-  codeHitsLabel,
   onOpen,
   onLeaveTop,
 }: {
@@ -30,11 +26,6 @@ export function CodeFileList({
   readonly onLeaveTop: () => void;
   readonly files: readonly Pick<CodeFile, 'id' | 'type' | 'fileName'>[];
   readonly openId: CodeFileZuid | undefined;
-  /** The other files whose code matches the filter. */
-  readonly codeHits: readonly CodeHit[];
-  /** How often the code of any file matches the filter. */
-  readonly hitCounts: ReadonlyMap<CodeFileZuid, number>;
-  readonly codeHitsLabel: string;
   readonly onOpen: (id: CodeFileZuid) => void;
 }) {
   // A focused file is the Tab stop only until another file opens; then the open one is.
@@ -43,6 +34,7 @@ export function CodeFileList({
     readonly openId: CodeFileZuid | undefined;
   }>();
   const focusedId = focus && focus.openId === openId ? focus.id : undefined;
+  const focusFile = useCallback((id: CodeFileZuid) => setFocus({ id, openId }), [openId]);
   const keysHint = useId();
   // A file opened from a snippet or a link, or listed again after a filter, may be far down.
   const showsFiles = files.length > 0;
@@ -50,16 +42,8 @@ export function CodeFileList({
     if (filtered || !showsFiles) return;
     ref.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }, [ref, openId, filtered, showsFiles]);
-  const ids = [...files.map((file) => file.id), ...codeHits.map(({ file }) => file.id)];
+  const ids = files.map((file) => file.id);
   const tabStop = [focusedId, openId].find((id) => id && ids.includes(id)) ?? ids[0];
-  const buttonProps = (file: Pick<CodeFile, 'id' | 'type' | 'fileName'>) => ({
-    file,
-    open: file.id === openId,
-    tabIndex: file.id === tabStop ? 0 : -1,
-    onFocus: () => setFocus({ id: file.id, openId }),
-    onClick: () => onOpen(file.id),
-    'aria-describedby': keysHint,
-  });
   return (
     <>
       <span id={keysHint} hidden>
@@ -79,73 +63,68 @@ export function CodeFileList({
         }}
       >
         <ul className="grid grid-cols-1 gap-0.5">
-          {files.map((file) => {
-            const count = hitCounts.get(file.id);
-            return (
-              <li key={file.id}>
-                <FileButton
-                  {...buttonProps(file)}
-                  note={
-                    count
-                      ? `${fileTypeLabel(file)} · ${plural(count, 'match', 'matches')} in code`
-                      : fileTypeLabel(file)
-                  }
-                />
-              </li>
-            );
-          })}
+          {files.map((file) => (
+            // The browser lays out only the files in view.
+            <li
+              key={file.id}
+              className="[contain-intrinsic-block-size:auto_2.75rem] [content-visibility:auto]"
+            >
+              <FileButton
+                file={file}
+                open={file.id === openId}
+                tabStop={file.id === tabStop}
+                keysHint={keysHint}
+                onFocus={focusFile}
+                onOpen={onOpen}
+              />
+            </li>
+          ))}
         </ul>
-        {codeHits.length ? (
-          <section aria-label={codeHitsLabel}>
-            <h3 className="text-muted-foreground px-2 pt-3 pb-1 text-[11px] font-semibold">
-              {codeHitsLabel} · {codeHits.length}
-            </h3>
-            <ul className="grid grid-cols-1 gap-0.5">
-              {codeHits.map(({ file, count }) => (
-                <li key={file.id}>
-                  <FileButton {...buttonProps(file)} note={plural(count, 'match', 'matches')} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
       </div>
     </>
   );
 }
 
-function FileButton({
+// Memoized, so typing in the filter renders only the files it brings back, not hundreds.
+const FileButton = memo(function FileButton({
   file,
   open,
-  note,
+  tabStop,
+  keysHint,
   onFocus,
-  ...props
-}: Omit<ComponentProps<'button'>, 'ref'> & {
-  readonly file: Pick<CodeFile, 'type' | 'fileName'>;
+  onOpen,
+}: {
+  readonly file: Pick<CodeFile, 'id' | 'type' | 'fileName'>;
   readonly open: boolean;
-  /** The second line, e.g. the file's type. */
-  readonly note: string;
+  readonly tabStop: boolean;
+  /** The id of the text that says which keys move between files. */
+  readonly keysHint: string;
+  readonly onFocus: (id: CodeFileZuid) => void;
+  readonly onOpen: (id: CodeFileZuid) => void;
 }) {
   const { cut, measure } = useCutFileName();
   return (
     <TooltipTrigger
       text={cut ? file.fileName : undefined}
-      render={<button type="button" {...props} />}
+      render={<button type="button" />}
+      tabIndex={tabStop ? 0 : -1}
+      aria-describedby={keysHint}
       onPointerEnter={measure}
       onFocus={(event) => {
         measure(event);
-        onFocus?.(event);
+        onFocus(file.id);
       }}
+      onClick={() => onOpen(file.id)}
       aria-current={open ? 'true' : undefined}
       className={cn(
-        'hover:bg-surface-menu-hover focus-visible:ring-ring/45 @container grid w-full grid-cols-1 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2',
+        'hover:bg-surface-menu-hover focus-visible:ring-ring/45 @container grid w-full grid-cols-1 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset',
         open && 'bg-surface-menu-hover ring-primary/40 ring-1 ring-inset',
       )}
     >
       <span className="font-mono text-xs">
         <FileName name={file.fileName} />
       </span>
-      <span className="text-muted-foreground text-[11px]">{note}</span>
+      <span className="text-muted-foreground text-[11px]">{fileTypeLabel(file)}</span>
     </TooltipTrigger>
   );
-}
+});

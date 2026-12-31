@@ -157,22 +157,6 @@ export function codeFileMatches(
   );
 }
 
-/** A file whose code contains the filter's text, and how often. */
-export interface CodeHit {
-  readonly file: CodeFile;
-  readonly count: number;
-}
-
-/** Files whose code contains `filter`, ignoring case. One character and full URLs find none. */
-export function codeHits(files: readonly CodeFile[], filter: string): readonly CodeHit[] {
-  const text = filter.trim().toLowerCase();
-  if (text.length < 2 || /^https?:\/\//.test(text)) return [];
-  return files.flatMap((file) => {
-    const count = file.code.toLowerCase().split(text).length - 1;
-    return count ? [{ file, count }] : [];
-  });
-}
-
 /** Whether an endpoint at `address`, where `*` stands for any segment, answers `pathname`. */
 function servesPath(address: string, pathname: string): boolean {
   const segments = pathname.split('/');
