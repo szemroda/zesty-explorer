@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/reac
 import { Effect, Result, Semaphore } from 'effect';
 import {
   Code2,
-  Copy,
   Database,
   FileCheck2,
   LoaderCircle,
@@ -126,8 +125,9 @@ import { Dialog, DialogContent } from './components/ui/dialog';
 import { Toaster } from './components/ui/sonner';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import { ClippedTextPreview } from './components/ClippedTextPreview';
+import { CopyButton } from './components/CopyButton';
 import { SharedRichTextPreview } from './components/RichText';
-import { SharedTooltip, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { SharedTooltip, TooltipProvider } from './components/ui/tooltip';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs';
 import { cn } from './lib/utils';
 
@@ -999,18 +999,6 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   }
 
-  // The link restores both tabs; it names code files but never includes their source.
-  function copyLink() {
-    if (!encodedView) return;
-    void copyText(
-      appUrl(encodedView.fragment),
-      'Link copied',
-      visibleTab === 'import'
-        ? 'The session token and the CSV file are not included.'
-        : 'The session token and code source are not included.',
-    );
-  }
-
   function changeTab(tab: WorkspaceTab) {
     tabScroll.current.set(visibleTab, window.scrollY);
     setActiveTab(tab);
@@ -1075,13 +1063,19 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
 
   const sharedActions = (
     <>
-      {/* Below xl the label hides so the header stays on one row. */}
-      <TooltipTrigger
-        text="Copy a link to this view, without your session token"
-        render={<Button variant="outline" size="sm" aria-label="Copy link" onClick={copyLink} />}
-      >
-        <Copy size={14} aria-hidden="true" /> <span className="max-xl:hidden">Copy link</span>
-      </TooltipTrigger>
+      {encodedView ? (
+        <CopyButton
+          variant="outline"
+          size="sm"
+          text={appUrl(encodedView.fragment)}
+          name="Link"
+          label="Copy link"
+          iconOnly
+          // Below xl the label hides so the header stays on one row.
+          mark={<span className="max-xl:hidden">Copy link</span>}
+          tooltip={`Copy a link to this view, without your session token or ${activeTab === 'import' ? 'the CSV file' : 'code source'}`}
+        />
+      ) : null}
       {viewOptions}
     </>
   );

@@ -1,5 +1,5 @@
 import { Check, Copy, X } from 'lucide-react';
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { writeClipboard } from '../copy-text';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
@@ -15,7 +15,9 @@ interface CopyButtonProps extends Omit<ComponentProps<typeof Button>, 'onClick' 
   readonly label: string;
   readonly iconOnly?: boolean;
   /** Shown beside the icon of an icon-only button, e.g. "v3" to tell two of them apart. */
-  readonly mark?: string | undefined;
+  readonly mark?: ReactNode;
+  /** Replaces the label as the tooltip of an icon-only button. */
+  readonly tooltip?: string;
 }
 
 /** Copies `text` and confirms it in place, so no notice covers what is copied next. */
@@ -25,6 +27,7 @@ export function CopyButton({
   label,
   iconOnly = false,
   mark,
+  tooltip = label,
   className,
   ...props
 }: CopyButtonProps) {
@@ -50,10 +53,16 @@ export function CopyButton({
       className={copied === undefined ? undefined : copied ? 'text-primary' : 'text-destructive'}
     />
   );
+  const announcement =
+    copied === undefined ? undefined : copied ? `${name} copied` : `${name} couldn’t be copied`;
   return (
     <>
       {iconOnly ? (
-        <TooltipTrigger text={label} aria-label={label} render={<Button {...button} />}>
+        <TooltipTrigger
+          text={announcement ?? tooltip}
+          aria-label={label}
+          render={<Button {...button} />}
+        >
           {icon} {mark}
         </TooltipTrigger>
       ) : (
@@ -62,7 +71,7 @@ export function CopyButton({
         </Button>
       )}
       <span className="sr-only" role="status">
-        {copied === undefined ? '' : copied ? `${name} copied` : `Could not copy ${name}`}
+        {announcement}
       </span>
     </>
   );

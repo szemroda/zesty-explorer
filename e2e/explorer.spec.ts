@@ -595,9 +595,7 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   await expect(page.getByText('1 of 105 items')).toBeVisible();
 
   await page.getByRole('button', { name: 'Copy link' }).click();
-  await expect(
-    page.locator('[data-sonner-toast]').filter({ hasText: 'Link copied' }),
-  ).toContainText('The session token and code source are not included.');
+  await expect(page.getByText('Link copied')).toBeAttached();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain('#view=');
   expect(copied).not.toContain(syntheticToken);
