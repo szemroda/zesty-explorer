@@ -884,6 +884,7 @@ function ValueControl({
 }
 
 const suggestionLimit = 8;
+const noExactName = 'No exact name found. Choose a suggestion or try “contains”.';
 
 interface NameInputProps extends Omit<ComponentProps<typeof Input>, 'onChange'> {
   /** Undefined until the related items have loaded. */
@@ -899,6 +900,7 @@ interface NameInputProps extends Omit<ComponentProps<typeof Input>, 'onChange'> 
 function NameInput({ nameList, value, onValueChange, onKeyDown, ...props }: NameInputProps) {
   const chosen = useRef<RelatedName | undefined>(undefined);
   const suggestions = nameList ? suggestedNames(nameList, value, suggestionLimit) : [];
+  const unrecognized = nameList && value.trim() !== '' && !nameList.recognizes(value);
   return (
     <Autocomplete.Root
       items={suggestions}
@@ -923,17 +925,26 @@ function NameInput({ nameList, value, onValueChange, onKeyDown, ...props }: Name
           if (event.key !== 'Enter' || !chosen.current) onKeyDown?.(event);
         }}
       />
-      {nameList && value.trim() !== '' && !nameList.recognizes(value) ? (
+      {unrecognized ? (
         <p
           className="mx-1 mt-1.5 mb-0 text-[11px] leading-snug text-muted-foreground"
           role="status"
         >
-          No exact name found. Choose a suggestion or try “contains”.
+          {noExactName}
         </p>
       ) : null}
       <Autocomplete.Portal>
         <Autocomplete.Positioner className="isolate z-50" sideOffset={4}>
           <Autocomplete.Popup className="max-h-56 w-[var(--anchor-width)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl data-empty:hidden">
+            {/* The open list covers the line under the input. */}
+            {unrecognized ? (
+              <p
+                className="mx-2 mt-1 mb-1.5 text-[11px] leading-snug text-muted-foreground"
+                aria-hidden="true"
+              >
+                {noExactName}
+              </p>
+            ) : null}
             <Autocomplete.List className="outline-none">
               {(suggestion: RelatedName) => (
                 <Autocomplete.Item
