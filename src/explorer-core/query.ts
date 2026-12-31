@@ -452,22 +452,18 @@ function scalarText(value: unknown): readonly string[] {
   return [];
 }
 
-type FieldTexts = readonly (readonly [fieldName: string, texts: readonly string[]])[];
+const searchableTextByItem = new WeakMap<ContentItem, readonly string[]>();
 
-const searchableTextByItem = new WeakMap<ContentItem, FieldTexts>();
-
-/** Each field's stored values in the form a search reads them. */
-function storedTexts(item: ContentItem): FieldTexts {
+/** An item's stored values in the form a search reads them. */
+function storedTexts(item: ContentItem): readonly string[] {
   const known = searchableTextByItem.get(item);
   if (known) return known;
-  const texts = Object.entries(item.fields).map(
-    ([name, value]) => [name, scalarText(value)] as const,
-  );
+  const texts = scalarText(item.fields);
   searchableTextByItem.set(item, texts);
   return texts;
 }
 
-// The names an item's relationship fields show. They depend on the items the graph's view holds.
+// The names an item's relationship fields show, beyond the ZUIDs stored there. They depend on the items the graph's view holds.
 const searchableNames = new WeakMap<RelatedTexts, WeakMap<ContentItem, readonly string[]>>();
 
 function namesIn(
@@ -479,9 +475,12 @@ function namesIn(
   searchableNames.set(relatedTexts, byItem);
   const known = byItem.get(item);
   if (known) return known;
-  const names = Object.keys(item.fields).flatMap((name) =>
-    (relatedTexts(nodeId, item, name) ?? []).map(normalizedText),
-  );
+  const names = Object.entries(item.fields).flatMap(([name, value]) => {
+    const stored = scalarText(value);
+    return (relatedTexts(nodeId, item, name) ?? [])
+      .map(normalizedText)
+      .filter((text) => !stored.some((own) => own.includes(text)));
+  });
   byItem.set(item, names);
   return names;
 }
@@ -509,10 +508,7 @@ function itemContains(
 ): boolean {
   if (item.id.toLowerCase() === search) return true;
   const matches = (text: string) => text.includes(search);
-  return (
-    storedTexts(item).some(([, texts]) => texts.some(matches)) ||
-    namesIn(graph, nodeId, item).some(matches)
-  );
+  return storedTexts(item).some(matches) || namesIn(graph, nodeId, item).some(matches);
 }
 
 /** Where a search phrase is: an item, and the names of its fields that hold the phrase. */
@@ -545,9 +541,9 @@ export function searchHitFinder(
     const item = graph.snapshot(owner).itemsById.get(itemId);
     if (!item) return undefined;
     if (contains(item, owner)) {
-      const holding = storedTexts(item).filter(
-        ([name, texts]) =>
-          texts.some((text) => text.includes(phrase)) ||
+      const holding = Object.entries(item.fields).filter(
+        ([name, value]) =>
+          scalarText(value).some((text) => text.includes(phrase)) ||
           graph.relatedTexts(owner, item, name)?.some(matches),
       );
       return { nodePath, item, fieldNames: holding.map(([name]) => name) };
