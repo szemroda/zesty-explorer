@@ -56,6 +56,7 @@ import {
 } from '../hooks/useCodeFiles';
 import type { VersionNumberPair } from '../item-version-comparison';
 import { useCutFileName } from '../hooks/useCutFileName';
+import { useSlashKey } from '../hooks/useSlashKey';
 import { listKeys } from '../lib/list-keys';
 import { cn, plural } from '../lib/utils';
 import { CodeFileHistory } from './CodeFileHistory';
@@ -75,6 +76,7 @@ import { buttonVariants } from './ui/button-variants';
 import { TooltipTrigger } from './ui/tooltip';
 import { Card, CardContent, CardFooter, CardHeader } from './ui/card';
 import { Input } from './ui/input';
+import { Kbd } from './ui/kbd';
 import { Skeleton } from './ui/skeleton';
 
 function byFileName(left: CodeFile, right: CodeFile): number {
@@ -286,6 +288,8 @@ export function CodeWorkspace({
     });
   };
 
+  useSlashKey(fileFilterInput, true, () => fileFilterInput.current?.select());
+
   return (
     <div className="grid h-[calc(100vh-72px)] min-h-0 grid-cols-[16rem_minmax(0,1fr)]">
       <nav className="border-border bg-card flex min-h-0 flex-col border-r" aria-label="Code files">
@@ -306,9 +310,10 @@ export function CodeWorkspace({
             />
             <Input
               ref={fileFilterInput}
-              className="h-8 pl-8 text-xs"
+              className="peer h-8 pr-8 pl-8 text-xs"
               type="search"
               aria-label="Filter code files"
+              aria-keyshortcuts="/"
               placeholder="Filter by name, URL, or code"
               value={fileFilter}
               onChange={(event) => changeFileFilter(event.target.value)}
@@ -331,6 +336,9 @@ export function CodeWorkspace({
                 target.focus();
               }}
             />
+            <Kbd className="pointer-events-none absolute right-2.5 hidden peer-placeholder-shown:not-peer-focus:block">
+              /
+            </Kbd>
           </label>
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">

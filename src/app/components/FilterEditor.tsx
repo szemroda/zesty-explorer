@@ -8,7 +8,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  useEffect,
   useId,
   useRef,
   useState,
@@ -36,12 +35,14 @@ import {
 import { matchesTerms, searchTerms } from '../picker-list';
 import { suggestedNames, type RelatedName, type RelatedNameList } from '../related-names';
 import { useFilterDraft, type DraftValueProps } from '../hooks/useFilterDraft';
+import { useSlashKey } from '../hooks/useSlashKey';
 import { cn, listNames, listText, plural } from '../lib/utils';
 import { Autocomplete } from './ui/autocomplete';
 import { Button } from './ui/button';
 import { Checkbox, CheckboxGroup } from './ui/checkbox';
 import { Combobox } from './ui/combobox';
 import { Input } from './ui/input';
+import { Kbd } from './ui/kbd';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 
@@ -183,23 +184,15 @@ export function SearchButton({
   const pressedFrom = useRef<HTMLElement>(null);
   const field = context.fields.search;
 
-  useEffect(() => {
-    if (!shortcut) return;
-    const openOnSlash = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.defaultPrevented || isTyping(event.target) || !isReachable(button.current)) return;
-      event.preventDefault();
-      const { activeElement } = document;
-      pressedFrom.current =
-        activeElement instanceof HTMLElement && activeElement !== document.body
-          ? activeElement
-          : null;
-      button.current?.scrollIntoView({ block: 'nearest' });
-      setOpen(true);
-    };
-    document.addEventListener('keydown', openOnSlash);
-    return () => document.removeEventListener('keydown', openOnSlash);
-  }, [setOpen, shortcut]);
+  useSlashKey(button, shortcut, () => {
+    const { activeElement } = document;
+    pressedFrom.current =
+      activeElement instanceof HTMLElement && activeElement !== document.body
+        ? activeElement
+        : null;
+    button.current?.scrollIntoView({ block: 'nearest' });
+    setOpen(true);
+  });
 
   if (!field) return null;
   return (
@@ -232,33 +225,13 @@ export function SearchButton({
               aria-keyshortcuts={shortcut ? '/' : undefined}
             >
               <Search size={14} aria-hidden="true" /> Search
-              {shortcut ? (
-                <kbd
-                  className="-mr-0.5 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
-                  aria-hidden="true"
-                >
-                  /
-                </kbd>
-              ) : null}
+              {shortcut ? <Kbd className="-mr-0.5">/</Kbd> : null}
             </Button>
           }
         />
       }
     />
   );
-}
-
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || target.closest('input, textarea, select') !== null)
-  );
-}
-
-// Not on a hidden tab, and not behind a dialog, panel, or menu.
-function isReachable(element: HTMLElement | null): boolean {
-  if (!element || element.closest('[hidden], [inert], [aria-hidden=true]')) return false;
-  return !document.querySelector(':is([role=dialog], [role=alertdialog], [role=menu])[data-open]');
 }
 
 const chipClassNames: Readonly<Record<FilterState, string>> = {
