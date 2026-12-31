@@ -52,6 +52,7 @@ import {
 } from '../load-view';
 import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
+import type { NamesOffer } from './ColumnMenu';
 import { ContentColumnsMenu } from './ContentColumnsMenu';
 import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { formatCount, plural, shownCount } from '../lib/utils';
@@ -155,6 +156,8 @@ interface RootTableProps {
   readonly publications?: Publications | undefined;
   readonly viewFilters?: readonly ViewFilter[];
   readonly onViewFiltersChange: (filters: readonly ViewFilter[]) => void;
+  /** Offers the names behind the ZUIDs of a relationship field of the node's collection. */
+  readonly namesOffer: (nodeId: CollectionNodeId, fieldName: string) => NamesOffer | undefined;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
   /** Loads the related collections that failed again; settles once they have loaded or failed. */
   readonly onRetry: () => Promise<void>;
@@ -178,6 +181,7 @@ export function RootTable({
   publications,
   viewFilters = [],
   onViewFiltersChange,
+  namesOffer,
   onOpenDetails,
   onRetry,
   onPresentationChange,
@@ -487,6 +491,7 @@ export function RootTable({
                 canExpand={canExpand}
                 search={{ node: treeRoot, graph, loadedView, freeText }}
                 filterContext={filterContext}
+                namesOffer={(columnId) => namesOffer(treeRoot.id, columnId)}
                 onOpenDetails={onOpenDetails}
                 itemCount={filteredItems.length}
                 stickyPagination
@@ -527,6 +532,7 @@ export function RootTable({
                         nodeStates={nodeStates}
                         updateNodeState={updateNodeState}
                         onPresentationChange={onPresentationChange}
+                        namesOffer={namesOffer}
                         onOpenDetails={onOpenDetails}
                         onRetry={onRetry}
                         root={treeRoot}

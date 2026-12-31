@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  Captions,
   Check,
   ChevronDown,
   EyeOff,
@@ -14,6 +15,14 @@ import { columnsMenuAttribute } from '../content-table-model';
 import { cn } from '../lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
+/** A related collection that isn't in the view, whose items a relationship column points at. */
+export interface NamesOffer {
+  /** The collection's display name. */
+  readonly collection: string;
+  /** Adds it to the view, so the column shows its items' names. */
+  readonly accept: () => void;
+}
+
 /** A column header as its menu sees it. */
 export interface ColumnHeader {
   /** The column's label, e.g. `Workflow status`. */
@@ -25,6 +34,8 @@ export interface ColumnHeader {
   readonly sort: (direction: 'asc' | 'desc') => void;
   /** The editor for a new filter on this column; undefined for a column no filter can test. */
   readonly filterEditor: ((onDone: () => void) => ReactNode) | undefined;
+  /** Offers the names behind a relationship's ZUIDs; undefined once the view has them. */
+  readonly namesOffer: NamesOffer | undefined;
   /** Makes the column as wide as its header and values need. */
   readonly fitToContent: (header: HTMLTableCellElement) => void;
   readonly hide: () => void;
@@ -141,6 +152,21 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
             <>
               <MenuButton icon={<ListFilter size={14} />} onClick={() => setFiltering(true)}>
                 Filter by this column…
+              </MenuButton>
+              <MenuSeparator />
+            </>
+          ) : null}
+          {header.namesOffer ? (
+            <>
+              <MenuButton
+                icon={<Captions size={14} />}
+                note={`Adds ${header.namesOffer.collection} to this view`}
+                onClick={() => {
+                  setOpen(false);
+                  header.namesOffer?.accept();
+                }}
+              >
+                Show names
               </MenuButton>
               <MenuSeparator />
             </>

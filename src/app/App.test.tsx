@@ -1119,6 +1119,20 @@ describe('related collections', () => {
     await waitFor(() => expect(treeNames()).toEqual(['Stories']));
   });
 
+  it('adds the collection behind a relationship column from its menu, with Undo', async () => {
+    await openStories(relatedApi());
+    const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'Tags' }));
+    openMenu();
+    fireEvent.click(await screen.findByRole('button', { name: /^Show names/ }));
+    const undo = await findToastAction('Added Tags', 'Undo');
+    expect(treeNames()).toEqual(['Stories', 'Tags']);
+    openMenu();
+    expect(await screen.findByRole('button', { name: 'Pin column' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Show names/ })).not.toBeInTheDocument();
+    fireEvent.click(undo);
+    await waitFor(() => expect(treeNames()).toEqual(['Stories']));
+  });
+
   it('keeps one Undo for a replaced root and the related collections added to it', async () => {
     await openWithRelated({});
     await findToastAction('Added 2 related collections', 'Undo');

@@ -46,6 +46,7 @@ import {
 } from '../content-item-presentation';
 import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
+import type { NamesOffer } from './ColumnMenu';
 import { ContentColumnsMenu } from './ContentColumnsMenu';
 import { ContentTableGrid, HiddenSortNote } from './ContentTable';
 import { cn, shownCount } from '../lib/utils';
@@ -76,6 +77,8 @@ interface NestedTableProps {
   readonly nodeStates: ReadonlyMap<CollectionNodeId, SharedNodeTableState>;
   readonly updateNodeState: (nodeId: CollectionNodeId, state: SharedNodeTableState) => void;
   readonly onPresentationChange: (nodeId: CollectionNodeId, presentation: NodePresentation) => void;
+  /** Offers the names behind the ZUIDs of a relationship field of a node's collection. */
+  readonly namesOffer: (nodeId: CollectionNodeId, fieldName: string) => NamesOffer | undefined;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
   readonly onRetry: () => Promise<void>;
   /** The view's root, which the filter editor names as unaffected by table filters. */
@@ -262,6 +265,7 @@ function NestedTableContent(props: NestedTableProps) {
     nodeStates,
     updateNodeState,
     onPresentationChange,
+    namesOffer,
     onOpenDetails,
     onRetry,
     root,
@@ -558,6 +562,7 @@ function NestedTableContent(props: NestedTableProps) {
           canExpand={canExpand}
           search={{ node, graph, loadedView, freeText: sharedState.freeText }}
           filterContext={filterContext}
+          namesOffer={(columnId) => namesOffer(node.id, columnId)}
           onOpenDetails={onOpenDetails}
           itemCount={items.length}
           emptyContent={

@@ -38,7 +38,7 @@ import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation'
 import { useReadingPlace } from '../hooks/useReadingPlace';
 import { useTextHighlight } from '../hooks/useTextHighlight';
 import { cn, formatCount } from '../lib/utils';
-import { ColumnMenuHeader } from './ColumnMenu';
+import { ColumnMenuHeader, type NamesOffer } from './ColumnMenu';
 import { FilterListEditor, type FilterListContext } from './FilterEditor';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
@@ -57,6 +57,8 @@ interface ContentTableGridProps {
   readonly search: TableSearch;
   /** The table's own filters, which column menus add to. */
   readonly filterContext: FilterListContext;
+  /** Offers the names behind the ZUIDs of a relationship column. */
+  readonly namesOffer: (columnId: string) => NamesOffer | undefined;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
   readonly renderExpandedRow: (item: ContentItem) => ReactNode;
   /** Shown under the headers while no rows match. */
@@ -271,6 +273,7 @@ export function ContentTableGrid({
   canExpand,
   search,
   filterContext,
+  namesOffer,
   onOpenDetails,
   renderExpandedRow,
   emptyContent,
@@ -433,6 +436,7 @@ export function ContentTableGrid({
                                   header.column.toggleSorting(direction === 'desc'),
                                 ),
                               filterEditor: columnFilterEditor(header.column.id),
+                              namesOffer: namesOffer(header.column.id),
                               fitToContent: (cell) => fitToContent(cell, header.column.id),
                               hide: () => header.column.toggleVisibility(false),
                               pinned: header.column.getIsPinned() === 'start',

@@ -101,6 +101,7 @@ function rootTable(props: Partial<ComponentProps<typeof RootTable>> = {}) {
       loadedView={loadedView}
       contentScope={latestScope}
       findingRelated={false}
+      namesOffer={() => undefined}
       onOpenDetails={vi.fn()}
       onRetry={vi.fn()}
       onPresentationChange={vi.fn()}

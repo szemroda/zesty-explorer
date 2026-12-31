@@ -45,11 +45,13 @@ import type {
 } from '../domain';
 import {
   addCollectionNode,
+  relatedSuggestions,
   removeCollectionNode,
   renameCollectionNode,
   subtreeNodeNames,
   updateCollectionRelationship,
   updateNodePresentation,
+  viewTreeLimits,
   withPresentationsOf,
 } from '../explorer-core';
 import { ViewCodec, type ViewDecodeResult } from '../view-codec';
@@ -77,6 +79,7 @@ import {
 import { useViewPublications } from './hooks/useViewPublications';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { TreeEditor } from './components/TreeEditor';
+import type { NamesOffer } from './components/ColumnMenu';
 import { CodeWorkspace } from './components/CodeWorkspace';
 import { OpenCollectionDialog } from './components/OpenCollectionDialog';
 import { ImportCheck } from './components/ImportCheck';
@@ -93,7 +96,11 @@ import { useShownView } from './hooks/useShownView';
 import { LanguagePicker } from './components/LanguagePicker';
 import { useCollectionCatalog } from './hooks/useCollectionCatalog';
 import { useRelatedBuild } from './hooks/useRelatedBuild';
-import { relationshipSchemaQueryRoot, type SchemaLoader } from './hooks/useSchemaIndex';
+import {
+  relatedCollectionsFor,
+  relationshipSchemaQueryRoot,
+  type SchemaLoader,
+} from './hooks/useSchemaIndex';
 import {
   clearItemVersionPreviewCacheOutsideScope,
   refreshActiveItemVersionPreviews,
@@ -1204,6 +1211,52 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     return undefined;
   }
 
+  const linkedCollections = useMemo(
+    () =>
+      treeRoot &&
+      relatedCollectionsFor(
+        treeRoot.reference,
+        catalogQuery.catalog?.collections ?? [],
+        schemaIndex,
+        loadedView?.schemas ?? noNodeSchemas,
+      ),
+    [catalogQuery.catalog, loadedView?.schemas, schemaIndex, treeRoot],
+  );
+
+  /**
+   * Adds the collection a relationship field points at below its table's, so the column shows
+   * names. Nothing to offer once the view has that collection, or when it can't take it.
+   */
+  function namesOffer(nodeId: CollectionNodeId, fieldName: string): NamesOffer | undefined {
+    if (!treeRoot || !linkedCollections || relatedBuild.pending) return undefined;
+    const nodes = flattenCollectionNodes(treeRoot);
+    if (nodes.length >= viewTreeLimits.nodes) return undefined;
+    const { collections, catalogByModel } = linkedCollections;
+    const suggestion = relatedSuggestions(treeRoot, nodeId, collections, false).find(
+      ({ link }) => link.field.name === fieldName,
+    );
+    const entry = suggestion && catalogByModel.get(suggestion.link.modelZuid);
+    if (!entry || nodes.some(({ reference }) => sameCollection(reference, entry.reference))) {
+      return undefined;
+    }
+    return {
+      collection: entry.label,
+      accept: () => {
+        const child = createChildNode(
+          entry.reference,
+          suggestion.name,
+          suggestion.link.relationship,
+        );
+        const result = addCollectionNode(treeRoot, nodeId, child);
+        if (!result.ok) return;
+        setTreeRoot(result.root);
+        offerUndo(`Added ${entry.label}`, 'Its items now show by name.', result.root, () =>
+          setTreeRoot((root) => root && removeCollectionNode(root, child.id)),
+        );
+      },
+    };
+  }
+
   const changePresentation = useCallback(
     (nodeId: CollectionNodeId, presentation: NodePresentation) =>
       setTreeRoot((root) => (root ? updateNodePresentation(root, nodeId, presentation) : root)),
@@ -1568,6 +1621,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   }
                   viewFilters={viewFilters}
                   onViewFiltersChange={setViewFilters}
+                  namesOffer={namesOffer}
                   onOpenDetails={openDetails}
                   onRetry={retryView}
                   onPresentationChange={changePresentation}
