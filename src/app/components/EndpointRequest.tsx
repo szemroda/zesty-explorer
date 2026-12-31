@@ -1,6 +1,6 @@
 // The request panel of an endpoint in the Code tab: a one-row address bar builds the URL from the
 // instance, the endpoint, and the code state, and Send shows the response in place of the source.
-// Requests are anonymous GETs (ADR 0011) that carry a locked preview's password (ADR 0016).
+// Requests are anonymous GETs whose only credential is a locked preview's own password.
 // Forms and last responses live only in memory.
 import { Effect, Result } from 'effect';
 import {

@@ -72,4 +72,4 @@ pnpm dev
 | `pnpm test:performance` | Checks performance budgets, calibrated on one computer   |
 | `pnpm build`            | Builds the app and the CLI, which `pnpm start` then runs |
 
-Tests use made-up data and never contact Zesty. See [CONTEXT.md](CONTEXT.md) for the project's vocabulary, the [decision records](docs/adr/) for why things work as they do, and the [performance report](docs/performance-report.md) for measurements.
+Tests use made-up data and never contact Zesty. See the [glossary](GLOSSARY.md) for the project's vocabulary.

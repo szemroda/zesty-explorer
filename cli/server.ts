@@ -59,7 +59,7 @@ export function createRequestListener({ index, files }: Assets, version: string)
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     // Foreign host names indicate DNS rebinding. The port is ignored because browsers omit
-    // the default one. 127.0.0.1 stays reachable so index.html can redirect it (docs/adr/0003).
+    // the default one. 127.0.0.1 stays reachable so index.html can redirect it to localhost.
     const hostname = request.headers.host?.replace(/:\d+$/, '');
     if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
       response.writeHead(403).end();

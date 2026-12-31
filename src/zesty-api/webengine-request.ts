@@ -1,4 +1,4 @@
-// Anonymous GET requests to WebEngine endpoints (ADR 0011). They carry no cookies, session token,
+// Anonymous GET requests to WebEngine endpoints. They carry no cookies, session token,
 // or custom headers, so a CORS-enabled endpoint answers without a preflight.
 import { Effect, Result } from 'effect';
 import {
