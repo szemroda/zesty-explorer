@@ -7,6 +7,7 @@ import {
   isDropped,
   isHeaderLine,
   issueKey,
+  issueWithAdvice,
   type ColumnCheck,
   type FileLine,
   type ImportCheck,
@@ -612,7 +613,7 @@ function Cell({
     >
       {issue ? (
         <TooltipTrigger
-          text={issue.message}
+          text={issueWithAdvice(issue)}
           render={<span className="block px-3 py-1.5 outline-none" tabIndex={-1} />}
         >
           <span

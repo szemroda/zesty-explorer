@@ -124,7 +124,6 @@ describe('checkImport', () => {
     expect(result.rows[6]).toMatchObject({
       issues: [{ code: 'number-invalid', value: '4,5', certainty: 'possible' }],
     });
-    expect(result.rows[6]?.issues[0]?.message).toContain('use a dot for decimals');
     expect(result.rows[0]?.values.body).toBe('Quiet, green');
     expect(result.unreadableTextRows.map((row) => row.row)).toEqual([7]);
     expect(result.multilineRows.map((row) => row.row)).toEqual([8, 9]);
@@ -464,8 +463,10 @@ describe('exports', () => {
     expect(reparsed.records.map((record) => record.cells.slice(0, -1))).toEqual(
       result.rows.filter((row) => row.outcome !== 'created').map((row) => row.record.cells),
     );
-    expect(reparsed.records[0]?.cells.at(-1)).toMatch(/^Won.t import: .*like row 1\.$/);
-    expect(reparsed.records[5]?.cells.at(-1)).toMatch(/^May fail: /);
+    expect(reparsed.records[0]?.cells.at(-1)).toMatch(/^Won.t import: .*like row 1\. /);
+    expect(reparsed.records[5]?.cells.at(-1)).toMatch(
+      /^May fail: .* Use digits with a dot for decimals/,
+    );
     expect(importableRowsCsv(result).rows).toBe(3);
   });
 

@@ -1,5 +1,5 @@
 // What a user can take away from a check: CSV files split by outcome and a Markdown report.
-import type { ImportCheck, RowCheck } from './analysis';
+import { issueWithAdvice, type ImportCheck, type RowCheck } from './analysis';
 import type { FindingGroup } from './summary';
 
 const csvCell = (value: string) =>
@@ -31,7 +31,7 @@ export function problemRowsCsv(check: ImportCheck): CsvExport {
 
 function problemText(row: RowCheck): string {
   const prefix = row.outcome === 'rejected' ? 'Won’t import' : 'May fail';
-  return `${prefix}: ${row.issues.map((issue) => issue.message).join(' ')}`;
+  return `${prefix}: ${row.issues.map(issueWithAdvice).join(' ')}`;
 }
 
 /** Rows expected to import, including those that may fail, ready for Zesty's Import CSV. */

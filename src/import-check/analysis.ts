@@ -275,7 +275,7 @@ function fieldIssues(
           column,
           value,
           certainty: 'likely',
-          message: `“${notZuid}” is not an item ZUID. ${field.label} needs ZUIDs like 7-…`,
+          message: `“${notZuid}” in ${field.label} is not an item ZUID.`,
         },
       ];
     }
@@ -301,7 +301,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${bad}” is not a media ZUID. Upload the file to Media and use its 3-… ZUID.`,
+        message: `“${bad}” is not a media ZUID.`,
       },
     ];
   }
@@ -313,7 +313,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not a number Zesty accepts${trimmed.includes(',') ? ' (use a dot for decimals)' : ''}.`,
+        message: `“${trimmed}” is not a number Zesty accepts.`,
       },
     ];
   }
@@ -325,7 +325,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not a date Zesty can read. Use YYYY-MM-DD.`,
+        message: `“${trimmed}” is not a date Zesty can read.`,
       },
     ];
   }
@@ -337,7 +337,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not a yes/no value. Use 1 or 0.`,
+        message: `“${trimmed}” is not a yes/no value.`,
       },
     ];
   }
@@ -348,7 +348,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not one of ${field.label}'s options.`,
+        message: `“${trimmed}” is not one of ${field.label}’s options.`,
       },
     ];
   }
@@ -408,6 +408,10 @@ export const issueCopy: Readonly<
     fix: 'Use one of the option keys.',
   },
 };
+
+/** What is wrong and what to do about it. */
+export const issueWithAdvice = ({ message, code }: RowIssue): string =>
+  `${message} ${issueCopy[code].fix}`;
 
 function rowOutcome(primary: RowIssue | undefined, fileRejected: boolean): RowOutcome {
   if (fileRejected) return 'rejected';
