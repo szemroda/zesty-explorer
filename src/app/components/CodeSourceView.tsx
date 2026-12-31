@@ -65,7 +65,8 @@ export type SourcePresentation = 'formatted' | 'saved';
 
 /** An include in this file, and where on the page the user opened its snippet from. */
 export interface CallSite {
-  readonly target: string;
+  /** Unset once the file has changed, when the include may be elsewhere. */
+  readonly target?: string;
   readonly openedFrom: Card | 'source';
 }
 
@@ -92,6 +93,8 @@ interface CodeSourceViewProps {
   /** Collection colors, shared by every file of the instance. */
   readonly toneFor: ToneLookup;
   readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
+  /** Opens the latest version of a file whose published version an include doesn't name. */
+  readonly onViewLatest: (fileId: CodeFileZuid) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
@@ -128,6 +131,7 @@ export function CodeSourceView({
   onRetryFields,
   toneFor,
   onOpenSnippet,
+  onViewLatest,
   onOpenCollection,
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
@@ -486,6 +490,7 @@ export function CodeSourceView({
                       callSite={{ target: snippet.target, openedFrom: 'usage' }}
                       returnTo={returnTo}
                       onOpen={onOpenSnippet}
+                      onViewLatest={onViewLatest}
                     />
                   }
                 >
@@ -568,6 +573,7 @@ export function CodeSourceView({
                           callSite={{ target: step.target, openedFrom: 'steps' }}
                           returnTo={returnTo}
                           onOpen={onOpenSnippet}
+                          onViewLatest={onViewLatest}
                           className="ml-5"
                         />
                       ) : undefined
@@ -860,15 +866,29 @@ function OpenSnippetButton({
   callSite,
   returnTo,
   onOpen,
+  onViewLatest,
   className,
 }: {
   readonly snippet: SnippetUsage;
   readonly callSite: CallSite;
   readonly returnTo: CallSite | undefined;
   readonly onOpen: (fileId: CodeFileZuid, callSite: CallSite) => void;
+  readonly onViewLatest: (fileId: CodeFileZuid) => void;
   readonly className?: string;
 }) {
-  const fileId = snippet.fileId;
+  const { fileId, latestFileId } = snippet;
+  if (latestFileId) {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        className={cn('h-6 px-2 text-[11px]', className)}
+        onClick={() => onViewLatest(latestFileId)}
+      >
+        View latest
+      </Button>
+    );
+  }
   if (!fileId) return null;
   return (
     <Button
@@ -876,7 +896,7 @@ function OpenSnippetButton({
       size="sm"
       className={cn('h-6 px-2 text-[11px]', className)}
       autoFocus={
-        returnTo?.target === callSite.target && returnTo.openedFrom === callSite.openedFrom
+        returnTo?.target === callSite.target && returnTo?.openedFrom === callSite.openedFrom
       }
       onClick={() => onOpen(fileId, callSite)}
     >

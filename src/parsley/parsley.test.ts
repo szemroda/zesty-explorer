@@ -558,6 +558,32 @@ describe('Parsley highlighting', () => {
   });
 });
 
+describe('Includes in published code', () => {
+  it('resolves published names, and explains names that only latest files have', () => {
+    const files = [{ id: '11-part', fileName: 'previous', type: 'snippet' }] as const;
+    const latestFiles = [
+      { id: '11-part', fileName: 'renamed', type: 'snippet' },
+      { id: '11-draft', fileName: 'draft', type: 'snippet' },
+    ] as const;
+    const { analysis } = explain(
+      '{{include previous}}{{include renamed}}{{include draft}}{{include nope}}',
+      { files, latestFiles },
+    );
+    expect(
+      analysis.usage.snippets.map(({ name, fileId, latestFileId, detail }) => [
+        name,
+        fileId ?? latestFileId,
+        detail,
+      ]),
+    ).toEqual([
+      ['previous', '11-part', undefined],
+      ['renamed', '11-part', 'Published as “previous”'],
+      ['draft', '11-draft', 'Not published'],
+      ['nope', undefined, 'Not found in this instance’s files'],
+    ]);
+  });
+});
+
 describe('Query parameter discovery', () => {
   const file = (id: `11-${string}`, fileName: string, code: string, type = 'snippet') => ({
     id,

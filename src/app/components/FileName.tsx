@@ -1,11 +1,18 @@
-// Up to this length the last segment stays whole; a longer one keeps only its end.
-const wholeSegment = 26;
-const keptEnd = 18;
+const keptLength = 26;
+
+// How much of the end stays: the last segment with its folder, or alone, or as much as fits.
+function keptEnd(name: string): number {
+  const folder = name.lastIndexOf('/', name.lastIndexOf('/') - 1);
+  const starts = [folder, name.lastIndexOf('/')].filter((start) => start >= 0);
+  return (
+    starts.map((start) => name.length - start).find((length) => length <= keptLength) ??
+    Math.min(name.length, keptLength)
+  );
+}
 
 /** A file name whose end stays readable when it does not fit: folders are cut first. */
 export function FileName({ name }: { readonly name: string }) {
-  const segment = name.length - (name.lastIndexOf('/') + 1);
-  const end = name.length - (segment <= wholeSegment ? segment : keptEnd);
+  const end = name.length - keptEnd(name);
   return (
     <>
       <span className="flex max-w-full min-w-0 whitespace-pre" aria-hidden="true">

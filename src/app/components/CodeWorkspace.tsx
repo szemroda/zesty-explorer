@@ -111,14 +111,20 @@ export function CodeWorkspace({
   const [presentation, setPresentation] = useState<SourcePresentation>('formatted');
   // Include navigation history; the top entry is where "Back" returns to.
   const [callSites, setCallSites] = useState<
-    readonly (CallSite & { readonly fileId: CodeFileZuid; readonly fileName: string })[]
+    readonly (CallSite &
+      Pick<CodeFile, 'fileName' | 'version'> & { readonly fileId: CodeFileZuid })[]
   >([]);
   const [returnTo, setReturnTo] = useState<CallSite>();
+  // Whether the file Back returned to changed since, which may have moved its include.
+  const [callerChanged, setCallerChanged] = useState(false);
   // The filter text to mark in a file opened from its code matches; a new object marks it again.
   const [find, setFind] = useState<FoundText>();
   // Code history opens on the shown version, or on a comparison.
   const [history, setHistory] = useState<{ readonly compare?: VersionNumberPair }>();
   const { state, fileId } = selection;
+  const fileList = useRef<HTMLDivElement>(null);
+  const fileFilterInput = useRef<HTMLInputElement>(null);
+  const fileArea = useRef<HTMLElement>(null);
   const queryClient = useQueryClient();
   // A call site belongs to the version the user came from, so switching code states drops it.
   const [shownState, setShownState] = useState(state);
@@ -126,6 +132,7 @@ export function CodeWorkspace({
     setShownState(state);
     setCallSites([]);
     setReturnTo(undefined);
+    setCallerChanged(false);
     setFind(undefined);
   }
 
@@ -146,7 +153,8 @@ export function CodeWorkspace({
   });
   const stateQuery = state === 'latest' ? latest : published;
   const otherQuery = state === 'latest' ? published : latest;
-  const selected = stateQuery.list?.files.find((file) => file.id === fileId);
+  const stateFiles = stateQuery.list?.files;
+  const selected = stateFiles?.find((file) => file.id === fileId);
   const otherState: CodeState = state === 'latest' ? 'published' : 'latest';
   const inOtherState = otherQuery.list?.files.find((file) => file.id === fileId);
   // After a failed refresh another version may be published by now.
@@ -175,8 +183,14 @@ export function CodeWorkspace({
 
   const select = (next: CodeSelection) => {
     setReturnTo(undefined);
+    setCallerChanged(false);
     setFind(undefined);
     onSelectionChange(next);
+  };
+  // The button that asked for it goes away, so focus moves to what it opened.
+  const viewState = (next: CodeState, id: CodeFileZuid) => {
+    select({ state: next, fileId: id });
+    fileArea.current?.focus({ preventScroll: true });
   };
   const openFromList = (id: CodeFileZuid) => {
     setCallSites([]);
@@ -196,7 +210,8 @@ export function CodeWorkspace({
   };
   const openSnippet = (snippetId: CodeFileZuid, callSite: CallSite) => {
     if (!fileId || !selected) return;
-    setCallSites((current) => [...current, { ...callSite, fileId, fileName: selected.fileName }]);
+    const { fileName, version } = selected;
+    setCallSites((current) => [...current, { ...callSite, fileId, fileName, version }]);
     select({ state, fileId: snippetId });
   };
   const returnToCallSite = () => {
@@ -204,7 +219,11 @@ export function CodeWorkspace({
     if (!callSite) return;
     setCallSites((current) => current.slice(0, -1));
     onSelectionChange({ state, fileId: callSite.fileId });
-    setReturnTo(callSite);
+    setFind(undefined);
+    const caller = stateFiles?.find((file) => file.id === callSite.fileId);
+    const changed = caller !== undefined && caller.version !== callSite.version;
+    setCallerChanged(changed);
+    setReturnTo(changed ? { openedFrom: 'source' } : callSite);
   };
 
   const files = useMemo(() => [...(latest.list?.files ?? [])].sort(byFileName), [latest.list]);
@@ -226,7 +245,6 @@ export function CodeWorkspace({
     [fileFilter, files],
   );
   const searchedText = useDeferredValue(fileFilter);
-  const stateFiles = stateQuery.list?.files;
   const allCodeHits = useMemo(
     () => codeHits(stateFiles ?? [], searchedText),
     [searchedText, stateFiles],
@@ -243,14 +261,24 @@ export function CodeWorkspace({
     setFind(undefined);
     onFileFilterChange(text, !text || files.some((file) => codeFileMatches(file, text)));
   };
-  const fileList = useRef<HTMLDivElement>(null);
-  const fileFilterInput = useRef<HTMLInputElement>(null);
-  const fileArea = useRef<HTMLElement>(null);
   // A failed refresh leaves the files loaded before it; only a first load has nothing to show.
   const shownQueries = state === 'latest' ? [latest] : [stateQuery, latest];
   const outdated = shownQueries.filter(({ error, list }) => error && list);
   const unloaded = fileId ? stateQuery : (shownQueries.find(({ error }) => error) ?? latest);
   const loadError = unloaded.list ? undefined : unloaded.error;
+
+  // The error and its button go away while this loads. The file area holds focus meanwhile, and
+  // hands it on unless the user has moved.
+  const retryFirstLoad = async () => {
+    const area = fileArea.current;
+    area?.focus({ preventScroll: true });
+    const loaded = await unloaded.refresh();
+    if (document.activeElement !== area) return;
+    requestAnimationFrame(() => {
+      if (!loaded) area?.querySelector<HTMLElement>('[data-retry]')?.focus();
+      else if (!fileId) fileFilterInput.current?.focus();
+    });
+  };
 
   return (
     <div className="grid h-[calc(100vh-72px)] min-h-0 grid-cols-[16rem_minmax(0,1fr)]">
@@ -436,6 +464,14 @@ export function CodeWorkspace({
           />
         ) : null}
 
+        {callerChanged ? (
+          <p
+            className="border-border bg-muted/40 text-muted-foreground rounded-md border px-3 py-1.5 text-xs"
+            role="status"
+          >
+            This file changed since you left it, so the include you opened may have moved.
+          </p>
+        ) : null}
         {callSites.length ? (
           <div className="border-border bg-muted/40 flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs">
             <span className="text-muted-foreground">
@@ -459,7 +495,7 @@ export function CodeWorkspace({
 
         <div className="min-h-0 flex-1">
           {loadError ? (
-            <CodeError error={loadError} onRetry={() => void unloaded.refresh()} />
+            <CodeError error={loadError} onRetry={() => void retryFirstLoad()} />
           ) : !fileId ? (
             latest.isLoading ? (
               <Skeleton className="h-full min-h-64" />
@@ -499,8 +535,8 @@ export function CodeWorkspace({
               credentials={credentials}
               state={state}
               file={selected}
-              files={files}
-              stateFiles={stateQuery.list?.files ?? []}
+              files={stateFiles ?? []}
+              {...(state === 'published' ? { latestFiles: files } : {})}
               hosts={hosts}
               collections={collections}
               toneFor={toneFor}
@@ -509,6 +545,7 @@ export function CodeWorkspace({
               {...(returnTo ? { returnTo } : {})}
               {...(find ? { find } : {})}
               onOpenSnippet={openSnippet}
+              onViewLatest={(id) => viewState('latest', id)}
               onOpenCollection={onOpenCollection}
             />
           ) : stateQuery.isLoading || otherQuery.isLoading ? (
@@ -518,7 +555,7 @@ export function CodeWorkspace({
               title={`No ${codeStateLabels[state].toLowerCase()} version`}
               description={`${inOtherState.fileName} has only a ${codeStateLabels[otherState].toLowerCase()} version.`}
               action={
-                <Button variant="outline" onClick={() => select({ state: otherState, fileId })}>
+                <Button variant="outline" onClick={() => viewState(otherState, fileId)}>
                   View {codeStateLabels[otherState].toLowerCase()}
                 </Button>
               }
@@ -542,10 +579,10 @@ interface ExplainedFileProps {
   readonly credentials: CodeCredentials;
   readonly state: CodeState;
   readonly file: CodeFile;
-  /** Every file by its latest saved name, for resolving includes in the explanation. */
-  readonly files: readonly CodeFileSummary[];
-  /** The files of the selected code state, for an endpoint's request form. */
-  readonly stateFiles: readonly CodeFile[];
+  /** The files of the selected code state, which includes name. */
+  readonly files: readonly CodeFile[];
+  /** The latest saved files, when the selected code state is another one. */
+  readonly latestFiles?: readonly CodeFileSummary[];
   readonly hosts: WebEngineBaseUrlsResult;
   readonly collections: readonly CodeCollection[];
   readonly toneFor: ToneLookup;
@@ -554,6 +591,7 @@ interface ExplainedFileProps {
   readonly returnTo?: CallSite;
   readonly find?: FoundText;
   readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
+  readonly onViewLatest: (fileId: CodeFileZuid) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
@@ -749,7 +787,7 @@ function ExplainedFile({
   state,
   file,
   files,
-  stateFiles,
+  latestFiles,
   hosts,
   collections,
   toneFor,
@@ -758,6 +796,7 @@ function ExplainedFile({
   returnTo,
   find,
   onOpenSnippet,
+  onViewLatest,
   onOpenCollection,
 }: ExplainedFileProps) {
   const [requested, setRequested] = useState<readonly ModelZuid[]>([]);
@@ -774,9 +813,10 @@ function ExplainedFile({
         collections,
         schemas,
         files,
+        ...(latestFiles ? { latestFiles } : {}),
         ...(file.contentModelZuid ? { boundModelZuid: file.contentModelZuid } : {}),
       }),
-    [collections, document, file.contentModelZuid, files, schemas],
+    [collections, document, file.contentModelZuid, files, latestFiles, schemas],
   );
   const missing = analysis.wantedModels.filter((modelZuid) => !requested.includes(modelZuid));
   if (missing.length) setRequested([...requested, ...missing]);
@@ -807,6 +847,7 @@ function ExplainedFile({
       {...(failed ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}
       onOpenSnippet={onOpenSnippet}
+      onViewLatest={onViewLatest}
       onOpenCollection={onOpenCollection}
     />
   );
@@ -816,7 +857,7 @@ function ExplainedFile({
       instance={instance}
       state={state}
       file={file}
-      files={stateFiles}
+      files={files}
       hosts={hosts}
       showSourceFor={find ?? returnTo}
     >
@@ -869,7 +910,7 @@ function CodeError({
         <ErrorTechnicalDetails error={error} />
       </CardContent>
       <CardFooter>
-        <Button variant="outline" onClick={onRetry}>
+        <Button variant="outline" data-retry="" onClick={onRetry}>
           Retry
         </Button>
       </CardFooter>
