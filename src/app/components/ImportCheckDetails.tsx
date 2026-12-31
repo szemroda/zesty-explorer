@@ -85,6 +85,7 @@ export function ImportCheckDetails({
         <Button
           variant="ghost"
           size="icon-xs"
+          className="aria-disabled:opacity-40"
           aria-label="Previous line"
           aria-disabled={index === 0}
           onClick={() => step(index - 1)}
@@ -94,6 +95,7 @@ export function ImportCheckDetails({
         <Button
           variant="ghost"
           size="icon-xs"
+          className="aria-disabled:opacity-40"
           aria-label="Next line"
           aria-disabled={index === lines.length - 1}
           onClick={() => step(index + 1)}
