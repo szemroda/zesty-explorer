@@ -50,6 +50,7 @@ import {
 } from '../code-presentation';
 import { useOffscreenLine, type OffscreenLine } from '../hooks/useOffscreenLine';
 import { termsPattern } from '../picker-list';
+import { isReachable } from '../hooks/useSlashKey';
 import { matchingRanges, useTextHighlight } from '../hooks/useTextHighlight';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
@@ -259,6 +260,7 @@ export function CodeSourceView({
     if (!pinned) return;
     const clear = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!isReachable(codeRef.current)) return;
       const target = event.target instanceof Element ? event.target : undefined;
       // Escape in a text field leaves the field; it should not clear a highlight out of view.
       if (target?.closest('[role="dialog"], [role="listbox"], [role="menu"], input, textarea')) {
