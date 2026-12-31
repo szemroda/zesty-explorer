@@ -429,7 +429,8 @@ export function RootTable({
               columns={itemColumnDefinitions}
               label="Choose visible columns"
             />
-            {resultsPending ? null : (
+            {/* A file made before the names arrive could hold the wrong rows. */}
+            {resultsPending || missingData?.finding ? null : (
               <RootTableExport
                 title={title}
                 view={{ graph, loadedView, scope: contentScope }}
