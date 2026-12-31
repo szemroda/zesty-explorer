@@ -34,7 +34,16 @@ export interface RowIssue {
   readonly certainty: Certainty;
   /** Another row involved, e.g. the first row with the same path part. */
   readonly relatedRow?: number;
+  /** The label of a required field that no column fills. */
+  readonly missingField?: string;
 }
+
+/** Tells apart the problems the summary lists: one per code, and one per missing field. */
+export const issueKey = ({
+  code,
+  missingField,
+}: Pick<RowIssue, 'code' | 'missingField'>): string =>
+  missingField === undefined ? code : `${code}:${missingField}`;
 
 /** `rejected`: Zesty will most likely refuse the row. `at-risk`: it may. */
 export type RowOutcome = 'created' | 'at-risk' | 'rejected';
@@ -84,11 +93,15 @@ export type ColumnCheck = ColumnUse & {
 };
 
 export interface ReasonGroup {
-  readonly code: RowIssueCode;
+  /** From `issueKey`. */
+  readonly key: string;
   readonly title: string;
   readonly fix: string;
   readonly certainty: Certainty;
+  /** The rows it decides the outcome of. Every row counts under one reason, so counts add up. */
   readonly rows: readonly RowCheck[];
+  /** Every row that has the problem, including those counted under another reason. */
+  readonly affected: readonly RowCheck[];
 }
 
 export interface CountFunnel {
@@ -340,7 +353,7 @@ export const issueCopy: Readonly<
   Record<RowIssueCode, { readonly title: string; readonly fix: string }>
 > = {
   'required-missing': {
-    title: 'Required field has no column',
+    title: 'A required field has no column',
     fix: 'Choose a column for the field in its header, or add one to the file.',
   },
   'required-empty': {
@@ -427,6 +440,7 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
     code: 'required-missing',
     value: '',
     certainty: 'likely',
+    missingField: field.label,
     message: `${field.label} is required, but no column maps to it.`,
   }));
 
@@ -494,21 +508,31 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
     };
   });
 
-  const groups = new Map<RowIssueCode, { certainty: Certainty; rows: RowCheck[] }>();
+  const groups = new Map<string, { issue: RowIssue; rows: RowCheck[]; affected: RowCheck[] }>();
   for (const row of rows) {
-    // A row counts once, under its primary issue.
-    const primary = row.primary;
-    if (!primary) continue;
-    const group = groups.get(primary.code) ?? { certainty: primary.certainty, rows: [] };
-    group.rows.push(row);
-    groups.set(primary.code, group);
+    for (const issue of row.issues) {
+      const key = issueKey(issue);
+      const group = groups.get(key) ?? { issue, rows: [], affected: [] };
+      groups.set(key, group);
+      if (group.affected.at(-1) !== row) group.affected.push(row);
+      if (issue === row.primary) group.rows.push(row);
+    }
   }
-  const reasons: ReasonGroup[] = [...groups.entries()]
-    .map(([code, group]) => ({ code, ...issueCopy[code], ...group }))
+  const reasons = [...groups]
+    .map(([key, { issue, ...group }]): ReasonGroup => ({
+      key,
+      title: issue.missingField
+        ? `${issue.missingField} has no column`
+        : issueCopy[issue.code].title,
+      fix: issueCopy[issue.code].fix,
+      certainty: issue.certainty,
+      ...group,
+    }))
     .toSorted(
       (a, b) =>
         Number(a.certainty === 'possible') - Number(b.certainty === 'possible') ||
-        b.rows.length - a.rows.length,
+        b.rows.length - a.rows.length ||
+        b.affected.length - a.affected.length,
     );
 
   const columns: ColumnCheck[] = parsed.header.map((header, index) => ({

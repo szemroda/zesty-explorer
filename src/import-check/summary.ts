@@ -11,11 +11,15 @@ export interface Finding {
   readonly id: string;
   readonly label: string;
   readonly count?: number;
+  /** Lines it also concerns that are counted under another finding. */
+  readonly countedElsewhere?: number;
   readonly fix: string;
   readonly tone: FindingTone;
   readonly lines?: ReadonlySet<number>;
   /** The column a finding is about, as a header index. */
   readonly column?: number;
+  /** The cells it concerns: those with an issue that has this `issueKey`. */
+  readonly issueKey?: string;
 }
 
 export interface FindingGroup {
@@ -29,13 +33,18 @@ export interface FindingGroup {
 const delimiterName = { ';': 'semicolons', '\t': 'tabs', '|': 'pipes' } as const;
 
 function reasonFinding(reason: ReasonGroup, tone: FindingTone): Finding {
+  // A reason that decides no row's outcome is listed apart, with every row it concerns.
+  const count = reason.rows.length || reason.affected.length;
+  const countedElsewhere = reason.affected.length - count;
   return {
-    id: reason.code,
+    id: reason.key,
     label: reason.title,
-    count: reason.rows.length,
+    count,
+    ...(countedElsewhere > 0 ? { countedElsewhere } : {}),
     fix: reason.fix,
     tone,
-    lines: new Set(reason.rows.map((row) => row.record.line)),
+    lines: new Set(reason.affected.map((row) => row.record.line)),
+    issueKey: reason.key,
   };
 }
 
@@ -133,6 +142,7 @@ export function summarize(check: ImportCheck): FindingGroup[] {
     ];
   }
   const { funnel } = check;
+  const deciding = check.reasons.filter((reason) => reason.rows.length > 0);
   const notEntries: Finding[] = [];
   if (funnel.skippedBlankLines > 0) {
     notEntries.push({
@@ -160,7 +170,7 @@ export function summarize(check: ImportCheck): FindingGroup[] {
       id: 'rejected',
       title: 'Won’t import',
       deducted: funnel.rejected,
-      findings: check.reasons
+      findings: deciding
         .filter((reason) => reason.certainty === 'likely')
         .map((reason) => reasonFinding(reason, 'rejected')),
     },
@@ -173,9 +183,18 @@ export function summarize(check: ImportCheck): FindingGroup[] {
     {
       id: 'possible',
       title: 'May fail (counted as imported)',
-      findings: check.reasons
+      findings: deciding
         .filter((reason) => reason.certainty === 'possible')
         .map((reason) => reasonFinding(reason, 'at-risk')),
+    },
+    {
+      id: 'additional',
+      title: 'Additional problems (rows counted above)',
+      findings: check.reasons
+        .filter((reason) => reason.rows.length === 0)
+        .map((reason) =>
+          reasonFinding(reason, reason.certainty === 'likely' ? 'rejected' : 'at-risk'),
+        ),
     },
     {
       id: 'ignored',

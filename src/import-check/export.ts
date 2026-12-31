@@ -73,7 +73,10 @@ export function markdownReport(
     const deducted = group.deducted === undefined ? '' : ` (−${group.deducted})`;
     lines.push('', `## ${group.title}${deducted}`);
     for (const finding of group.findings) {
-      const count = finding.count === undefined ? '' : `: ${finding.count}`;
+      const elsewhere = finding.countedElsewhere
+        ? ` (and ${finding.countedElsewhere} counted under another finding)`
+        : '';
+      const count = finding.count === undefined ? '' : `: ${finding.count}${elsewhere}`;
       const numbers = [...(finding.lines ?? [])];
       const where =
         numbers.length === 0

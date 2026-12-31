@@ -261,7 +261,7 @@ describe('checkImport', () => {
   it('counts each row once, under its most certain reason', () => {
     const { reasons, funnel } = check();
 
-    expect(reasons.map((reason) => [reason.code, reason.rows.map((row) => row.row)])).toEqual([
+    expect(reasons.map((reason) => [reason.key, reason.rows.map((row) => row.row)])).toEqual([
       ['relationship-not-zuid', [5, 9]],
       ['path-duplicate', [2]],
       ['required-empty', [3]],
@@ -288,9 +288,8 @@ describe('checkImport', () => {
     });
 
     expect(result.rows.every((row) => row.issues[0]?.code === 'required-missing')).toBe(true);
-    expect(result.reasons.map((reason) => [reason.code, reason.rows.length])).toEqual([
-      ['required-missing', 9],
-    ]);
+    expect(result.reasons[0]).toMatchObject({ title: 'Teaser has no column' });
+    expect(result.reasons[0]?.rows).toHaveLength(9);
     expect(result.funnel).toMatchObject({ rejected: 9, atRisk: 0, created: 0 });
   });
 
@@ -354,6 +353,20 @@ describe('summarize', () => {
     expect(ignored?.findings.map((finding) => finding.column)).toEqual([4, 5]);
   });
 
+  it('finds every row with a problem, also where another problem decides the outcome', () => {
+    const csv = 'title,path,rating,country\n,a,x,7-country-de\nB,b,y,Germany\nC,c,z,\n';
+    const groupOf = (text: string, id: string) =>
+      summarize(check(text)).find((group) => group.id === id)?.findings;
+
+    expect(groupOf(csv, 'possible')).toMatchObject([
+      { label: 'Not a number', count: 1, countedElsewhere: 2, lines: new Set([2, 3, 4]) },
+    ]);
+    // Without the row it decides, the problem is still listed, outside the subtraction.
+    const withoutLast = csv.replace('C,c,z,\n', '');
+    expect(groupOf(withoutLast, 'possible')).toBeUndefined();
+    expect(groupOf(withoutLast, 'additional')).toMatchObject([{ label: 'Not a number', count: 2 }]);
+  });
+
   it('shows only the file problems when Zesty would reject the whole file', () => {
     const result = check('title,path\nBerlin,berlin\nParis,paris,extra\n');
 
@@ -371,7 +384,7 @@ describe('summarize', () => {
   it('sums up many unreadable lines of a kind, after the quotes that may have caused them', () => {
     const [group] = summarize(check(`title,path\n${'Berlin\n'.repeat(120)}Par"is,paris\n`));
     expect(group?.findings).toMatchObject([
-      { label: expect.stringContaining('Line 122 has a quote'), lines: new Set([122]) },
+      { id: 'file-stray-quote-122', lines: new Set([122]) },
       { label: 'Wrong number of columns', count: 120 },
     ]);
   });

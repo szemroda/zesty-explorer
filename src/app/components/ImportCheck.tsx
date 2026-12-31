@@ -671,7 +671,12 @@ function GridHeading({
       <div className={base} role="status">
         <p className="min-w-0 flex-1">
           <span className="font-medium">{finding.label}</span>
-          <span className="text-muted-foreground"> · {finding.fix}</span>
+          <span className="text-muted-foreground">
+            {finding.countedElsewhere
+              ? ` · ${finding.countedElsewhere + (finding.count ?? 0)} rows, ${finding.countedElsewhere} counted under another finding`
+              : ''}{' '}
+            · {finding.fix}
+          </span>
         </p>
         <Button variant="ghost" size="icon-xs" aria-label="Back to the overview" onClick={onClear}>
           <X />
