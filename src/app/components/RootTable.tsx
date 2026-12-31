@@ -510,7 +510,11 @@ export function RootTable({
                       missing={missingData}
                       clearLabel="Clear search and filters"
                       onClear={clearSearchAndFilters}
-                      onRetry={onRetry}
+                      onRetry={() => {
+                        // Retry hides these results and itself, which would drop the focus.
+                        filterButton.current?.focus();
+                        return onRetry();
+                      }}
                       finalFocus={filterButton}
                       className="items-center p-7 text-center text-sm"
                     />
