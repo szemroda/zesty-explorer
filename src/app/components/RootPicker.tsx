@@ -215,7 +215,7 @@ export function RootPicker({
             {loading
               ? `Loading the collections of ${instanceName}…`
               : error
-                ? `The collections of ${instanceName} could not load.`
+                ? `The collections of ${instanceName} couldn’t load.`
                 : `${instanceName} has ${collections.length} ${collections.length === 1 ? 'collection' : 'collections'}. The one you open fills the main table.`}{' '}
             <button
               type="button"
@@ -520,7 +520,7 @@ function CollectionPreview({
         </div>
       ) : schema.isError ? (
         <p className="text-destructive text-sm" role="alert">
-          The fields could not load. {schema.error.message}
+          The fields couldn’t load. {schema.error.message}
         </p>
       ) : (
         <table className="w-full text-sm">

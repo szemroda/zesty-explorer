@@ -6,6 +6,7 @@ import { describeExplorerError } from '../error-message';
 import type { VersionPreviewResource } from '../hooks/useItemVersionPreview';
 import type { VersionNumberPair, VersionPair } from '../item-version-comparison';
 import { authorLabel, formattedDate, type SavedVersionOption } from '../item-version-preview';
+import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -153,7 +154,9 @@ export interface HistorySource {
   /** Starts a sentence, e.g. "Publication status". */
   readonly name: string;
   readonly resource: VersionPreviewResource;
-  /** Replaces "… could not load." */
+  /** The dialog has little to show without it, so its failure is an error, not a warning. */
+  readonly essential?: boolean;
+  /** Replaces "… couldn’t load." */
   readonly failure?: string | undefined;
   /** Replaces the advice for the kind of failure. */
   readonly recovery?: string | undefined;
@@ -231,7 +234,12 @@ function HistoryNotice({
   };
   return (
     <div
-      className="rounded-md border border-destructive/35 bg-destructive/10 px-2.5 py-2 text-xs"
+      className={cn(
+        'rounded-md border px-2.5 py-2 text-xs',
+        missing.some(({ essential }) => essential)
+          ? 'border-destructive/35 bg-destructive/10'
+          : 'border-warning-border bg-warning',
+      )}
       role="alert"
     >
       <div className="flex items-start justify-between gap-2">
@@ -239,7 +247,7 @@ function HistoryNotice({
           {onlyMissing ? (
             <p className="m-0">
               {(missing.length === 1 ? onlyMissing.failure : undefined) ??
-                `${listed(missing.map(({ name }) => name))} could not load.`}
+                `${listed(missing.map(({ name }) => name))} couldn’t load.`}
             </p>
           ) : null}
           {stale.length > 0 ? (
@@ -287,7 +295,7 @@ export function NoVersionsFound({
         : pending.length > 0
           ? `No match yet. Still checking ${pending.join(' and ')}…`
           : unavailable.length > 0
-            ? `No version number matches. Search cannot check ${unavailable.join(' and ')}, which could not load.`
+            ? `No version number matches. Search cannot check ${unavailable.join(' and ')}, which couldn’t load.`
             : 'No saved versions match this search.'}
     </p>
   );

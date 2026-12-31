@@ -155,7 +155,7 @@ describe('ItemDetails', () => {
       onAuthenticationFailure,
     );
 
-    expect(await screen.findByText('Authors could not load.')).toBeInTheDocument();
+    expect(await screen.findByText('Authors couldn’t load.')).toBeInTheDocument();
     expect(
       screen.getByText('Copy a fresh deployment-specific cookie from Zesty Manager.'),
     ).toBeInTheDocument();
@@ -184,7 +184,7 @@ describe('ItemDetails', () => {
     // One notice and one Retry for both failures.
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
-        'Saved versions and authors could not load.',
+        'Saved versions and authors couldn’t load.',
       ),
     );
 

@@ -194,7 +194,7 @@ function ItemDetailsPanel({
   const comparisonUnavailable = preview.history.isLoading
     ? 'Saved versions are loading…'
     : !historyLoaded
-      ? 'Saved versions could not load.'
+      ? 'Saved versions couldn’t load.'
       : preview.options.length < 2
         ? 'This item has only one saved version.'
         : undefined;
@@ -279,7 +279,7 @@ function ItemDetailsPanel({
           >
             <HistoryNotices
               sources={[
-                { name: 'Saved versions', resource: preview.history },
+                { name: 'Saved versions', resource: preview.history, essential: true },
                 { name: 'Publication status', resource: preview.publishings },
                 { name: 'Authors', resource: preview.authors },
               ]}

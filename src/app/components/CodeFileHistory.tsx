@@ -164,7 +164,7 @@ export function CodeFileHistory({
   const comparisonUnavailable = history.versions.isLoading
     ? 'Saved versions are loading…'
     : !historyLoaded
-      ? 'Saved versions could not load.'
+      ? 'Saved versions couldn’t load.'
       : options.length < 2
         ? 'This file has only one saved version.'
         : undefined;
@@ -247,6 +247,7 @@ export function CodeFileHistory({
                 {
                   name: 'Saved versions',
                   resource: history.versions,
+                  essential: true,
                   failure: history.versions.error?.message,
                   recovery:
                     history.versions.error?.kind === 'missing-resource'
@@ -256,7 +257,6 @@ export function CodeFileHistory({
                 {
                   name: 'Publication status',
                   resource: publicationStatus,
-                  failure: 'Couldn’t check which version is published.',
                 },
                 { name: 'Authors', resource: history.authors },
               ]}
@@ -370,7 +370,7 @@ export function CodeFileHistory({
               </Tabs>
             ) : history.versions.isLoading ? null : (
               <p className="mx-auto mt-[8vh] max-w-md text-center text-sm text-muted-foreground">
-                Saved versions could not load.
+                Saved versions couldn’t load.
               </p>
             )}
           </section>

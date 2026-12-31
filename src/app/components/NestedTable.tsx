@@ -411,7 +411,7 @@ function NestedTableContent(props: NestedTableProps) {
       >
         <div className="min-w-0">
           <span>
-            {node.name}: {message?.message ?? 'The collection schema could not load.'}{' '}
+            {node.name}: {message?.message ?? 'The collection schema couldn’t load.'}{' '}
             {message?.recovery}
           </span>
           {failure ? <ErrorTechnicalDetails error={failure} /> : null}

@@ -1553,7 +1553,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               role="alert"
             >
               <CardHeader>
-                <h2 className="text-lg font-semibold">Collection could not load</h2>
+                <h2 className="text-lg font-semibold">Collection couldn’t load</h2>
                 <p className="text-muted-foreground text-sm">
                   {queryErrorMessage?.message ?? 'The collection request failed unexpectedly.'}
                 </p>

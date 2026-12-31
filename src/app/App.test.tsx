@@ -866,7 +866,7 @@ describe('opening a collection', () => {
     renderApp({ loadCollectionSnapshot: () => Effect.fail(failure) });
     await submitStartForm(storiesUrl);
 
-    expect(await screen.findByRole('heading', { name: 'Collection could not load' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Collection couldn’t load' })).toBeVisible();
     expect(screen.queryByText('Loading collection items')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Technical details' }));
     fireEvent.click(screen.getByRole('button', { name: 'Copy technical details' }));

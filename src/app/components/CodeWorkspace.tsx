@@ -918,7 +918,7 @@ function CodeError({
       role="alert"
     >
       <CardHeader>
-        <h3 className="text-lg font-semibold">Code files could not load</h3>
+        <h3 className="text-lg font-semibold">Code files couldn’t load</h3>
         <p className="text-muted-foreground text-sm">{error.message}</p>
       </CardHeader>
       <CardContent>
