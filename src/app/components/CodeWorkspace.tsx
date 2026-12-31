@@ -142,14 +142,8 @@ export function CodeWorkspace({
 
   // The file list always comes from the latest saved files, which include unpublished ones.
   const latest = useCodeFiles({ api, instance, state: 'latest', credentials, enabled: true });
-  const published = useCodeFiles({
-    api,
-    instance,
-    state: 'published',
-    credentials,
-    // The file header says which version is published.
-    enabled: state === 'published' || Boolean(latest.list && fileId),
-  });
+  const publishedFilesQuery = { api, instance, state: 'published', credentials } as const;
+  const published = useCodeFiles({ ...publishedFilesQuery, enabled: state === 'published' });
   const stateQuery = state === 'latest' ? latest : published;
   const otherQuery = state === 'latest' ? published : latest;
   const stateFiles = stateQuery.list?.files;
@@ -169,6 +163,8 @@ export function CodeWorkspace({
     credentials,
     enabled: selected !== undefined && isEndpoint(selected),
   });
+  // The file header says which version is published. Asked after the hosts, which Send waits for.
+  useCodeFiles({ ...publishedFilesQuery, enabled: Boolean(latest.list && fileId) });
   const authenticationFailed = [
     latest.error,
     published.error,
