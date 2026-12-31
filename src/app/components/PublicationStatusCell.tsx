@@ -195,15 +195,20 @@ function useSavedVersions(
   const latestVersion = enabled ? undefined : contentItemVersionNumber(item);
   useEffect(() => {
     if (latestVersion === undefined) return;
-    // A request a published view sent first is cancelled, so its late result cannot replace this.
-    void queryClient.cancelQueries({ queryKey, exact: true }).then(() =>
+    const record = () =>
       // Saved versions only grow, so a cached newer one (read after a Refresh) is kept.
       queryClient.setQueryData<readonly Pick<ContentItemVersion, 'number'>[]>(queryKey, (cached) =>
         cached?.some(({ number }) => number >= latestVersion)
           ? undefined
           : [{ number: latestVersion }],
-      ),
-    );
+      );
+    // Cancelling searches every query, too slow for each row of a page when none is running.
+    if (queryClient.getQueryState(queryKey)?.fetchStatus === 'idle') {
+      record();
+      return;
+    }
+    // A request a published view sent first is cancelled, so its late result cannot replace this.
+    void queryClient.cancelQueries({ queryKey, exact: true }).then(record);
   }, [latestVersion, queryClient, queryKey]);
   useEffect(() => {
     if (!enabled) return;

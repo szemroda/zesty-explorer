@@ -119,9 +119,12 @@ export function resolveFieldPath(item: ContentItem, path: FieldPath): ResolvedFi
 
 /** The text a value shows: tags dropped, character references decoded, whitespace collapsed. */
 export function stripHtml(value: string): string {
-  return decodeHtmlEntities(value.replace(/<[^>]*>/g, ' '))
-    .replace(/\s+/g, ' ')
-    .trim();
+  return (
+    decodeHtmlEntities(value.replace(/<[^>]*>/g, ' '))
+      // Skips the single spaces, which are most of the whitespace and stay as they are.
+      .replace(/\s{2,}|[^\S ]/g, ' ')
+      .trim()
+  );
 }
 
 // Content that rich text can hold without any words.
@@ -476,10 +479,10 @@ function namesIn(
   const known = byItem.get(item);
   if (known) return known;
   const names = Object.entries(item.fields).flatMap(([name, value]) => {
+    const related = relatedTexts(nodeId, item, name);
+    if (!related) return [];
     const stored = scalarText(value);
-    return (relatedTexts(nodeId, item, name) ?? [])
-      .map(normalizedText)
-      .filter((text) => !stored.some((own) => own.includes(text)));
+    return related.map(normalizedText).filter((text) => !stored.some((own) => own.includes(text)));
   });
   byItem.set(item, names);
   return names;
