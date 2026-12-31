@@ -443,7 +443,7 @@ describe('recursive collection tables', () => {
       });
     const name = () => within(rootRegion()).getByRole('button', { name: 'Parent 1' });
 
-    const { rerender } = render(search('Parent 1'));
+    const { rerender, unmount } = render(search('Parent 1'));
     expect(name()).not.toHaveAccessibleDescription();
 
     rerender(search('"Child 1"'));
@@ -451,6 +451,13 @@ describe('recursive collection tables', () => {
 
     rerender(search('Parent value-1', ['title']));
     expect(name()).toHaveAccessibleDescription('Found in optional');
+
+    // On show, but past the edge of a narrow table.
+    unmount();
+    const narrow = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300);
+    render(search('Parent value-1', ['title', 'optional']));
+    expect(name()).toHaveAccessibleDescription('Found in optional');
+    narrow.mockRestore();
   });
 
   it('adds a filter on a column from its header menu', async () => {

@@ -880,6 +880,11 @@ test.describe('laptop layout', () => {
     await page.keyboard.press('Escape');
     await expect(cell).toContainText('{');
 
+    // The last row brings the table's own scrollbar into view, which its docked copy gives way to.
+    await page.keyboard.press('Control+End');
+    await expect(page.locator('[data-scroll-dock-bar]')).toHaveCount(0);
+    await expect(cell).toBeInViewport({ ratio: 1 });
+
     // Every other control of the table is an arrow key away, so Tab leaves it.
     await page.keyboard.press('Tab');
     await expect(page.locator('[role="grid"] :focus')).toHaveCount(0);

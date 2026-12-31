@@ -14,6 +14,7 @@ import { filterNodeItemIds, sortItemIds } from '../explorer-core';
 import { collectionNode as node, latestScope } from '../test/fixtures';
 import {
   buildLoadedViewGraph,
+  fieldsAwaitingNames,
   loadCollection,
   loadedSnapshot,
   loadView,
@@ -198,4 +199,23 @@ it('orders a relationship column by the names of the related items', () => {
       namedSortValue(view),
     ),
   ).toEqual(['7-art-2', '7-art-1']);
+});
+
+it('names the fields whose related collection is still loading', async () => {
+  const author = {
+    ...node('node-author', '6-author'),
+    relationship: {
+      kind: 'native',
+      fieldSide: 'parent',
+      field: ['fields', 'author'],
+      relatedModelZuid: '6-author',
+    },
+  } as const;
+  const root = node('node-root', '6-root', [author]);
+  const loadedRoot = { schema, snapshot: snapshot('6-root', []), itemLimit: collectionItemLimit };
+  const awaited = (view: LoadedView) => [...fieldsAwaitingNames(root.children, view, latestScope)];
+
+  expect(awaited(rootLoadedView(root, latestScope, loadedRoot))).toEqual(['author']);
+  const loaded = await loadView(root, latestScope, loadedRoot, () => Promise.resolve(loadedRoot));
+  expect(awaited(loaded)).toEqual([]);
 });
