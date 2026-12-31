@@ -42,6 +42,7 @@ export function ImportCheckWorkspace({
   check,
   collection,
   focusOnOpen,
+  openedFrom,
   onReplaceFile,
   onChange,
   onMappingChange,
@@ -51,6 +52,8 @@ export function ImportCheckWorkspace({
   readonly collection: CollectionCatalogEntry;
   /** What takes focus when the results open, unless it is elsewhere by then. */
   readonly focusOnOpen: 'headline' | 'change';
+  /** What had focus when the file was chosen, e.g. the tab before a drop. */
+  readonly openedFrom: Element | null;
   readonly onReplaceFile: () => void;
   /** Chooses another collection. */
   readonly onChange: () => void;
@@ -77,7 +80,7 @@ export function ImportCheckWorkspace({
   const headline = useRef<HTMLHeadingElement>(null);
   const changeButton = useRef<HTMLButtonElement>(null);
   const opensFocus = useEffectEvent(() => {
-    if (document.activeElement !== document.body) return;
+    if (![document.body, openedFrom].includes(document.activeElement)) return;
     (focusOnOpen === 'change' ? changeButton : headline).current?.focus();
   });
   useEffect(() => opensFocus(), []);

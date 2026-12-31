@@ -56,6 +56,7 @@ export function ImportCheck({
     readonly modelZuid: ModelZuid | undefined;
     readonly mapping: ImportMapping | undefined;
   }>();
+  const [openedFrom, setOpenedFrom] = useState<Element | null>(null);
   const [canceled, setCanceled] = useState(false);
   const [fileProblem, setFileProblem] = useState<{
     readonly problem: string;
@@ -68,7 +69,7 @@ export function ImportCheck({
   // Change starts in the collection picker it came to change.
   const pickerInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (before) pickerInput.current?.focus();
+    if (before) pickerInput.current?.select();
   }, [before]);
   const { state, reload, retry, authenticationFailed } = useImportCheck({
     api,
@@ -91,6 +92,7 @@ export function ImportCheck({
   async function chooseFiles(files: readonly File[]) {
     const [file] = files;
     if (!file) return;
+    setOpenedFrom(document.activeElement);
     const read =
       files.length > 1 ? { problem: 'Drop one CSV file at a time.' } : await readCsvFile(file);
     if ('problem' in read) {
@@ -136,6 +138,7 @@ export function ImportCheck({
           check={state.check}
           collection={collection}
           focusOnOpen={canceled ? 'change' : 'headline'}
+          openedFrom={openedFrom}
           onReplaceFile={() => fileInput.current?.click()}
           onChange={() => setBefore({ modelZuid, mapping })}
           onMappingChange={setMapping}
@@ -169,7 +172,9 @@ export function ImportCheck({
               value={collection?.reference.modelZuid}
               onChange={(entry: CollectionCatalogEntry | undefined) => {
                 setModelZuid(entry?.reference.modelZuid);
-                setMapping(undefined);
+                // The collection that Change came from gets its fields back.
+                const original = before && entry?.reference.modelZuid === before.modelZuid;
+                setMapping(original ? before.mapping : undefined);
               }}
             />
             <div className="grid gap-2">
