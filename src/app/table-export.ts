@@ -76,20 +76,20 @@ export function inTableOrder<Column extends { readonly id: string }>(
 
 /**
  * The relationship columns that a file would hold as ZUIDs, because the collections that name
- * their items are still loading or failed to load.
+ * their items are still loading, failed to load, or loaded only in part.
  */
 export function unnamedColumns(
   view: ExportView,
   root: CollectionNode,
   node: CollectionNode,
   columns: readonly ContentValueColumn[],
-): { readonly loading: readonly string[]; readonly failed: readonly string[] } {
+): Readonly<Record<'loading' | 'failed' | 'partial', readonly string[]>> {
   const relatedModel = new Map(
     view.loadedView.schemas
       .get(node.id)
       ?.fields.map((field) => [field.name, field.relatedModelZuid]),
   );
-  const { loading, failed } = nodesByLoadState(
+  const { loading, failed, partial } = nodesByLoadState(
     flattenCollectionNodes(root),
     view.loadedView,
     view.scope,
@@ -101,7 +101,7 @@ export function unnamedColumns(
       return relationship && model && models.has(model) ? [label] : [];
     });
   };
-  return { loading: namedBy(loading), failed: namedBy(failed) };
+  return { loading: namedBy(loading), failed: namedBy(failed), partial: namedBy(partial) };
 }
 
 /** Builds the file's table. Cells read like the table shows them, with rich text as plain lines. */

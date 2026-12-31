@@ -261,6 +261,13 @@ function NestedExportPanel({
     (column) => columnVisibility[column.id] !== false,
   );
   const request: ExportRequest = { rows, columns: columnsShown, parentNode };
+  const everyParent = loadedSnapshot(root, view.loadedView, view.scope)?.items.length;
+  const parentsText =
+    rootItems.length < (everyParent ?? 0)
+      ? plural(rootItems.length, 'matching item', 'matching items')
+      : rootItems.length === 1
+        ? 'the only item'
+        : `all ${plural(rootItems.length, 'item', 'items')}`;
 
   return (
     <>
@@ -278,8 +285,7 @@ function NestedExportPanel({
         <FormatChoice value={format} onChange={setFormat} />
         {scope === 'all' ? (
           <Note>
-            {node.name} related to any of the{' '}
-            {plural(rootItems.length, 'filtered item', 'filtered items')} of {root.name}.
+            {node.name} related to {parentsText} in {root.name}.
           </Note>
         ) : null}
         <UnnamedColumnsNote view={view} root={root} node={node} columns={request.columns} />
@@ -448,7 +454,7 @@ function UnnamedColumnsNote({
   readonly node: CollectionNode;
   readonly columns: readonly ContentValueColumn[];
 }) {
-  const { loading, failed } = unnamedColumns(view, root, node, columns);
+  const { loading, failed, partial } = unnamedColumns(view, root, node, columns);
   return (
     <>
       {loading.length > 0 ? (
@@ -456,6 +462,9 @@ function UnnamedColumnsNote({
       ) : null}
       {failed.length > 0 ? (
         <Note>Names for {listText(failed)} couldn’t load, so the file would hold ZUIDs.</Note>
+      ) : null}
+      {partial.length > 0 ? (
+        <Note>Some {listText(partial)} names are unavailable. Those values use ZUIDs.</Note>
       ) : null}
     </>
   );

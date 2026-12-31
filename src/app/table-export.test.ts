@@ -145,10 +145,11 @@ describe('table export', () => {
       return unnamedColumns({ ...view, loadedView: partly }, root, root, columns);
     };
 
-    expect(unnamed()).toEqual({ loading: ['Author'], failed: [] });
+    expect(unnamed()).toEqual({ loading: ['Author'], failed: [], partial: [] });
     expect(unnamed({ status: 'failed', error: { kind: 'network', message: 'Offline' } })).toEqual({
       loading: [],
       failed: ['Author'],
+      partial: [],
     });
   });
 
