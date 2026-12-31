@@ -139,6 +139,7 @@ export function EndpointRequest({
   // button held it, and stays put when the user has moved on.
   const sendButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
+  const sendAgainButton = useRef<HTMLButtonElement>(null);
   const handOver = (from: RefObject<HTMLButtonElement | null>, to: typeof from) => {
     if (document.activeElement !== from.current) return;
     requestAnimationFrame(() => to.current?.focus());
@@ -241,7 +242,10 @@ export function EndpointRequest({
   const send = () => {
     if (!url || !sentUrl || blocked || sendingUrl) return;
     setPane('response');
-    handOver(sendButton, cancelButton);
+    handOver(
+      document.activeElement === sendAgainButton.current ? sendAgainButton : sendButton,
+      cancelButton,
+    );
     setSendingUrl(url);
     const request = new AbortController();
     pending.current = { controller: request, url, version };
@@ -538,6 +542,7 @@ export function EndpointRequest({
           errorText={errorText}
           sendingUrl={sendingUrl}
           onSendAgain={blocked ? undefined : send}
+          sendAgainButton={sendAgainButton}
         />
       </div>
     </div>
@@ -553,6 +558,7 @@ function ResponsePane({
   errorText,
   sendingUrl,
   onSendAgain,
+  sendAgainButton,
 }: {
   readonly result: RequestResult | undefined;
   /** Whether the result is for another address or file version than the form's current one. */
@@ -564,6 +570,7 @@ function ResponsePane({
   readonly sendingUrl: string | undefined;
   /** Undefined while the request can't be sent. */
   readonly onSendAgain: (() => void) | undefined;
+  readonly sendAgainButton: RefObject<HTMLButtonElement | null>;
 }) {
   const [presentation, setPresentation] = useState<BodyPresentation>('formatted');
   const response = result?.kind === 'response' ? result.response : undefined;
@@ -700,7 +707,13 @@ function ResponsePane({
         ) : result?.kind === 'cancelled' ? (
           <Message>
             This request was cancelled when you left the file.
-            <Button variant="outline" size="sm" disabled={!onSendAgain} onClick={onSendAgain}>
+            <Button
+              ref={sendAgainButton}
+              variant="outline"
+              size="sm"
+              disabled={!onSendAgain}
+              onClick={onSendAgain}
+            >
               Send again
             </Button>
           </Message>
