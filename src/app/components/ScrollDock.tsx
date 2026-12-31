@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { createScrollDock, dockBarHeight, ScrollDockContext, type DockBar } from '../scroll-dock';
 import { TooltipTrigger } from './ui/tooltip';
@@ -66,7 +73,8 @@ function DockedScrollbar({ bar }: { readonly bar: DockBar }) {
   const proxy = useRef<HTMLDivElement>(null);
   const { scroller, label } = bar.entry;
 
-  useEffect(() => {
+  // Stops before the bar leaves the page: a removed bar scrolls to 0, which the table must not follow.
+  useLayoutEffect(() => {
     const element = proxy.current;
     if (!element) return;
     const fromScroller = () => {
