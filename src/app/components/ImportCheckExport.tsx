@@ -54,7 +54,6 @@ export function ImportCheckExport({
         <Download size={15} /> Export
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
-        {/* Whatever the table shows now. */}
         <p className="text-muted-foreground px-2 py-1.5 text-xs">From the entire file, as CSV</p>
         {files.map(({ label, rows, csv }) => (
           <DropdownMenuItem

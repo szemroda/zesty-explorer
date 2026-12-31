@@ -59,7 +59,7 @@ function cachedFilterFields(
   return fields;
 }
 
-export interface TableFilterOptions {
+interface TableFilterOptions {
   readonly node: CollectionNode;
   /** The view's root collection, whose tree holds the items that relationship fields name. */
   readonly root: CollectionNode;
@@ -84,7 +84,7 @@ export interface TableFilterOptions {
 }
 
 /** A table's filter list, and what its results miss. */
-export interface TableFilters extends FilterListContext {
+interface TableFilters extends FilterListContext {
   /** Set while the search or filters read data that isn't there, so the results may be wrong. */
   readonly missingData: MissingData | undefined;
 }

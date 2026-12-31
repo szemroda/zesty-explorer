@@ -18,7 +18,7 @@ import { listNames } from './lib/utils';
 type Schemas = ReadonlyMap<CollectionNodeId, Pick<CollectionSchema, 'fields'>>;
 
 /** A table whose search and filters are asked about: its node, and the view's root above it. */
-export interface FilteredTable {
+interface FilteredTable {
   readonly node: CollectionNode;
   readonly root: CollectionNode;
   readonly schemas: Schemas;

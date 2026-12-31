@@ -35,7 +35,7 @@ The session token gives full access to your Zesty account, so treat it like a pa
 
 - **Related items:** use `+` beside a collection to add related ones, then expand a row to see its related items.
 - **Search:** press `/`. It finds items that hold every word you type, in their own fields or in related items. Put a phrase in double quotes, or paste a whole ZUID.
-- **Filters:** view filters choose the main table's items and can test related items too. Filters on a related table limit only that table.
+- **Filters:** view filters choose the main table's items and can test related items too. Filters on a related table limit that collection under every row, not the main table.
 - **Versions:** select an item's name to see its saved versions and compare them.
 - **Endpoints:** requests from the Code tab are anonymous `GET` requests. If the preview is locked, Zesty Explorer adds its password for you.
 - **Import check:** nothing is written to Zesty. Its validation rules aren't public, so the results are predictions.
