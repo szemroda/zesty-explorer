@@ -36,6 +36,7 @@ import { Checkbox } from './ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
+import { TooltipTrigger } from './ui/tooltip';
 
 interface ColumnsShown {
   /** Every column the table has, shown or not. */
@@ -48,6 +49,8 @@ interface ColumnsShown {
 
 interface RootTableExportProps extends ColumnsShown {
   readonly title: string;
+  /** What is still loading that a file needs; no file can be made until then. */
+  readonly waitingFor: string | undefined;
   readonly view: ExportView;
   readonly node: CollectionNode;
   /** Root items that match the view's search and filters, in table order. */
@@ -59,9 +62,9 @@ interface RootTableExportProps extends ColumnsShown {
 }
 
 /** Exports the root table: one row per item, with child collections summed up in columns. */
-export function RootTableExport(props: RootTableExportProps) {
+export function RootTableExport({ waitingFor, ...props }: RootTableExportProps) {
   return (
-    <ExportPopover label={`Export ${props.title}`}>
+    <ExportPopover label={`Export ${props.title}`} waitingFor={waitingFor}>
       {(close) => <RootExportPanel {...props} onExported={close} />}
     </ExportPopover>
   );
@@ -96,16 +99,38 @@ export function NestedTableExport(props: NestedTableExportProps) {
 
 function ExportPopover({
   label,
+  waitingFor,
   children,
 }: {
   readonly label: string;
+  readonly waitingFor?: string | undefined;
   /** The panel, given what closes it. */
   readonly children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const reason = waitingFor && `Export waits for the ${waitingFor} to load.`;
+  if (open && reason) setOpen(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="outline" size="sm" aria-label={label} />}>
+      <PopoverTrigger
+        render={
+          <TooltipTrigger
+            text={reason}
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                // Hovering it still says why it is disabled.
+                className="data-disabled:pointer-events-auto data-disabled:cursor-not-allowed"
+                aria-label={label}
+                aria-description={reason}
+                disabled={Boolean(reason)}
+                focusableWhenDisabled
+              />
+            }
+          />
+        }
+      >
         <Download size={14} aria-hidden="true" /> Export
       </PopoverTrigger>
       <PopoverContent
@@ -143,7 +168,7 @@ function RootExportPanel({
   columnVisibility,
   pinnedColumns,
   onExported,
-}: RootTableExportProps & PanelProps) {
+}: Omit<RootTableExportProps, 'waitingFor'> & PanelProps) {
   const [rows, setRows] = useState<'filtered' | 'all'>('filtered');
   const [columnChoice, setColumnChoice] = useState<'visible' | 'all'>('visible');
   const [format, setFormat] = useState<ExportFormat>('csv');

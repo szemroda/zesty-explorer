@@ -448,20 +448,19 @@ export function RootTable({
               columns={itemColumnDefinitions}
               label="Choose visible columns"
             />
-            {/* A file made before the names arrive could hold the wrong rows. */}
-            {resultsPending || missingData?.finding ? null : (
-              <RootTableExport
-                title={title}
-                view={{ graph, loadedView, scope: contentScope }}
-                node={treeRoot}
-                filteredItems={filteredItems}
-                filterReads={filterReads}
-                allItemIds={sortedIds}
-                columns={itemColumnDefinitions}
-                columnVisibility={columnVisibility}
-                pinnedColumns={pinnedColumns}
-              />
-            )}
+            <RootTableExport
+              title={title}
+              // A file made before the names arrive could hold the wrong rows.
+              waitingFor={waitingFor ?? (missingData?.finding ? 'related collections' : undefined)}
+              view={{ graph, loadedView, scope: contentScope }}
+              node={treeRoot}
+              filteredItems={filteredItems}
+              filterReads={filterReads}
+              allItemIds={sortedIds}
+              columns={itemColumnDefinitions}
+              columnVisibility={columnVisibility}
+              pinnedColumns={pinnedColumns}
+            />
           </div>
         </div>
         <FilterChipRow {...filterContext} heading="View filters" filterButton={filterButton} />

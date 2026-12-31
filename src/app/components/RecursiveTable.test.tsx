@@ -789,6 +789,19 @@ describe('recursive collection tables', () => {
     );
   });
 
+  it('keeps Export in its place, disabled with a reason, until a file can be right', () => {
+    const { rerender } = render(rootTable({ waitingFor: 'related collections' }));
+    const button = within(rootRegion()).getByRole('button', { name: 'Export Parents' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription('Export waits for the related collections to load.');
+    fireEvent.click(button);
+    expect(screen.queryByRole('dialog', { name: 'Export Parents' })).toBeNull();
+
+    rerender(rootTable());
+    fireEvent.click(button);
+    expect(screen.getByRole('dialog', { name: 'Export Parents' })).toBeInTheDocument();
+  });
+
   it("exports a nested table across every root item, naming each row's parent", async () => {
     render(rootTable({ viewFilters: [titleIs('Parent 1')] }));
 
