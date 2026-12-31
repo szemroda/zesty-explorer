@@ -2,7 +2,13 @@
 // Every request is a read; nothing is written to Zesty.
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
-import type { CollectionCatalogEntry, CollectionReference, ContentScope } from '../../domain';
+import type {
+  CollectionCatalogEntry,
+  CollectionReference,
+  ContentScope,
+  ExplorerError,
+  ModelZuid,
+} from '../../domain';
 import {
   checkImport,
   indexExistingPaths,
@@ -10,6 +16,7 @@ import {
   type ImportCheck,
   type ImportMapping,
   type ParsedCsv,
+  type UncheckedCollection,
 } from '../../import-check';
 import type { CollectionApi } from '../../zesty-api';
 import { explorerFailure, runExplorerQuery } from './explorer-query';
@@ -23,7 +30,13 @@ export interface CsvSource {
 export type ImportCheckState =
   | { readonly status: 'waiting' }
   | { readonly status: 'loading'; readonly step: string }
-  | { readonly status: 'failed'; readonly message: string }
+  | {
+      readonly status: 'failed';
+      /** What couldn't be read. */
+      readonly subject: string;
+      /** Why, or undefined for an error that isn't Zesty's. */
+      readonly failure: ExplorerError | undefined;
+    }
   | { readonly status: 'ready'; readonly check: ImportCheck };
 
 export interface ImportCheckQuery {
@@ -32,6 +45,8 @@ export interface ImportCheckQuery {
   readonly authenticationFailed: boolean;
   /** Reads the Zesty data again, e.g. after an import changed the collection. */
   readonly reload: () => void;
+  /** Reads only what couldn't be read. */
+  readonly retry: () => Promise<void>;
 }
 
 const queryRoot = 'import-check';
@@ -50,12 +65,15 @@ export async function refreshImportCheck(queryClient: QueryClient): Promise<void
 export function useImportCheck({
   api,
   credentials,
+  collections,
   collection,
   source,
   mapping,
 }: {
   readonly api: CollectionApi;
   readonly credentials: { readonly revision: string; readonly sessionToken: string };
+  /** The whole catalog, to name related collections. */
+  readonly collections: readonly CollectionCatalogEntry[];
   readonly collection: CollectionCatalogEntry | undefined;
   readonly source: CsvSource | undefined;
   /** The user's column mapping; the check suggests one when absent. */
@@ -125,7 +143,7 @@ export function useImportCheck({
     [schema.data],
   );
   // A related collection that can't be read completely is left out, so its ZUIDs go unchecked
-  // instead of failing the whole check; `complete` tells the check so.
+  // instead of failing the whole check; `unchecked` tells which.
   const related = useQuery({
     queryKey: [...scope, 'related', relatedModels, language],
     enabled: enabled && schema.isSuccess && Boolean(importScope),
@@ -134,6 +152,7 @@ export function useImportCheck({
     queryFn: async ({ signal }) => {
       // One collection at a time, keeping only its ZUIDs, so large collections don't add up in memory.
       const items = new Map<string, ReadonlySet<string>>();
+      const unchecked = new Map<ModelZuid, UncheckedCollection['because']>();
       for (const modelZuid of relatedModels) {
         const relatedReference: CollectionReference = { ...reference!, modelZuid, area: 'other' };
         const snapshot = await runExplorerQuery(
@@ -142,9 +161,11 @@ export function useImportCheck({
         ).catch(() => undefined);
         if (snapshot && !snapshot.partial) {
           items.set(modelZuid, new Set(snapshot.items.map((item) => item.id)));
+        } else {
+          unchecked.set(modelZuid, snapshot ? 'item-limit' : 'failed');
         }
       }
-      return { items, complete: items.size === relatedModels.length };
+      return { items, unchecked };
     },
   });
 
@@ -153,9 +174,24 @@ export function useImportCheck({
     [queryClient],
   );
 
+  async function retry() {
+    const failed = [schema, languages, existing].filter((query) => query.isError);
+    const relatedFailed = [...(related.data?.unchecked.values() ?? [])].includes('failed');
+    await Promise.all([...failed, ...(relatedFailed ? [related] : [])].map((q) => q.refetch()));
+  }
+
   const state = useMemo((): ImportCheckState => {
     if (!collection || !source) return { status: 'waiting' };
     if (schema.data && existing.data && related.data) {
+      const nameOf = (modelZuid: ModelZuid) =>
+        collections.find((entry) => entry.reference.modelZuid === modelZuid)?.label ??
+        'A related collection';
+      const unchecked: UncheckedCollection[] = [...related.data.unchecked].map(
+        ([modelZuid, because]) => ({ label: nameOf(modelZuid), target: false, because }),
+      );
+      if (existing.data.partial) {
+        unchecked.unshift({ label: collection.label, target: true, because: 'item-limit' });
+      }
       return {
         status: 'ready',
         check: checkImport({
@@ -166,15 +202,16 @@ export function useImportCheck({
           modelType: collection.type,
           existingPaths: existing.data.paths,
           relatedItems: related.data.items,
-          zestyDataComplete: !existing.data.partial && related.data.complete,
+          unchecked,
         }),
       };
     }
-    const failure = schema.error ?? languages.error ?? existing.error ?? related.error;
-    if (failure) {
+    const error = schema.error ?? existing.error ?? related.error;
+    if (error ?? languages.error) {
       return {
         status: 'failed',
-        message: explorerFailure(failure)?.message ?? 'Zesty data could not be loaded.',
+        subject: error ? collection.label : 'the instance’s languages',
+        failure: explorerFailure(error ?? languages.error),
       };
     }
     if (!schema.data) return { status: 'loading', step: 'Reading the content model' };
@@ -183,6 +220,7 @@ export function useImportCheck({
     return { status: 'loading', step: 'Reading related collections' };
   }, [
     collection,
+    collections,
     existing.data,
     existing.error,
     languages.data,
@@ -198,5 +236,5 @@ export function useImportCheck({
   const authenticationFailed = [schema.error, languages.error, existing.error].some(
     (error) => explorerFailure(error)?.kind === 'authentication',
   );
-  return { state, reload, authenticationFailed };
+  return { state, reload, retry, authenticationFailed };
 }

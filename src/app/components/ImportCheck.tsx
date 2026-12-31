@@ -1,13 +1,22 @@
 import { FileSpreadsheet, LoaderCircle, ShieldCheck, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CollectionCatalog, CollectionCatalogEntry, ModelZuid } from '../../domain';
+import type {
+  CollectionCatalog,
+  CollectionCatalogEntry,
+  ExplorerError,
+  ModelZuid,
+} from '../../domain';
 import { parseCsv, type ImportMapping } from '../../import-check';
 import type { CollectionApi } from '../../zesty-api';
 import { useImportCheck, type CsvSource, type ImportCheckState } from '../hooks/useImportCheck';
+import { describeExplorerError } from '../error-message';
 import { CollectionPicker } from './CollectionPicker';
 import { PredictionNote } from './ImportCheckSummary';
 import { ImportCheckWorkspace } from './ImportCheckWorkspace';
+import { RetryButton } from './IncompleteViewNotice';
 import { Button } from './ui/button';
+
+const noCollections: CollectionCatalog['collections'] = [];
 
 /**
  * The Import check tab: predicts how many items Zesty's Import CSV would create from a file, and
@@ -44,9 +53,10 @@ export function ImportCheck({
   useEffect(() => {
     if (changing) pickerInput.current?.focus();
   }, [changing]);
-  const { state, reload, authenticationFailed } = useImportCheck({
+  const { state, reload, retry, authenticationFailed } = useImportCheck({
     api,
     credentials,
+    collections: catalog?.collections ?? noCollections,
     collection,
     source,
     mapping,
@@ -74,6 +84,7 @@ export function ImportCheck({
         collection={collection}
         onChange={() => setChanging(true)}
         onMappingChange={setMapping}
+        onRetry={retry}
       />
     );
   }
@@ -99,7 +110,7 @@ export function ImportCheck({
           }}
         />
         <CsvFileButton source={source} onFile={(file) => void chooseFile(file)} />
-        <SetupStatus state={state} onShowResults={() => setChanging(false)} />
+        <SetupStatus state={state} onRetry={retry} onShowResults={() => setChanging(false)} />
         <div className="grid gap-1.5">
           <p className="text-muted-foreground flex items-center gap-2 text-xs">
             <ShieldCheck size={14} className="shrink-0 text-emerald-500" aria-hidden="true" />
@@ -144,13 +155,28 @@ function CsvFileButton({
   );
 }
 
+/** Failures that reading again can't fix; a rejected token is asked for by the app. */
+const lastingFailures: ReadonlySet<ExplorerError['kind'] | undefined> = new Set([
+  'authentication',
+  'blocked-host',
+  'data-limit',
+  'invalid-input',
+  'missing-resource',
+] as const);
+
 function SetupStatus({
-  state,
+  state: current,
+  onRetry,
   onShowResults,
 }: {
   readonly state: ImportCheckState;
+  readonly onRetry: () => Promise<void>;
   readonly onShowResults: () => void;
 }) {
+  // A failure stays, with its Retry and the focus on it, while it is read again.
+  const [retried, setRetried] = useState<ImportCheckState>();
+  const state = retried ?? current;
+  const status = useRef<HTMLDivElement>(null);
   if (state.status === 'loading') {
     return (
       <p className="text-muted-foreground flex items-center gap-2 text-sm" role="status">
@@ -159,10 +185,29 @@ function SetupStatus({
     );
   }
   if (state.status === 'failed') {
+    const { subject, failure } = state;
+    const reason = failure && describeExplorerError(failure, window.location.origin);
     return (
-      <p className="text-destructive text-sm" role="alert">
-        {state.message}
-      </p>
+      <div className="flex items-start gap-4 text-sm" role="alert">
+        <div className="mr-auto grid gap-1">
+          <p className="text-destructive font-medium">Couldn’t read {subject}.</p>
+          {reason ? (
+            <p className="text-muted-foreground">
+              {reason.message} {reason.recovery}
+            </p>
+          ) : null}
+        </div>
+        {lastingFailures.has(failure?.kind) ? null : (
+          <RetryButton
+            finalFocus={status}
+            onRetry={async () => {
+              setRetried(state);
+              await onRetry();
+              setRetried(undefined);
+            }}
+          />
+        )}
+      </div>
     );
   }
   if (state.status === 'ready') {

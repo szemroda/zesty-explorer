@@ -70,7 +70,7 @@ const cities = [
 function check(
   csv = cities,
   collection = schema,
-  zestyDataComplete = true,
+  unchecked: ImportCheck['unchecked'] = [],
   mapping?: ImportMapping,
 ): ImportCheck {
   return checkImport({
@@ -81,7 +81,7 @@ function check(
     modelType: 'pageset',
     existingPaths: indexExistingPaths(existingItems),
     relatedItems: new Map([[countries, new Set(['7-country-de', '7-country-fr'])]]),
-    zestyDataComplete,
+    unchecked,
   });
 }
 
@@ -186,7 +186,7 @@ describe('checkImport', () => {
     expect(check(csv).funnel).toMatchObject({ rejected: 2, created: 0 });
     let mapping = mapColumn(suggested, 'Town', '12-title');
     mapping = mapColumn(mapping, 'Score', '12-rating');
-    const result = check(csv, schema, true, { ...mapping, pathPart: 'Link' });
+    const result = check(csv, schema, [], { ...mapping, pathPart: 'Link' });
 
     expect(result.columns.map(describeColumn)).toEqual([
       'Town → title',
@@ -232,7 +232,7 @@ describe('checkImport', () => {
       'title',
       '12-body',
     );
-    const [row] = check(csv, schema, true, mapping).rows;
+    const [row] = check(csv, schema, [], mapping).rows;
 
     expect(row?.issues).toEqual([expect.objectContaining({ code: 'required-missing' })]);
     expect(row?.issues[0]).not.toHaveProperty('column');
@@ -241,7 +241,7 @@ describe('checkImport', () => {
   it('turns a column that also fills a field into the path part', () => {
     const csv = 'title\nBerlin\nberlin\n';
     const mapping = { ...suggestMapping(['title'], schema, 'pageset'), pathPart: 'title' };
-    const result = check(csv, schema, true, mapping);
+    const result = check(csv, schema, [], mapping);
 
     expect(result.columns.map(describeColumn)).toEqual(['title → title, path part']);
     expect(result.rows.map((row) => row.outcome)).toEqual(['created', 'rejected']);
@@ -408,10 +408,18 @@ describe('summarize', () => {
     ]);
   });
 
-  it('says so when not every Zesty item could be compared', () => {
-    const [file] = summarize(check(['title,path', 'Berlin,berlin'].join('\n'), schema, false));
+  it('names each collection that could not be compared, and why', () => {
+    const [file] = summarize(
+      check('title,path\nBerlin,berlin', schema, [
+        { label: 'Cities', target: true, because: 'item-limit' },
+        { label: 'Countries', target: false, because: 'failed' },
+      ]),
+    );
 
-    expect(file).toMatchObject({ id: 'file', findings: [{ id: 'incomplete', tone: 'at-risk' }] });
+    expect(file?.findings.map(({ label, fix }) => `${label}. ${fix}`)).toEqual([
+      'Cities was read only in part. Only 200,000 of its items can be read, so a URL already in use can go unnoticed.',
+      'Countries couldn’t be read. Its ZUIDs weren’t checked.',
+    ]);
   });
 });
 

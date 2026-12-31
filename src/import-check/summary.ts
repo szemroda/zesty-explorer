@@ -7,6 +7,7 @@ import {
   issueKey,
   type ImportCheck,
   type ReasonGroup,
+  type UncheckedCollection,
 } from './analysis';
 import type { FileProblem } from './csv';
 
@@ -67,6 +68,20 @@ function delimiterFindings(check: ImportCheck): Finding[] {
   ];
 }
 
+function uncheckedFinding({ label, target, because }: UncheckedCollection, index: number): Finding {
+  const base = { id: `unchecked-${index}`, tone: 'at-risk' } as const;
+  if (because === 'failed') {
+    return { ...base, label: `${label} couldn’t be read`, fix: 'Its ZUIDs weren’t checked.' };
+  }
+  const limit = collectionItemLimit.toLocaleString('en-US');
+  const effect = target ? 'a URL already in use can go unnoticed' : 'its ZUIDs weren’t checked';
+  return {
+    ...base,
+    label: `${label} was read only in part`,
+    fix: `Only ${limit} of its items can be read, so ${effect}.`,
+  };
+}
+
 function fileFindings(check: ImportCheck): Finding[] {
   const findings = delimiterFindings(check);
   if (findings.length === 0 && check.parsed.header.length > 0 && check.columns.every(isDropped)) {
@@ -77,14 +92,7 @@ function fileFindings(check: ImportCheck): Finding[] {
       tone: 'rejected',
     });
   }
-  if (!check.zestyDataComplete) {
-    findings.push({
-      id: 'incomplete',
-      label: 'Not every Zesty item was compared',
-      fix: `Some items couldn’t be read, or a collection has more than ${collectionItemLimit.toLocaleString('en-US')} items, so some URLs and related items went unchecked.`,
-      tone: 'at-risk',
-    });
-  }
+  findings.push(...check.unchecked.map(uncheckedFinding));
   if (check.unreadableTextRows.length > 0) {
     findings.push({
       id: 'encoding',

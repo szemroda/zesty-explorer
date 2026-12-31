@@ -56,6 +56,7 @@ describe('import check query', () => {
         useImportCheck({
           api,
           credentials: { revision: 'revision', sessionToken: 'session-token' },
+          collections: [],
           collection: {
             label: 'Stores',
             name: 'stores',

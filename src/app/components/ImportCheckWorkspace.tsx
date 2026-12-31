@@ -18,11 +18,12 @@ import {
   type ImportCheck as Check,
   type ImportMapping,
 } from '../../import-check';
-import { cn } from '../lib/utils';
+import { cn, listText } from '../lib/utils';
 import { ImportCheckDetails } from './ImportCheckDetails';
 import { ImportCheckExport } from './ImportCheckExport';
 import { ImportCheckGrid } from './ImportCheckGrid';
 import { GroupList, Headline } from './ImportCheckSummary';
+import { MissingDataNotice, RetryButton } from './IncompleteViewNotice';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
@@ -33,11 +34,14 @@ export function ImportCheckWorkspace({
   collection,
   onChange,
   onMappingChange,
+  onRetry,
 }: {
   readonly check: Check;
   readonly collection: CollectionCatalogEntry;
   readonly onChange: () => void;
   readonly onMappingChange: (mapping: ImportMapping) => void;
+  /** Reads the related collections that couldn't be read. */
+  readonly onRetry: () => Promise<void>;
 }) {
   const groups = useMemo(() => summarize(check), [check]);
   const lines = useMemo(() => fileLines(check), [check]);
@@ -145,6 +149,9 @@ export function ImportCheckWorkspace({
   const emptyNote = (text: string) => (
     <p className="text-muted-foreground p-8 text-center text-sm">{text}</p>
   );
+  const unread = check.unchecked
+    .filter(({ because }) => because === 'failed')
+    .map(({ label }) => label);
   const headerProblem = check.fileProblems.find(({ line }) => isHeaderLine(check.parsed, line));
   const gridEmpty =
     query.kind === 'none' && headerProblem ? (
@@ -256,6 +263,15 @@ export function ImportCheckWorkspace({
           <ImportCheckExport check={check} groups={groups} collectionLabel={collection.label} />
         </div>
       </header>
+      {unread.length > 0 ? (
+        <MissingDataNotice>
+          <p className="m-0">
+            <strong>{listText(unread)} couldn’t load.</strong>{' '}
+            {unread.length === 1 ? 'Its' : 'Their'} ZUIDs weren’t checked.
+          </p>
+          <RetryButton onRetry={onRetry} finalFocus={searchInput} />
+        </MissingDataNotice>
+      ) : null}
       <div
         className={cn(
           // The summary keeps a column at every width, so the lines stay in view at 960px.

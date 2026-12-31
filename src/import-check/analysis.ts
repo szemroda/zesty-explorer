@@ -130,8 +130,15 @@ export interface ImportCheck {
   readonly multilineRows: readonly RowCheck[];
   /** Rows with U+FFFD, which is what text saved in another encoding than UTF-8 turns into. */
   readonly unreadableTextRows: readonly RowCheck[];
-  /** False when some existing or related items couldn't be read, so some values went unchecked. */
-  readonly zestyDataComplete: boolean;
+  readonly unchecked: readonly UncheckedCollection[];
+}
+
+/** A collection that wasn't read whole, so some values went unchecked. */
+export interface UncheckedCollection {
+  readonly label: string;
+  /** It is the collection to import into, not one its relationships point to. */
+  readonly target: boolean;
+  readonly because: 'failed' | 'item-limit';
 }
 
 export interface ImportCheckInput {
@@ -144,7 +151,7 @@ export interface ImportCheckInput {
   readonly existingPaths: ReadonlyMap<string, ItemZuid>;
   /** Item ZUIDs of each related collection, by related model ZUID; incomplete ones are left out. */
   readonly relatedItems: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly zestyDataComplete: boolean;
+  readonly unchecked: readonly UncheckedCollection[];
 }
 
 const pathPartHeaders = new Set(['path', 'path_part', 'pathpart', 'path part', 'slug', 'url']);
@@ -568,7 +575,7 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
     unreadableTextRows: rows.filter((row) =>
       row.record.cells.some((cell) => cell.includes(replacementCharacter)),
     ),
-    zestyDataComplete: input.zestyDataComplete,
+    unchecked: input.unchecked,
   };
 }
 
