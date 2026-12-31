@@ -25,6 +25,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type Ref,
 } from 'react';
 import type { CodeFileZuid, ModelZuid } from '../../domain';
 import {
@@ -138,6 +139,7 @@ export function CodeSourceView({
   const codeRef = useRef<HTMLDivElement>(null);
   const offscreen = useClosestOffscreenLine(codeRef, matches);
   const usageCard = useRef<HTMLElement>(null);
+  const notRecognized = useRef<HTMLElement>(null);
   const { usage, steps } = analysis;
   const togglePin = (target: string) =>
     setPinned((current) => (current === target ? undefined : target));
@@ -262,9 +264,13 @@ export function CodeSourceView({
             <ToggleGroupItem value="formatted">Formatted</ToggleGroupItem>
             <ToggleGroupItem value="saved">As saved</ToggleGroupItem>
           </ToggleGroup>
-          <span className="text-muted-foreground ml-auto text-xs">
-            {saved.length} {saved.length === 1 ? 'line' : 'lines'} saved → {formatted.length}{' '}
-            formatted
+          <span className="text-muted-foreground ml-auto text-xs tabular-nums">
+            {lines.length} {lines.length === 1 ? 'line' : 'lines'}
+            {saved.length === formatted.length
+              ? null
+              : presentation === 'formatted'
+                ? ` · ${saved.length} as saved`
+                : ` · ${formatted.length} formatted`}
           </span>
           {/* Formatted is what shows, but Copy takes the source as saved, so it says so. */}
           <CopyButton
@@ -299,7 +305,7 @@ export function CodeSourceView({
                     matched && activeTone.row,
                   )}
                 >
-                  <span className="text-muted-foreground/60 w-12 shrink-0 pr-3 text-right select-none">
+                  <span className="text-muted-foreground w-12 shrink-0 pr-3 text-right select-none">
                     {index + 1}
                   </span>
                   <span
@@ -339,18 +345,18 @@ export function CodeSourceView({
         </div>
       </section>
 
-      <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1.25fr)] gap-4 max-xl:grid-cols-2 max-xl:grid-rows-1">
+      <div className="grid min-h-0 grid-rows-[fit-content(45%)_minmax(0,1fr)] gap-4 max-xl:grid-cols-2 max-xl:grid-rows-1">
         <aside
           ref={usageCard}
           tabIndex={-1}
-          className="border-border bg-card flex min-h-0 flex-col gap-4 overflow-auto rounded-xl border p-4 outline-none"
+          className="border-border bg-card flex min-h-0 scroll-pt-20 flex-col gap-3 overflow-auto rounded-xl border px-4 pb-4 outline-none"
           aria-label="What this code uses"
           onKeyDown={moveBetweenEntries}
         >
-          <div>
+          <div className={cardHeader}>
             <h3 className="text-sm font-semibold">What this code uses</h3>
             <p className="text-muted-foreground mt-1 text-xs">
-              Hover, click, or arrow to an entry to find it in the source; Esc clears it.
+              Select an entry to find it in the source. Esc clears it.
             </p>
             <span id={keysHint} hidden>
               Arrow keys move between entries.
@@ -489,6 +495,7 @@ export function CodeSourceView({
             <UsageSection
               icon={<CircleHelp size={14} />}
               title="Not recognized"
+              ref={notRecognized}
               count={unrecognizedCount}
             >
               <p className="text-muted-foreground px-2 text-[11px]">
@@ -508,29 +515,29 @@ export function CodeSourceView({
         </aside>
 
         <section
-          className="border-border bg-card flex min-h-0 flex-col gap-3 overflow-auto rounded-xl border p-4"
+          className="border-border bg-card flex min-h-0 scroll-pt-16 flex-col gap-2 overflow-auto rounded-xl border px-4 pb-4"
           aria-label="How it works"
           onKeyDown={moveBetweenEntries}
         >
-          <div>
+          <div className={cardHeader}>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
               <ListOrdered size={15} aria-hidden="true" /> How it works
             </h3>
-            <p className="text-muted-foreground mt-1 text-xs">
-              What the code does, in order. Click a step to jump to it.
-            </p>
+            <p className="text-muted-foreground mt-1 text-xs">What the code does, in order.</p>
           </div>
           {unrecognizedCount ? (
-            <p
-              className="border-border bg-muted/50 text-muted-foreground flex gap-2 rounded-md border px-2.5 py-2 text-xs"
-              role="status"
-            >
-              <Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <span>
-                Partly explained. {unrecognizedCount}{' '}
-                {unrecognizedCount === 1 ? 'part is' : 'parts are'} not recognized; they are marked
-                in the source and listed under Not recognized.
-              </span>
+            <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+              <Info size={14} className="shrink-0" aria-hidden="true" />
+              Partly explained.
+              <button
+                type="button"
+                className="text-foreground focus-visible:ring-ring/45 rounded-sm underline underline-offset-4 outline-none hover:no-underline focus-visible:ring-2"
+                onClick={() =>
+                  notRecognized.current?.querySelector<HTMLElement>('[data-entry]')?.focus()
+                }
+              >
+                {unrecognizedCount} {unrecognizedCount === 1 ? 'part' : 'parts'} not recognized
+              </button>
             </p>
           ) : null}
           {steps.length ? (
@@ -568,6 +575,9 @@ export function CodeSourceView({
 }
 
 type Card = 'usage' | 'steps';
+
+// A card's heading stays while its entries scroll.
+const cardHeader = 'bg-card sticky top-0 z-10 -mx-4 px-4 pt-4 pb-2';
 
 // Says where the closest highlighted line is while none is in view.
 function OffscreenLineHint({
@@ -830,15 +840,17 @@ function UsageSection({
   icon,
   title,
   count,
+  ref,
   children,
 }: {
+  readonly ref?: Ref<HTMLElement>;
   readonly icon: ReactNode;
   readonly title: string;
   readonly count: number;
   readonly children: ReactNode;
 }) {
   return (
-    <section className="grid gap-1" aria-label={title}>
+    <section ref={ref} className="grid gap-1" aria-label={title}>
       <h4 className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
         {icon}
         {title}

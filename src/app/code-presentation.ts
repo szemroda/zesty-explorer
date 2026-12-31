@@ -75,7 +75,7 @@ export function catalogTones(catalogOrder: readonly ModelZuid[]): ToneLookup {
 }
 
 export const tokenClasses: Readonly<Record<TokenKind, string>> = {
-  delimiter: 'text-zinc-500',
+  delimiter: 'text-zinc-400',
   keyword: 'font-semibold text-fuchsia-300',
   collection: 'rounded px-0.5 font-semibold',
   alias: 'font-semibold',
@@ -88,7 +88,7 @@ export const tokenClasses: Readonly<Record<TokenKind, string>> = {
   string: 'text-emerald-300/85',
   number: 'text-orange-200',
   operator: 'text-zinc-400',
-  comment: 'text-zinc-500 italic',
+  comment: 'text-zinc-400 italic',
   snippet: 'text-teal-300',
   remote: 'text-emerald-300',
   literal: 'text-emerald-200/80',
@@ -122,10 +122,9 @@ export function fileTypeLabel(file: Pick<CodeFile, 'type' | 'fileName'>): string
   return file.type;
 }
 
-/** The file's extension in capitals, or `No extension`. */
-export function fileFormatLabel(fileName: string): string {
-  const extension = /\.([a-z0-9]+)$/i.exec(fileName)?.[1];
-  return extension ? extension.toUpperCase() : 'No extension';
+/** The file's extension in capitals, if it has one. */
+export function fileFormatLabel(fileName: string): string | undefined {
+  return /\.([a-z0-9]+)$/i.exec(fileName)?.[1]?.toUpperCase();
 }
 
 /**

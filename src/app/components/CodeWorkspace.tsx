@@ -134,6 +134,7 @@ export function CodeWorkspace({
   const inOtherState = otherQuery.list?.files.find((file) => file.id === fileId);
   // Names the file even when the selected code state has no version of it.
   const named = selected ?? inOtherState;
+  const format = named && fileFormatLabel(named.fileName);
   const hosts = useWebEngineBaseUrls({
     api,
     instance,
@@ -322,7 +323,7 @@ export function CodeWorkspace({
             <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
               <FileHeading name={named.fileName} />
               <Badge variant="secondary">{fileTypeLabel(named)}</Badge>
-              <Badge variant="outline">{fileFormatLabel(named.fileName)}</Badge>
+              {format ? <Badge variant="outline">{format}</Badge> : null}
               {selected ? (
                 <span className="text-muted-foreground text-xs">
                   {codeStateLabels[state]} · version {selected.version}
@@ -451,7 +452,7 @@ export function CodeWorkspace({
           ) : inOtherState ? (
             <Empty
               title={`No ${codeStateLabels[state].toLowerCase()} version`}
-              description={`${inOtherState.fileName} has no ${codeStateLabels[state].toLowerCase()} version. Zesty Explorer does not switch code states for you.`}
+              description={`${inOtherState.fileName} has only a ${codeStateLabels[otherState].toLowerCase()} version.`}
               action={
                 <Button variant="outline" onClick={() => select({ state: otherState, fileId })}>
                   View {codeStateLabels[otherState].toLowerCase()}
@@ -661,7 +662,9 @@ function ExplainedFile({
     [analysis.annotations, document, mode],
   );
 
-  const source = (
+  const source = !file.code.trim() ? (
+    <Empty title="This file is empty" description={`Version ${file.version} has no code.`} />
+  ) : (
     <CodeSourceView
       analysis={analysis}
       code={file.code}
