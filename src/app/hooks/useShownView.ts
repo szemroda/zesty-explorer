@@ -12,6 +12,7 @@ import type { ViewPublications } from './useViewPublications';
 
 interface ShownView {
   readonly rootId: CollectionNode['id'];
+  readonly credentialRevision: string;
   readonly contentScope: ContentScope;
   readonly loadedView: LoadedView;
   readonly rootSchema: CollectionSchema;
@@ -24,23 +25,29 @@ interface ShownView {
 /**
  * The view to show: the loaded one or, while the open root's other content state or language
  * loads, the one shown before, so the user keeps their place, the related tables, and the names.
- * A large view leaves at once, because holding two can exhaust the tab's memory.
+ * A large view leaves at once, because holding two can exhaust the tab's memory, and so does one
+ * read with another session token.
  */
 export function useShownView(
   root: CollectionNode | undefined,
   loadedQuery: LoadedViewQueryResult,
   publications: ViewPublications,
+  credentialRevision: string,
 ): ShownView | undefined {
   const { contentScope, loadedView, rootSchema, rootSnapshot, status } = loadedQuery;
   const [last, setLast] = useState<ShownView>();
   const kept =
-    last?.rootId === root?.id && last && last.loadedView.snapshots.totalItems <= viewItemLimit / 2
+    last &&
+    last.rootId === root?.id &&
+    last.credentialRevision === credentialRevision &&
+    last.loadedView.snapshots.totalItems <= viewItemLimit / 2
       ? { ...last, leaving: true }
       : undefined;
   if (root && contentScope && loadedView && rootSchema && rootSnapshot) {
     if (kept && kept.contentScope !== contentScope && !loadedQuery.relatedSettled) return kept;
     const current = {
       rootId: root.id,
+      credentialRevision,
       contentScope,
       loadedView,
       rootSchema,

@@ -561,7 +561,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     },
     [catalogQuery, isRefreshing, queryClient, refreshCollections],
   );
-  const shownView = useShownView(treeRoot, loadedViewQuery, viewPublications);
+  const shownView = useShownView(treeRoot, loadedViewQuery, viewPublications, credentialRevision);
   const replacingView = shownView?.leaving ?? false;
   const rootFailure = loadStatus.kind === 'failed' ? loadStatus.failure : undefined;
   const queryErrorMessage = rootFailure

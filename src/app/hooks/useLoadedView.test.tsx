@@ -257,7 +257,15 @@ describe('loaded view query', () => {
     const related = [collectionNode('node-child', '6-child')];
     const parent = collectionNode('node-root', '6-root', related);
     const { result, rerender } = renderHook(
-      ({ contentState, shownRoot }: { contentState: ContentState; shownRoot: CollectionNode }) =>
+      ({
+        contentState,
+        shownRoot,
+        revision = 'first',
+      }: {
+        contentState: ContentState;
+        shownRoot: CollectionNode;
+        revision?: string;
+      }) =>
         useShownView(
           shownRoot,
           useLoadedView({
@@ -270,6 +278,7 @@ describe('loaded view query', () => {
             requiresCompleteView: () => false,
           }),
           publications,
+          revision,
         ),
       {
         initialProps: { contentState: 'latest', shownRoot: parent },
@@ -286,6 +295,9 @@ describe('loaded view query', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(result.current?.leaving).toBe(true);
     expect(shownStates()).toEqual(['latest', 'latest']);
+    // Not what another session token read.
+    rerender({ contentState: 'published', shownRoot: parent, revision: 'second' });
+    expect(shownStates()).not.toContain('latest');
     rerender({ contentState: 'published', shownRoot: collectionNode('node-other', '6-other') });
     expect(result.current).toBeUndefined();
     rerender({ contentState: 'published', shownRoot: parent });
