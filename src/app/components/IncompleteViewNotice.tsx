@@ -32,11 +32,16 @@ export function IncompleteViewNotice({
   loadedView,
   contentScope,
   failedPublications,
-  ...retry
+  onRetry,
+  finalFocus,
 }: IncompleteViewNoticeProps) {
+  // They don't count as failed while they load again, but the notice and its button stay.
+  const [retrying, setRetrying] = useState<ReadonlySet<ModelZuid>>(new Set());
   const nodes = flattenCollectionNodes(root);
   const { failed, partial } = nodesByLoadState(nodes, loadedView, contentScope);
-  const unknown = nodes.filter(({ reference }) => failedPublications.has(reference.modelZuid));
+  const unknown = nodes.filter(
+    ({ reference: { modelZuid } }) => failedPublications.has(modelZuid) || retrying.has(modelZuid),
+  );
   if (failed.length + partial.length + unknown.length === 0) return null;
   return (
     <MissingDataNotice>
@@ -60,7 +65,16 @@ export function IncompleteViewNotice({
           </p>
         ) : null}
       </div>
-      {failed.length + unknown.length > 0 ? <RetryButton {...retry} /> : null}
+      {failed.length + unknown.length > 0 ? (
+        <RetryButton
+          finalFocus={finalFocus}
+          onRetry={async () => {
+            setRetrying(failedPublications);
+            await onRetry();
+            setRetrying(new Set());
+          }}
+        />
+      ) : null}
     </MissingDataNotice>
   );
 }
