@@ -1,5 +1,5 @@
 import { CornerDownLeft, FileWarning } from 'lucide-react';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { FieldZuid } from '../../domain';
 import {
   describeFileProblem,
@@ -37,6 +37,7 @@ type KeptColumn = Extract<ColumnCheck, { readonly status: 'kept' }>;
 /** The file as a table: one row per record, blank line or unreadable line, marked by outcome. */
 export function ImportCheckGrid({
   check,
+  filter,
   lines,
   selectedLine,
   onSelect,
@@ -46,6 +47,8 @@ export function ImportCheckGrid({
   empty,
 }: {
   readonly check: ImportCheck;
+  /** Identifies what chose the lines; another filter starts at its first page. */
+  readonly filter: string;
   readonly lines: readonly FileLine[];
   readonly selectedLine: number | undefined;
   readonly onSelect: (line: number) => void;
@@ -74,7 +77,15 @@ export function ImportCheckGrid({
     setPage(pageOf(selectedLine) ?? page);
   }
   const headerProblem = check.fileProblems.some(({ line }) => isHeaderLine(check.parsed, line));
+  const [shownFilter, setShownFilter] = useState(filter);
+  if (shownFilter !== filter) {
+    setShownFilter(filter);
+    setPage(pageOf(selectedLine) ?? 0);
+  }
   const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [filter]);
   const pageCount = Math.max(1, Math.ceil(lines.length / linesPerPage));
   const pageIndex = Math.min(page, pageCount - 1);
   const pageLines = lines.slice(pageIndex * linesPerPage, (pageIndex + 1) * linesPerPage);

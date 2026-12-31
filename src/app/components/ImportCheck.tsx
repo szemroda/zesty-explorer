@@ -10,7 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { CollectionCatalog, CollectionCatalogEntry, ModelZuid } from '../../domain';
 import {
   fileLines,
@@ -237,13 +237,18 @@ function Workspace({
   const searchInput = useRef<HTMLInputElement>(null);
 
   const finding = groups.flatMap((group) => group.findings).find((item) => item.id === findingId);
-  const query = parseLineQuery(search);
-  const visible = lines.filter((line) => {
-    if (query.kind !== 'none') return matchesLineQuery(line, query);
-    if (finding?.lines) return takesAnyLine(line, finding.lines);
-    if (finding) return true;
-    return showAll || needsAttention(line);
-  });
+  // Typing stays quick in a file of any length; the lines follow.
+  const shownSearch = useDeferredValue(search);
+  const query = useMemo(() => parseLineQuery(shownSearch), [shownSearch]);
+  const visible = useMemo(
+    () =>
+      lines.filter((line) => {
+        if (query.kind !== 'none') return matchesLineQuery(line, query);
+        if (finding?.lines) return takesAnyLine(line, finding.lines);
+        return finding !== undefined || showAll || needsAttention(line);
+      }),
+    [finding, lines, query, showAll],
+  );
   // A filter can hide the chosen line; its details close with it.
   const selected = visible.find((line) => line.line === selectedLine);
   const openLine = selected?.line;
@@ -452,7 +457,7 @@ function Workspace({
         >
           <GridHeading
             finding={finding}
-            search={query.kind === 'none' ? undefined : search.trim()}
+            search={query.kind === 'none' ? undefined : shownSearch.trim()}
             shown={visible.length}
             showAll={showAll}
             attentionCount={attentionCount}
@@ -461,8 +466,7 @@ function Workspace({
             onClear={clearFinding}
           />
           <ImportCheckGrid
-            // Another filter starts at its first page.
-            key={`${findingId ?? ''}:${showAll}:${search}`}
+            filter={`${findingId ?? ''}:${showAll}:${shownSearch}`}
             check={check}
             lines={visible}
             selectedLine={openLine}

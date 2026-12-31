@@ -82,6 +82,16 @@ export function parseLineQuery(input: string): LineQuery {
   return { kind: 'text', text: trimmed.toLowerCase() };
 }
 
+const searchTexts = new WeakMap<RowCheck, string>();
+/** A row's cells in lower case, kept so that each letter typed into a search is quick. */
+function searchText(row: RowCheck): string {
+  const cached = searchTexts.get(row);
+  if (cached !== undefined) return cached;
+  const text = row.record.cells.join('\0').toLowerCase();
+  searchTexts.set(row, text);
+  return text;
+}
+
 export function matchesLineQuery(entry: FileLine, query: LineQuery): boolean {
   if (query.kind === 'none') return true;
   if (query.kind === 'line') {
@@ -89,5 +99,5 @@ export function matchesLineQuery(entry: FileLine, query: LineQuery): boolean {
   }
   if (entry.kind !== 'record') return false;
   if (query.kind === 'row') return entry.row.row === query.row;
-  return entry.row.record.cells.some((cell) => cell.toLowerCase().includes(query.text));
+  return searchText(entry.row).includes(query.text);
 }
