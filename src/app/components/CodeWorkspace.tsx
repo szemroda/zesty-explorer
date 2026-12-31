@@ -326,7 +326,8 @@ export function CodeWorkspace({
             </Kbd>
           </label>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+        {/* Positioned, so the names hidden for screen readers scroll with it, not the page. */}
+        <div className="relative min-h-0 flex-1 overflow-auto px-3 pb-3">
           {latest.isLoading ? (
             <div className="grid gap-2 px-2" aria-label="Loading code files">
               {Array.from({ length: 8 }, (_, index) => (

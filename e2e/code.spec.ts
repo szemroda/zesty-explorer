@@ -304,6 +304,15 @@ test('keeps a long request URL inside the address bar on a laptop', async ({ pag
   expect(bar!.height).toBeLessThan(48);
 });
 
+test('scrolls a long file list without scrolling the page', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 340 });
+  await openFile(page, '/data/articles.json');
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight,
+  );
+  expect(overflow).toBe(0);
+});
+
 test('previews and compares saved versions of an endpoint', async ({ page }) => {
   await openFile(page, '/data/articles.json');
   await page.getByRole('button', { name: 'History' }).click();
