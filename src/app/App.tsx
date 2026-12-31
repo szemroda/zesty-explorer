@@ -53,6 +53,7 @@ import {
   updateNodePresentation,
   viewTreeLimits,
   withPresentationsOf,
+  searchPhrases,
 } from '../explorer-core';
 import { ViewCodec, type ViewDecodeResult } from '../view-codec';
 import {
@@ -611,7 +612,14 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           ...node.reference,
           itemZuid: item.id,
         };
-        return { item, reference: itemReference, schema: loadedView.schemas.get(node.id) };
+        return {
+          item,
+          reference: itemReference,
+          schema: loadedView.schemas.get(node.id),
+          searchedWords: [treeRoot, node].flatMap(({ presentation }) =>
+            searchPhrases(presentation.freeText),
+          ),
+        };
       }
     }
     return undefined;
@@ -1681,6 +1689,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
         reference={selectedItemContext?.reference}
         schema={selectedItemContext?.schema}
         loadedItems={loadedItems}
+        searchedWords={selectedItemContext?.searchedWords ?? []}
         sessionToken={activeToken}
         credentialRevision={credentialRevision}
         onAuthenticationFailure={() => setPreviewAuthenticationFailureRevision(credentialRevision)}

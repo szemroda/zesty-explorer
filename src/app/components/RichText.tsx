@@ -1,6 +1,8 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { createElement, Fragment, useState, type ReactNode } from 'react';
 import { droppedElements, mediaLabels, mediaText, parseRichText } from '../rich-text';
+import { tintedTexts } from '../hooks/useTextHighlight';
+import { FoundText } from './FoundText';
 import { PopoverContent } from './ui/popover';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 
@@ -160,8 +162,15 @@ type RichTextSource = keyof typeof sourceLabels;
  */
 export function SharedRichTextPreview() {
   const [source, setSource] = useState<RichTextSource>('formatted');
+  // The searched words the table tints in the previewed cell.
+  const [words, setWords] = useState<readonly string[]>([]);
   return (
-    <PopoverPrimitive.Root handle={richTextPreview}>
+    <PopoverPrimitive.Root
+      handle={richTextPreview}
+      onOpenChange={(open, { trigger }) => {
+        if (open && trigger) setWords(tintedTexts(trigger));
+      }}
+    >
       {({ payload }) => {
         const body = payload === undefined ? undefined : parseRichText(payload);
         return payload === undefined || !body ? null : (
@@ -185,14 +194,16 @@ export function SharedRichTextPreview() {
                 <ToggleGroupItem value="html">{sourceLabels.html}</ToggleGroupItem>
               </ToggleGroup>
             </div>
-            <div className={`min-h-0 overflow-auto px-3 py-2.5 ${richTextBlockClassName}`}>
-              {source === 'html' ? (
-                <pre className="m-0 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground/90">
-                  {payload}
-                </pre>
-              ) : (
-                <RichText body={body} layout="block" />
-              )}
+            <div className="min-h-0 overflow-auto px-3 py-2.5">
+              <FoundText words={words} className={richTextBlockClassName}>
+                {source === 'html' ? (
+                  <pre className="m-0 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground/90">
+                    {payload}
+                  </pre>
+                ) : (
+                  <RichText body={body} layout="block" />
+                )}
+              </FoundText>
             </div>
           </PopoverContent>
         );

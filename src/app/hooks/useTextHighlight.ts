@@ -31,6 +31,15 @@ export function matchingRanges(element: Element, pattern: RegExp): readonly Rang
   });
 }
 
+/** The texts tinted in an element, so a preview of it can tint them too. */
+export function tintedTexts(element: Element): readonly string[] {
+  if (typeof Highlight === 'undefined') return [];
+  const ranges = [...(CSS.highlights.get(highlightName) ?? [])].filter(
+    (range): range is Range => range instanceof Range && element.contains(range.startContainer),
+  );
+  return [...new Set(ranges.map((range) => range.toString().toLowerCase()))];
+}
+
 /**
  * Tints what `pattern` finds in the elements of `container` that match `selector`, and keeps up as
  * they change. The browser paints it, so the marked text keeps its elements and its name.

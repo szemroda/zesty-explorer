@@ -58,6 +58,7 @@ function renderDetails(api: Partial<ItemVersionApi>, onAuthenticationFailure = v
         credentialRevision="test-credentials"
         item={currentItem}
         schema={schema}
+        searchedWords={[]}
         loadedItems={() =>
           new Map([['7-ada', { ...currentItem, id: '7-ada', fields: { name: 'Ada' } }]])
         }

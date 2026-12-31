@@ -18,11 +18,13 @@ import {
 } from '../item-version-comparison';
 import {
   authorLabel,
+  contentItemVersionNumber,
   formattedDate,
   savedDescription,
   searchVersionOptions,
 } from '../item-version-preview';
 import { CopyButton } from './CopyButton';
+import { FoundText } from './FoundText';
 import { CopyFieldValue, FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
@@ -55,10 +57,14 @@ interface ItemDetailsProps {
   readonly schema: CollectionSchema | undefined;
   /** Every item the view holds, to name related ones. */
   readonly loadedItems: () => ReadonlyMap<string, ContentItem>;
+  /** The words the table is searched for, tinted in the version it shows. */
+  readonly searchedWords: readonly string[];
   readonly onClose: () => void;
   readonly onAuthenticationFailure: () => void;
   readonly finalFocus: ComponentProps<typeof DialogContent>['finalFocus'];
 }
+
+const noWords: readonly string[] = [];
 
 function formatted(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -145,6 +151,7 @@ function ItemDetailsPanel({
   item,
   schema,
   loadedItems,
+  searchedWords,
   onClose,
   onAuthenticationFailure,
   finalFocus,
@@ -177,6 +184,7 @@ function ItemDetailsPanel({
     [preview.history.isLoading, preview.options, search],
   );
   const selected = preview.selectedOption;
+  const shownInTable = !selected || selected.number === contentItemVersionNumber(item);
   const historyLoaded = preview.history.isLoaded;
   const pair =
     mode === 'compare' && historyLoaded
@@ -393,7 +401,7 @@ function ItemDetailsPanel({
                 </TabsContent>
                 <TabsContent value="fields">
                   {mode === 'view' ? (
-                    <>
+                    <FoundText words={shownInTable ? searchedWords : noWords} selector="dd">
                       <h3 className="mt-3 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
                         Content fields
                       </h3>
@@ -402,7 +410,7 @@ function ItemDetailsPanel({
                         Technical metadata
                       </h3>
                       <ValuesList values={preview.selectedItem.metadata} />
-                    </>
+                    </FoundText>
                   ) : pair && comparison ? (
                     <FieldsComparison
                       key={`${pair.before.number}-${pair.after.number}`}

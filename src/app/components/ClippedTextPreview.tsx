@@ -1,6 +1,8 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { useEffect, useRef, useState } from 'react';
+import { tintedTexts } from '../hooks/useTextHighlight';
 import { cn } from '../lib/utils';
+import { FoundText } from './FoundText';
 import { PopoverContent } from './ui/popover';
 
 const openDelay = 400;
@@ -11,12 +13,14 @@ interface Preview {
   /** The `data-cell-text` element whose text is cut off. */
   readonly cell: HTMLElement;
   readonly text: string;
+  /** The searched words the table tints in the cell. */
+  readonly words: readonly string[];
   /** Hovering opened it, so leaving closes it; a clicked one stays until dismissed. */
   readonly hovered: boolean;
 }
 
 function previewOf(cell: HTMLElement, hovered: boolean): Preview {
-  return { cell, text: cell.textContent, hovered };
+  return { cell, text: cell.textContent, words: tintedTexts(cell), hovered };
 }
 
 /** Marks a cut off text, which styles it as something to open, and returns it. */
@@ -86,7 +90,7 @@ export function ClippedTextPreview() {
   }, []);
 
   if (!preview) return null;
-  const { cell, text, hovered } = preview;
+  const { cell, text, words, hovered } = preview;
   return (
     <PopoverPrimitive.Root
       open
@@ -111,7 +115,7 @@ export function ClippedTextPreview() {
           'json' in cell.dataset ? 'font-mono text-xs' : 'text-sm',
         )}
       >
-        {text}
+        <FoundText words={words}>{text}</FoundText>
       </PopoverContent>
     </PopoverPrimitive.Root>
   );
