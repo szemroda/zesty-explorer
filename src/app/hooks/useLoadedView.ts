@@ -59,6 +59,8 @@ export interface LoadedViewQueryResult {
   readonly loadedView: LoadedView | undefined;
   readonly rootSchema: CollectionSchema | undefined;
   readonly rootSnapshot: CollectionSnapshot | undefined;
+  /** Whether every related collection of the loaded root has loaded or failed. */
+  readonly relatedSettled: boolean;
   readonly status: LoadedViewQueryStatus;
   readonly authenticationFailed: boolean;
   /** Downloads the view's collections again; earlier views reload when they are next opened. */
@@ -381,6 +383,7 @@ export function useLoadedView({
     loadedView,
     rootSchema: rootQuery.data?.schema,
     rootSnapshot: rootQuery.data?.snapshot,
+    relatedSettled: !viewQuery.isPending && !viewQuery.isPlaceholderData,
     status: queryStatus(
       enabled,
       Boolean(rootQuery.data),

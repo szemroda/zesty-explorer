@@ -553,8 +553,8 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     },
     [catalogQuery, isRefreshing, queryClient, refreshCollections],
   );
-  const shownView = useShownView(treeRoot, loadedViewQuery);
-  const replacingView = loadStatus.kind === 'loading-root' && shownView !== undefined;
+  const shownView = useShownView(treeRoot, loadedViewQuery, viewPublications);
+  const replacingView = shownView?.leaving ?? false;
   const rootFailure = loadStatus.kind === 'failed' ? loadStatus.failure : undefined;
   const queryErrorMessage = rootFailure
     ? describeExplorerError(rootFailure, window.location.origin)
@@ -1225,9 +1225,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           <img src="/favicon.svg" alt="" className="size-9" />
           <div className="shrink-0 max-xl:sr-only">
             <h1 className="text-sm font-semibold">Zesty Explorer</h1>
-            <span className="text-muted-foreground text-xs">
-              Read-only content browser
-            </span>
+            <span className="text-muted-foreground text-xs">Read-only content browser</span>
           </div>
           {showTabs && instance ? (
             <InstanceSwitcherButton
@@ -1492,10 +1490,10 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
             </Card>
           ) : null}
 
-          {screen === 'view' && loadStatus.kind === 'loading-root' && replacingView ? (
+          {screen === 'view' && replacingView ? (
             <ReplacingItemsStatus
               label={`Loading ${contentState} ${contentScope?.language ?? ''} items…`}
-              progress={loadStatus.progress}
+              progress={loadStatus.kind === 'loading-root' ? loadStatus.progress : undefined}
             />
           ) : null}
           {screen === 'view' && loadStatus.kind === 'loading-root' && !replacingView ? (
@@ -1530,7 +1528,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               className="transition-opacity delay-150 duration-150 inert:opacity-60"
               inert={replacingView}
             >
-              {viewPublications.kind === 'published-content' ? (
+              {shownView.publications.kind === 'published-content' ? (
                 <p
                   className="mb-4 rounded-md border border-warning-border bg-warning px-3 py-2 text-sm text-warning-foreground"
                   role="status"
@@ -1556,15 +1554,17 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   loadedView={shownView.loadedView}
                   contentScope={shownView.contentScope}
                   waitingFor={
-                    loadStatus.kind === 'loading-related-data'
+                    loadStatus.kind === 'loading-related-data' && !replacingView
                       ? 'related collections'
-                      : viewPublications.kind === 'loading'
+                      : shownView.publications.kind === 'loading'
                         ? 'publication status'
                         : undefined
                   }
                   findingRelated={relatedBuild.pending}
                   publications={
-                    viewPublications.kind === 'ready' ? viewPublications.publications : undefined
+                    shownView.publications.kind === 'ready'
+                      ? shownView.publications.publications
+                      : undefined
                   }
                   viewFilters={viewFilters}
                   onViewFiltersChange={setViewFilters}
