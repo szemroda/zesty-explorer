@@ -139,7 +139,9 @@ describe('field paths and filter operators', () => {
     [0, 'publishedAt', 'less-than', '2026-03-01', true],
     [0, 'enabled', 'true', undefined, true],
     [1, 'enabled', 'false', undefined, true],
-    [2, 'count', 'not-equal', 10, false],
+    [2, 'count', 'not-equal', 10, true],
+    [1, 'missing', 'not-equal', 'news', true],
+    [0, 'nested', 'not-equal', 'news', false],
     [1, 'missing', 'is-empty', undefined, true],
     [0, 'category', 'one-of', ['news', 'guide'], true],
   ])('item %i: %s %s %j is %s, without coercion', (index, field, operator, value, expected) => {

@@ -215,7 +215,9 @@ export function matchesFilter(
   const resolved = resolveFieldPath(item, filter.fieldPath);
   if (filter.operator === 'is-empty') return isEmpty(resolved);
   if (filter.operator === 'is-not-empty') return !isEmpty(resolved);
-  // Missing and structured values match neither "is" nor "is not"; "is empty" finds them.
+  // No value is not the operand either.
+  if (filter.operator === 'not-equal' && isEmpty(resolved)) return true;
+  // Empty values match no other condition, and structured ones match none.
   if (resolved.kind !== 'scalar') return false;
 
   if (relatedTexts) return matchesRelatedTexts(relatedTexts, filter);

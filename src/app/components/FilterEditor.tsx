@@ -512,6 +512,11 @@ function FilterEditor({
               : 'This view doesn’t include the collection that names these items, so this matches ZUIDs only. Add that collection to the tree to match names.'}
         </p>
       ) : null}
+      {condition?.id === 'not-equal' ? (
+        <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
+          Includes items with no value.
+        </p>
+      ) : null}
       {condition?.id === 'one-of-or-below' ? (
         <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
           Also keeps {subject} with a matching related item at any level below.
