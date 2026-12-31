@@ -1,7 +1,16 @@
 // The Code tab: every `/web/views` file of the instance and the selected file's explained source.
 import { ArrowLeft, ExternalLink, FileCode2, FileQuestion, History, Search } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type {
   CodeFile,
   CodeFileZuid,
@@ -40,11 +49,13 @@ import {
   type CodeCredentials,
   type WebEngineBaseUrlsResult,
 } from '../hooks/useCodeFiles';
+import { useCutFileName } from '../hooks/useCutFileName';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
 import { CodeFileHistory } from './CodeFileHistory';
 import { CodeSourceView, type CallSite, type SourcePresentation } from './CodeSourceView';
 import { EndpointRequest } from './EndpointRequest';
+import { FileName } from './FileName';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
@@ -278,6 +289,7 @@ export function CodeWorkspace({
             ref={fileList}
             files={listedFiles}
             openId={fileId}
+            filtered={listedFiles.length < files.length}
             onOpen={openFromList}
             onLeaveTop={() => fileFilterInput.current?.focus()}
           />
@@ -306,21 +318,18 @@ export function CodeWorkspace({
           </div>
         ) : null}
         {named ? (
-          <div className="flex min-h-7 flex-wrap items-center gap-3">
-            <h2 className="min-w-0 truncate font-mono text-base font-semibold">{named.fileName}</h2>
-            <Badge variant="secondary">{fileTypeLabel(named)}</Badge>
-            <Badge variant="outline">{fileFormatLabel(named.fileName)}</Badge>
-            {selected ? (
-              <span className="text-muted-foreground text-xs">
-                {codeStateLabels[state]} · version {selected.version}
-              </span>
-            ) : null}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={() => setHistoryOpen(true)}
-            >
+          <div className="flex items-start gap-3">
+            <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <FileHeading name={named.fileName} />
+              <Badge variant="secondary">{fileTypeLabel(named)}</Badge>
+              <Badge variant="outline">{fileFormatLabel(named.fileName)}</Badge>
+              {selected ? (
+                <span className="text-muted-foreground text-xs">
+                  {codeStateLabels[state]} · version {selected.version}
+                </span>
+              ) : null}
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}>
               <History size={14} aria-hidden="true" />
               History
             </Button>
@@ -490,10 +499,13 @@ function CodeFileList({
   ref,
   files,
   openId,
+  filtered,
   onOpen,
   onLeaveTop,
 }: {
-  readonly ref: Ref<HTMLUListElement>;
+  readonly ref: RefObject<HTMLUListElement | null>;
+  /** Whether a filter leaves out files, which keeps the list at its first matches. */
+  readonly filtered: boolean;
   /** ArrowUp on the first file, e.g. back to the filter above. */
   readonly onLeaveTop: () => void;
   readonly files: readonly Pick<CodeFile, 'id' | 'type' | 'fileName'>[];
@@ -507,6 +519,12 @@ function CodeFileList({
   }>();
   const focusedId = focus && focus.openId === openId ? focus.id : undefined;
   const keysHint = useId();
+  // A file opened from a snippet or a link, or listed again after a filter, may be far down.
+  const showsFiles = files.length > 0;
+  useEffect(() => {
+    if (filtered || !showsFiles) return;
+    ref.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }, [ref, openId, filtered, showsFiles]);
   const listed = (id: CodeFileZuid | undefined) =>
     id !== undefined && files.some((file) => file.id === id);
   const tabStop = listed(focusedId) ? focusedId : listed(openId) ? openId : files[0]?.id;
@@ -517,7 +535,7 @@ function CodeFileList({
       </span>
       <ul
         ref={ref}
-        className="grid gap-0.5"
+        className="grid grid-cols-1 gap-0.5"
         onKeyDown={(event) => {
           const move = listKeys[event.key];
           if (!move) return;
@@ -531,25 +549,65 @@ function CodeFileList({
       >
         {files.map((file) => (
           <li key={file.id}>
-            <button
-              type="button"
+            <FileButton
+              file={file}
+              open={file.id === openId}
               tabIndex={file.id === tabStop ? 0 : -1}
               onFocus={() => setFocus({ id: file.id, openId })}
               aria-describedby={keysHint}
               onClick={() => onOpen(file.id)}
-              aria-current={file.id === openId ? 'true' : undefined}
-              className={cn(
-                'hover:bg-surface-menu-hover focus-visible:ring-ring/45 grid w-full rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2',
-                file.id === openId && 'bg-surface-menu-hover ring-primary/40 ring-1 ring-inset',
-              )}
-            >
-              <span className="truncate font-mono text-xs">{file.fileName}</span>
-              <span className="text-muted-foreground text-[11px]">{fileTypeLabel(file)}</span>
-            </button>
+            />
           </li>
         ))}
       </ul>
     </>
+  );
+}
+
+function FileButton({
+  file,
+  open,
+  onFocus,
+  ...props
+}: Omit<ComponentProps<'button'>, 'ref'> & {
+  readonly file: Pick<CodeFile, 'type' | 'fileName'>;
+  readonly open: boolean;
+}) {
+  const { cut, measure } = useCutFileName();
+  return (
+    <TooltipTrigger
+      text={cut ? file.fileName : undefined}
+      render={<button type="button" {...props} />}
+      onPointerEnter={measure}
+      onFocus={(event) => {
+        measure(event);
+        onFocus?.(event);
+      }}
+      aria-current={open ? 'true' : undefined}
+      className={cn(
+        'hover:bg-surface-menu-hover focus-visible:ring-ring/45 grid w-full grid-cols-1 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2',
+        open && 'bg-surface-menu-hover ring-primary/40 ring-1 ring-inset',
+      )}
+    >
+      <span className="font-mono text-xs">
+        <FileName name={file.fileName} />
+      </span>
+      <span className="text-muted-foreground text-[11px]">{fileTypeLabel(file)}</span>
+    </TooltipTrigger>
+  );
+}
+
+function FileHeading({ name }: { readonly name: string }) {
+  const { cut, measure } = useCutFileName();
+  return (
+    <TooltipTrigger
+      text={cut ? name : undefined}
+      render={<h2 />}
+      onPointerEnter={measure}
+      className="max-w-full min-w-0 font-mono text-base font-semibold"
+    >
+      <FileName name={name} />
+    </TooltipTrigger>
   );
 }
 
