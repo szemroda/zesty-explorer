@@ -397,7 +397,7 @@ export function CodeWorkspace({
         ) : null}
         {named ? (
           <div className="flex items-start gap-3">
-            <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="@container flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
               <FileHeading name={named.fileName} />
               <Badge variant="secondary">{fileTypeLabel(named)}</Badge>
               {format ? <Badge variant="outline">{format}</Badge> : null}
@@ -725,7 +725,7 @@ function FileButton({
       }}
       aria-current={open ? 'true' : undefined}
       className={cn(
-        'hover:bg-surface-menu-hover focus-visible:ring-ring/45 grid w-full grid-cols-1 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2',
+        'hover:bg-surface-menu-hover focus-visible:ring-ring/45 @container grid w-full grid-cols-1 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2',
         open && 'bg-surface-menu-hover ring-primary/40 ring-1 ring-inset',
       )}
     >
