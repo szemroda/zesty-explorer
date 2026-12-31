@@ -1,5 +1,6 @@
 import {
   hashKey,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -17,7 +18,7 @@ import {
   type RefObject,
 } from 'react';
 import type {
-  CollectionReference,
+  CollectionNode,
   ContentItem,
   ContentItemReference,
   ContentItemVersion,
@@ -35,7 +36,7 @@ import {
 import { useNearViewport } from '../hooks/useNearViewport';
 import { contentItemVersionNumber } from '../item-version-preview';
 import { publicationStatus, type PublicationStatus } from '../publication-status';
-import { cn } from '../lib/utils';
+import { cn, listNames } from '../lib/utils';
 import { MissingDataNotice, RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -265,11 +266,8 @@ function ConnectedPublicationStatusCell({
     // Pills wrap rather than draw over the next column if the column is made narrow.
     <span ref={cell} className="flex min-w-0 flex-wrap items-center gap-1">
       {shownFailure(publications) ? (
-        // The table says so once, with Retry, in <PublicationStatusNotice />.
-        <span className="text-muted-foreground">
-          <span aria-hidden="true">—</span>
-          <span className="sr-only">Publication status unavailable</span>
-        </span>
+        // <PublicationStatusNotice /> says why once for every table, with Retry.
+        <span className="text-muted-foreground">Unavailable</span>
       ) : savedVersions.failure ? (
         <>
           <span className="text-muted-foreground">Unavailable</span>
@@ -368,14 +366,13 @@ export function PublicationStatusCell(props: PublicationStatusCellProps) {
 }
 
 interface PublicationStatusNoticeProps {
-  /** The collection's display name. */
-  readonly name: string;
-  readonly reference: CollectionReference;
+  /** The collections whose Status columns show. */
+  readonly nodes: readonly CollectionNode[];
   /** Takes the focus Retry held once the notice goes. */
   readonly finalFocus: RefObject<HTMLElement | null>;
 }
 
-/** Says once that a table's Status column couldn't load, as one request reads all of it. */
+/** Says once which Status columns couldn't load, as one request reads all of a collection's. */
 export function PublicationStatusNotice(props: PublicationStatusNoticeProps) {
   const source = useContext(StatusSourceContext);
   if (!source) return null;
@@ -384,23 +381,36 @@ export function PublicationStatusNotice(props: PublicationStatusNoticeProps) {
 
 function ConnectedPublicationStatusNotice({
   source,
-  name,
-  reference,
+  nodes,
   finalFocus,
 }: PublicationStatusNoticeProps & { readonly source: PublicationStatusSource }) {
-  // The cells load it; this only watches.
-  const publications = useQuery({ ...modelPublicationsQuery(source, reference), enabled: false });
-  const [retrying, setRetrying] = useState(false);
-  if (!retrying && !shownFailure(publications)) return null;
+  const collections = [
+    ...new Map(nodes.map((node) => [node.reference.modelZuid, node] as const)).values(),
+  ];
+  // The cells load them; this only watches.
+  const publications = useQueries({
+    queries: collections.map(({ reference }) => ({
+      ...modelPublicationsQuery(source, reference),
+      enabled: false,
+    })),
+  });
+  const [retrying, setRetrying] = useState<readonly CollectionNode[]>([]);
+  const failed = collections.filter((node, index) => {
+    const query = publications[index];
+    return retrying.includes(node) || (query !== undefined && shownFailure(query));
+  });
+  if (failed.length === 0) return null;
   return (
     <MissingDataNotice>
-      <p className="m-0">Couldn’t load publication status for {name}.</p>
+      <p className="m-0">Publication status couldn’t load for {listNames(failed)}.</p>
       <RetryButton
         finalFocus={finalFocus}
         onRetry={async () => {
-          setRetrying(true);
-          await publications.refetch();
-          setRetrying(false);
+          setRetrying(failed);
+          await Promise.all(
+            publications.filter(shownFailure).map((publication) => publication.refetch()),
+          );
+          setRetrying([]);
         }}
       />
     </MissingDataNotice>

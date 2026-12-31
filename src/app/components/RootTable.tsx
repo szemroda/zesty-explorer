@@ -41,11 +41,11 @@ import {
   initialColumnVisibility,
   cellText,
   sortForColumn,
-  statusColumnId,
   visibleColumnIds,
 } from '../content-item-presentation';
 import {
   buildLoadedViewGraph,
+  flattenCollectionNodes,
   loadedItemsById,
   namedSortValue,
   type LoadedView,
@@ -467,11 +467,14 @@ export function RootTable({
           onRetry={onRetry}
           finalFocus={filterButton}
         />
-        {/* The notice above already names a status that filters read. */}
-        {columnVisibility[statusColumnId] !== false &&
-        !graph.failedPublications.has(reference.modelZuid) ? (
-          <PublicationStatusNotice name={title} reference={reference} finalFocus={filterButton} />
-        ) : null}
+        <PublicationStatusNotice
+          // The notice above already names a status that filters read.
+          nodes={flattenCollectionNodes(treeRoot).filter(
+            ({ presentation, reference: { modelZuid } }) =>
+              !presentation.statusColumnHidden && !graph.failedPublications.has(modelZuid),
+          )}
+          finalFocus={filterButton}
+        />
         {snapshot.items.length === 0 ? (
           <p className="m-0 p-7 text-center text-sm text-muted-foreground">
             {contentScope.state === 'published'

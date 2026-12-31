@@ -16,6 +16,7 @@ import {
   PublicationStatusNotice,
   PublicationStatusProvider,
 } from './PublicationStatusCell';
+import { createRootNode } from '../view-state';
 
 type StatusApi = PublicationStatusSource['api'];
 
@@ -65,8 +66,7 @@ function renderRows(
         contentState={state}
       >
         <PublicationStatusNotice
-          name="Stories"
-          reference={itemReference(item.id)}
+          nodes={[createRootNode(itemReference(item.id), 'Stories')]}
           finalFocus={{ current: null }}
         />
         {shown.map((shownRow, index) => (
@@ -180,13 +180,13 @@ describe('publication status cell', () => {
     renderRows(statusApi({ loadModelPublishings }), 'latest', [row('7-row-1'), row('7-row-2')]);
 
     expect(
-      await screen.findByText('Couldn’t load publication status for Stories.'),
+      await screen.findByText('Publication status couldn’t load for Stories.'),
     ).toBeInTheDocument();
-    expect(screen.getAllByText('Publication status unavailable')).toHaveLength(2);
+    expect(screen.getAllByText('Unavailable')).toHaveLength(2);
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findAllByRole('img', { name: 'Latest saved version v8' })).toHaveLength(2);
-    expect(screen.queryByText(/Couldn’t load/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn’t load/)).not.toBeInTheDocument();
   });
 
   it('shows a publish made in Zesty after Refresh', async () => {
