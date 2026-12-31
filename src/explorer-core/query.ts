@@ -452,7 +452,20 @@ function scalarText(value: unknown): readonly string[] {
   return [];
 }
 
-const searchableTextByItem = new WeakMap<ContentItem, readonly string[]>();
+type FieldTexts = readonly (readonly [fieldName: string, texts: readonly string[]])[];
+
+const searchableTextByItem = new WeakMap<ContentItem, FieldTexts>();
+
+/** Each field's stored values in the form a search reads them. */
+function storedTexts(item: ContentItem): FieldTexts {
+  const known = searchableTextByItem.get(item);
+  if (known) return known;
+  const texts = Object.entries(item.fields).map(
+    ([name, value]) => [name, scalarText(value)] as const,
+  );
+  searchableTextByItem.set(item, texts);
+  return texts;
+}
 
 // The names an item's relationship fields show. They depend on the items the graph's view holds.
 const searchableNames = new WeakMap<RelatedTexts, WeakMap<ContentItem, readonly string[]>>();
@@ -495,13 +508,59 @@ function itemContains(
   search: string,
 ): boolean {
   if (item.id.toLowerCase() === search) return true;
-  let values = searchableTextByItem.get(item);
-  if (!values) {
-    values = Object.values(item.fields).flatMap(scalarText);
-    searchableTextByItem.set(item, values);
-  }
   const matches = (text: string) => text.includes(search);
-  return values.some(matches) || namesIn(graph, nodeId, item).some(matches);
+  return (
+    storedTexts(item).some(([, texts]) => texts.some(matches)) ||
+    namesIn(graph, nodeId, item).some(matches)
+  );
+}
+
+/** Where a search phrase is: an item, and the names of its fields that hold the phrase. */
+export interface SearchHit {
+  /** The nodes that lead to the item, below the one searched; empty for the searched item itself. */
+  readonly nodePath: readonly CollectionNodeId[];
+  readonly item: ContentItem;
+  /** Empty when the phrase is the item's own ZUID. */
+  readonly fieldNames: readonly string[];
+}
+
+/**
+ * Finds where items of `nodeId` hold a phrase from `searchPhrases`: in their own fields, or else
+ * in the first related item that has it.
+ */
+export function searchHitFinder(
+  graph: ExplorerGraph,
+  nodeId: CollectionNodeId,
+  phrase: string,
+): (itemId: ItemZuid) => SearchHit | undefined {
+  const memo = emptyTreeMemo();
+  const contains: ItemTest = (item, owner) => itemContains(graph, owner, item, phrase);
+  const matches = (text: string) => normalizedText(text).includes(phrase);
+  const find = (
+    owner: CollectionNodeId,
+    itemId: ItemZuid,
+    nodePath: readonly CollectionNodeId[],
+  ): SearchHit | undefined => {
+    if (!matchesHereOrBelow(graph, owner, itemId, contains, memo)) return undefined;
+    const item = graph.snapshot(owner).itemsById.get(itemId);
+    if (!item) return undefined;
+    if (contains(item, owner)) {
+      const holding = storedTexts(item).filter(
+        ([name, texts]) =>
+          texts.some((text) => text.includes(phrase)) ||
+          graph.relatedTexts(owner, item, name)?.some(matches),
+      );
+      return { nodePath, item, fieldNames: holding.map(([name]) => name) };
+    }
+    for (const childNodeId of graph.childNodeIds(owner)) {
+      for (const childId of graph.relatedItemIds(childNodeId, itemId)) {
+        const hit = find(childNodeId, childId, [...nodePath, childNodeId]);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  };
+  return (itemId) => find(nodeId, itemId, []);
 }
 
 export function filterNodeItemIds(

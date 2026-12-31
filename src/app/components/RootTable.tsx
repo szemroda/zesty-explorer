@@ -478,6 +478,7 @@ export function RootTable({
                 label={title}
                 reference={reference}
                 canExpand={canExpand}
+                search={{ node: treeRoot, graph, loadedView, freeText }}
                 filterContext={filterContext}
                 onOpenDetails={onOpenDetails}
                 itemCount={filteredItems.length}

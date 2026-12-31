@@ -546,6 +546,7 @@ function NestedTableContent(props: NestedTableProps) {
           label={node.name}
           reference={node.reference}
           canExpand={canExpand}
+          search={{ node, graph, loadedView, freeText: sharedState.freeText }}
           filterContext={filterContext}
           onOpenDetails={onOpenDetails}
           itemCount={items.length}

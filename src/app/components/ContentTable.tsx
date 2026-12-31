@@ -28,8 +28,10 @@ import {
   isBlankValue,
 } from '../content-item-presentation';
 import { columnFilterField } from '../filter-fields';
+import { unseenSearchHits, type TableSearch } from '../search-hits';
 import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
+import { useSearchHighlight } from '../hooks/useSearchHighlight';
 import { cn, formatCount } from '../lib/utils';
 import { ColumnMenuHeader } from './ColumnMenu';
 import { FilterListEditor, type FilterListContext } from './FilterEditor';
@@ -47,6 +49,7 @@ interface ContentTableGridProps {
   readonly label: string;
   readonly reference: CollectionReference;
   readonly canExpand: boolean;
+  readonly search: TableSearch;
   /** The table's own filters, which column menus add to. */
   readonly filterContext: FilterListContext;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
@@ -100,6 +103,9 @@ function edgeStateUpdater(scroller: HTMLElement, frame: HTMLElement) {
   };
 }
 
+/** The texts of cells that a search reads. */
+const searchableCells = 'td [data-cell-text=""], td [data-rich-text]';
+
 /** Marks a cell the arrow keys stop at because it only shows text. */
 const gridCellFocus =
   'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
@@ -113,6 +119,10 @@ interface ContentTableBodyRowProps {
   readonly visibleColumnCount: number;
   /** How many leading cells stay in place, from `stickyColumnCount`. */
   readonly stickyCount: number;
+  /** Where the search found the item, when the row doesn't show it, e.g. `Authors › Bio`. */
+  readonly foundIn: string | undefined;
+  /** The column whose cells say so. */
+  readonly foundInColumnId: string | undefined;
   readonly toggleExpanded: (itemId: ContentItem['id'], collapsing: HTMLElement | null) => void;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
   readonly renderExpandedRow: (item: ContentItem) => ReactNode;
@@ -120,9 +130,12 @@ interface ContentTableBodyRowProps {
 
 /** An item's name, which opens its details like a file name opens a file. */
 function ItemNameButton({
+  foundInId,
   onOpen,
   children,
 }: {
+  /** The line below that says where a search found the item. */
+  readonly foundInId: string | undefined;
   readonly onOpen: (trigger: HTMLElement) => void;
   readonly children: ReactNode;
 }) {
@@ -131,7 +144,11 @@ function ItemNameButton({
       type="button"
       tabIndex={-1}
       aria-haspopup="dialog"
-      className="block min-h-6 max-w-full cursor-pointer rounded-sm text-left underline-offset-3 select-text hover:text-content-hover hover:underline"
+      aria-describedby={foundInId}
+      className={cn(
+        'block max-w-full cursor-pointer rounded-sm text-left underline-offset-3 select-text hover:text-content-hover hover:underline',
+        !foundInId && 'min-h-6',
+      )}
       onClick={(event) => {
         // Dragging over the name selects its text.
         if (event.detail > 0 && window.getSelection()?.isCollapsed === false) return;
@@ -151,10 +168,13 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
   expanded,
   visibleColumnCount,
   stickyCount,
+  foundIn,
+  foundInColumnId,
   toggleExpanded,
   onOpenDetails,
   renderExpandedRow,
 }: ContentTableBodyRowProps) {
+  const foundInId = useId();
   return (
     <Fragment>
       {/* Expanded, the row sticks over the table's header while its related tables scroll by, so it
@@ -192,12 +212,24 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
                   onOpenDetails={onOpenDetails}
                 />
               ) : cell.column.columnDef.meta?.lead && !isBlankValue(cell.getValue()) ? (
-                <ItemNameButton onOpen={(trigger) => onOpenDetails(row.original, trigger)}>
+                <ItemNameButton
+                  foundInId={foundIn && cell.column.id === foundInColumnId ? foundInId : undefined}
+                  onOpen={(trigger) => onOpenDetails(row.original, trigger)}
+                >
                   <table.FlexRender cell={cell} />
                 </ItemNameButton>
               ) : (
                 <table.FlexRender cell={cell} />
               )}
+              {foundIn && cell.column.id === foundInColumnId ? (
+                <span
+                  id={foundInId}
+                  data-cell-text="search-place"
+                  className="block truncate text-left text-[11px] leading-3 font-normal text-muted-foreground"
+                >
+                  Found in {foundIn}
+                </span>
+              ) : null}
             </TableCell>
           );
         })}
@@ -225,6 +257,7 @@ export function ContentTableGrid({
   label,
   reference,
   canExpand,
+  search,
   filterContext,
   onOpenDetails,
   renderExpandedRow,
@@ -294,6 +327,15 @@ export function ContentTableGrid({
   const visibleColumnCount = visibleColumns.length;
   const allHidden = visibleColumns.every((column) => column.id === actionsColumnId);
   const { rows } = table.getRowModel();
+  const shownColumns = visibleColumns.flatMap((shown) => {
+    const column = columns.find(({ id }) => id === shown.id);
+    return column ? [{ column, width: shown.getSize() }] : [];
+  });
+  const foundIn = unseenSearchHits(search, shownColumns);
+  const foundInColumn =
+    shownColumns.find(({ column }) => column.lead) ??
+    shownColumns.find(({ column }) => column.kind === 'value');
+  useSearchHighlight(scroller, searchableCells, search.freeText);
   const pinnedWidths = pinnedColumns.map((column) => column.getSize());
   const stickyCount = stickyColumnCount(pinnedWidths, scrollerWidth);
   const stickyWidth = pinnedWidths.slice(0, stickyCount).reduce((sum, width) => sum + width, 0);
@@ -420,6 +462,8 @@ export function ContentTableGrid({
                   expanded={expanded.has(row.original.id)}
                   visibleColumnCount={visibleColumnCount}
                   stickyCount={stickyCount}
+                  foundIn={foundIn(row.original)}
+                  foundInColumnId={foundInColumn?.column.id}
                   toggleExpanded={toggleExpanded}
                   onOpenDetails={onOpenDetails}
                   renderExpandedRow={renderExpandedRow}

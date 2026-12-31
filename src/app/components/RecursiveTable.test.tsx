@@ -419,6 +419,23 @@ describe('recursive collection tables', () => {
     );
   });
 
+  it('says where a search found an item when its row does not show it', () => {
+    const search = (freeText: string, visibleColumns = ['*']) =>
+      rootTable({
+        treeRoot: { ...root, presentation: { ...root.presentation, freeText, visibleColumns } },
+      });
+    const name = () => within(rootRegion()).getByRole('button', { name: 'Parent 1' });
+
+    const { rerender } = render(search('Parent 1'));
+    expect(name()).not.toHaveAccessibleDescription();
+
+    rerender(search('"Child 1"'));
+    expect(name()).toHaveAccessibleDescription('Found in Children › Title');
+
+    rerender(search('Parent value-1', ['title']));
+    expect(name()).toHaveAccessibleDescription('Found in optional');
+  });
+
   it('adds a filter on a column from its header menu', async () => {
     const onViewFiltersChange = vi.fn();
     render(rootTable({ onViewFiltersChange }));

@@ -151,6 +151,11 @@
   }
 }
 
+/* The words a table's search found, painted by useSearchHighlight. */
+::highlight(search-match) {
+  background-color: --alpha(var(--color-primary) / 25%);
+}
+
 /* Notices wait behind dialogs, panels, and menus, so they never cover their buttons. */
 body:has(
     [data-over-notices],

@@ -143,6 +143,7 @@ export function RichTextCell({
       tabIndex={-1}
       openOnHover
       delay={400}
+      data-rich-text=""
       className="block w-full overflow-hidden text-left text-xs text-ellipsis whitespace-nowrap outline-none hover:text-content-hover focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/45"
     >
       <RichText body={body} layout="inline" />
