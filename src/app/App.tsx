@@ -522,45 +522,47 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     clearModelPublicationsOutsideScope(queryClient, scope);
   }, [credentialRevision, queryClient, reference?.deployment, reference?.instanceZuid]);
 
-  const refreshAll = useCallback(
-    async function refreshAllRequests() {
-      if (isRefreshing) return;
-      setIsRefreshing(true);
-      let succeeded: boolean;
-      // Schemas shown right now reload; the rest reload when they are next shown.
-      setSchemasRefreshedAt(Date.now());
-      void queryClient.invalidateQueries({ queryKey: [relationshipSchemaQueryRoot] });
-      try {
-        const results = await Promise.all([
-          catalogQuery.refresh(),
-          refreshCollections(),
-          refreshActiveItemVersionPreviews(queryClient),
-          refreshActiveSavedVersions(queryClient),
-          refreshActiveModelPublications(queryClient),
-        ]);
-        succeeded = results.every(Boolean);
-      } catch {
-        succeeded = false;
-      } finally {
-        setIsRefreshing(false);
-      }
-      setRefreshFailed(!succeeded);
-      if (succeeded) {
-        toast.dismiss('refresh-failed');
-        return;
-      }
-      toast.error('Refresh failed', {
-        id: 'refresh-failed',
-        description: 'Some data could not be refreshed. The current view remains available.',
-        duration: actionToastDuration,
-        action: {
-          label: 'Retry refresh',
-          onClick: () => void refreshAllRequests(),
-        },
-      });
-    },
-    [catalogQuery, isRefreshing, queryClient, refreshCollections],
-  );
+  // A notice outlives the view it is about, so its button refreshes the one shown then.
+  const latestRefresh = useRef<() => Promise<void>>(undefined);
+  const refreshAll = useCallback(async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    let succeeded: boolean;
+    // Schemas shown right now reload; the rest reload when they are next shown.
+    setSchemasRefreshedAt(Date.now());
+    void queryClient.invalidateQueries({ queryKey: [relationshipSchemaQueryRoot] });
+    try {
+      const results = await Promise.all([
+        catalogQuery.refresh(),
+        refreshCollections(),
+        refreshActiveItemVersionPreviews(queryClient),
+        refreshActiveSavedVersions(queryClient),
+        refreshActiveModelPublications(queryClient),
+      ]);
+      succeeded = results.every(Boolean);
+    } catch {
+      succeeded = false;
+    } finally {
+      setIsRefreshing(false);
+    }
+    setRefreshFailed(!succeeded);
+    if (succeeded) {
+      toast.dismiss('refresh-failed');
+      return;
+    }
+    toast.error('Refresh failed', {
+      id: 'refresh-failed',
+      description: 'Some data could not be refreshed. The current view remains available.',
+      duration: actionToastDuration,
+      action: {
+        label: 'Retry refresh',
+        onClick: () => void latestRefresh.current?.(),
+      },
+    });
+  }, [catalogQuery, isRefreshing, queryClient, refreshCollections]);
+  useEffect(() => {
+    latestRefresh.current = refreshAll;
+  }, [refreshAll]);
   const shownView = useShownView(treeRoot, loadedViewQuery, viewPublications, credentialRevision);
   const replacingView = shownView?.leaving ?? false;
   const rootFailure = loadStatus.kind === 'failed' ? loadStatus.failure : undefined;
@@ -710,7 +712,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     viewHeading.current?.focus();
   });
   useEffect(() => {
-    if (missingItemId) reportMissingItem(missingItemId);
+    if (!missingItemId) return;
+    const report = window.setTimeout(() => reportMissingItem(missingItemId), 0);
+    return () => window.clearTimeout(report);
   }, [missingItemId]);
 
   const rootPickerCollections = useMemo(() => {
