@@ -3,6 +3,7 @@ import { Check, Clock3, History, LoaderCircle, Search } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import type { VersionNumberPair, VersionPair } from '../item-version-comparison';
 import { authorLabel, formattedDate, type SavedVersionOption } from '../item-version-preview';
+import { listKeys } from '../lib/list-keys';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Field, FieldDescription, FieldLabel } from './ui/field';
@@ -32,13 +33,10 @@ export function VersionBadges({ option }: { readonly option: SavedVersionOption 
   );
 }
 
-const versionKeys: Readonly<Record<string, (index: number, count: number) => number>> = {
-  ArrowDown: (index, count) => Math.min(index + 1, count - 1),
+const versionKeys: typeof listKeys = {
+  ...listKeys,
   ArrowRight: (index, count) => Math.min(index + 1, count - 1),
-  ArrowUp: (index) => Math.max(index - 1, 0),
   ArrowLeft: (index) => Math.max(index - 1, 0),
-  Home: () => 0,
-  End: (_, count) => count - 1,
 };
 
 /**

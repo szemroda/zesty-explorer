@@ -3,7 +3,6 @@ import { ExternalLink } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import type {
   CollectionCatalogEntry,
-  CollectionCatalogGroup,
   CollectionField,
   ExplorerError,
   ItemZuid,
@@ -13,6 +12,7 @@ import { usePastedUrl } from '../hooks/usePastedUrl';
 import { usePickerList } from '../hooks/usePickerList';
 import { relationshipSchemaQuery, type SchemaLoader } from '../hooks/useSchemaIndex';
 import { cn } from '../lib/utils';
+import { groupLabels, groupOrder } from '../lib/catalog-groups';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { looksLikeUrl } from '../pasted-url';
 import { bestMatch, keepSearchFocused, matchesTerms, searchTerms } from '../picker-list';
@@ -60,13 +60,6 @@ interface RootPickerProps {
   readonly onCancel?: () => void;
   readonly loadSchema: SchemaLoader;
 }
-
-const groupOrder: readonly CollectionCatalogGroup[] = ['content', 'blocks', 'other'];
-const groupLabels: Readonly<Record<CollectionCatalogGroup, string>> = {
-  content: 'Content',
-  blocks: 'Blocks',
-  other: 'Other',
-};
 
 /** Zesty Manager's names for model types, so the picker speaks the language users know. */
 const modelTypes: Readonly<Record<string, { readonly name: string; readonly hint: string }>> = {

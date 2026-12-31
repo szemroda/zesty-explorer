@@ -1,6 +1,7 @@
 import { Check, ChevronsUpDown, LoaderCircle, X } from 'lucide-react';
 import { useMemo, type Ref } from 'react';
-import type { CollectionCatalogEntry, CollectionCatalogGroup, ModelZuid } from '../../domain';
+import type { CollectionCatalogEntry, ModelZuid } from '../../domain';
+import { groupLabels, groupOrder } from '../lib/catalog-groups';
 import { Combobox } from './ui/combobox';
 import { Field, FieldDescription, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
@@ -24,14 +25,6 @@ interface CollectionPickerProps {
   readonly error?: string | undefined;
   readonly inputRef?: Ref<HTMLInputElement>;
 }
-
-const groupLabels: Readonly<Record<CollectionCatalogGroup, string>> = {
-  content: 'Content',
-  blocks: 'Blocks',
-  other: 'Other',
-};
-
-const groupOrder: readonly CollectionCatalogGroup[] = ['content', 'blocks', 'other'];
 
 export function CollectionPicker({
   label,
