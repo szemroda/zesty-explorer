@@ -3,7 +3,6 @@
 import {
   Braces,
   CircleHelp,
-  Copy,
   Database,
   ExternalLink,
   Globe,
@@ -42,9 +41,9 @@ import {
   type CollectionTone,
   type ToneLookup,
 } from '../code-presentation';
-import { copyText } from '../copy-text';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
+import { CopyButton } from './CopyButton';
 import { RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -235,16 +234,14 @@ export function CodeSourceView({
             {saved.length} {saved.length === 1 ? 'line' : 'lines'} saved → {formatted.length}{' '}
             formatted
           </span>
-          <Button
+          {/* Formatted is what shows, but Copy takes the source as saved, so it says so. */}
+          <CopyButton
             variant="ghost"
             size="sm"
-            aria-label="Copy source as saved"
-            onClick={() => void copyText(code, 'Source copied', 'As saved, not formatted.')}
-          >
-            {/* Formatted is what shows, but Copy takes the source as saved, so it says so. */}
-            <Copy size={13} aria-hidden="true" />{' '}
-            {presentation === 'formatted' ? 'Copy as saved' : 'Copy'}
-          </Button>
+            text={code}
+            name="Source"
+            label={presentation === 'formatted' ? 'Copy as saved' : 'Copy'}
+          />
         </div>
         {/* A Tab stop of its own, so the keyboard can scroll long source. */}
         <div
