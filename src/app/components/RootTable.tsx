@@ -267,10 +267,12 @@ export function RootTable({
   }, [loadedGraph, publications]);
   const allItemIds = useMemo(() => snapshot.items.map((item) => item.id), [snapshot.items]);
   // Filtering and sorting are memoized apart, so changing one doesn't repeat the other's work.
-  const matchingIds = useMemo(
-    () => new Set(filterNodeItemIds(graph, treeRoot.id, allItemIds, viewFilters, freeText)),
+  const matching = useMemo(
+    () => filterNodeItemIds(graph, treeRoot.id, allItemIds, viewFilters, freeText),
     [allItemIds, freeText, graph, treeRoot.id, viewFilters],
   );
+  // Without a search or filters it is `allItemIds` itself, so related items that load change no rows.
+  const matchingIds = useMemo(() => new Set(matching), [matching]);
   const activeSort = sorting[0];
   const sortsRelationship = itemColumnDefinitions.some(
     (column) => column.id === activeSort?.id && column.kind === 'value' && column.relationship,

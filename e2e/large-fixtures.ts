@@ -23,12 +23,8 @@ const rootItems = Array.from({ length: 10_000 }, (_, index) => ({
   },
 }));
 const childItems = [rawItem('7-performance-child', { title: 'Performance child' })];
-const models = ['6-performance-root', '6-performance-child'].map((ZUID) => ({
-  ZUID,
-  label: ZUID,
-  name: ZUID.slice(2),
-  type: 'pageset',
-}));
+const model = (ZUID: string) => ({ ZUID, label: ZUID, name: ZUID.slice(2), type: 'pageset' });
+const models = ['6-performance-root', '6-performance-child'].map(model);
 const rootFields = modelFields('root', [
   ['title', 'Title', 'text'],
   ['score', 'Score', 'number'],
@@ -59,8 +55,12 @@ const codeFiles = Array.from({ length: 500 }, (_, index) => ({
   updatedAt: '2026-02-01T00:00:00Z',
 }));
 
-/** Answers for an instance with a wide collection of 10,000 items and a long code file. */
-export async function installLargeInstance(page: Page) {
+/**
+ * Answers for an instance with a wide collection of 10,000 items and a long code file. The app reads
+ * the fields of each of the `otherModels` in the background, one request every 150 ms.
+ */
+export async function installLargeInstance(page: Page, { otherModels = 0 } = {}) {
+  const others = Array.from({ length: otherModels }, (_, index) => model(`6-other-${index}`));
   await blockExternalRequests(page);
   await page.route('https://accounts.api.zesty.io/**', async (route) => {
     await route.fulfill({ headers: cors, json: { data: [] } });
@@ -72,7 +72,7 @@ export async function installLargeInstance(page: Page) {
     }
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/content/models')) {
-      await route.fulfill({ headers: cors, json: { data: models } });
+      await route.fulfill({ headers: cors, json: { data: [...models, ...others] } });
       return;
     }
     const child = url.pathname.includes('6-performance-child');

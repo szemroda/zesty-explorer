@@ -422,6 +422,27 @@ describe('recursive collection tables', () => {
     expect(pages()).toHaveTextContent('1–40 of 40');
   });
 
+  it('keeps its cells while related collections load', () => {
+    const { rerender } = render(rootTable());
+    const texts = () => [...rootRegion().querySelectorAll('td [data-cell-text]')];
+    const before = texts();
+    expect(before.length).toBeGreaterThan(0);
+    rerender(rootTable({ loadedView: { ...loadedView } }));
+    const after = texts();
+    expect(after).toHaveLength(before.length);
+    expect(after.every((text, index) => text === before[index])).toBe(true);
+  });
+
+  it('renders a long page in steps, also when its items reload in between', async () => {
+    const { parents } = generateRelationshipGraph(100);
+    const { rerender } = render(rootTable({ snapshot: parents }));
+    const rowCount = () => rootRegion().querySelectorAll('tbody > tr[data-grid-row]').length;
+    expect(rowCount()).toBe(30);
+    rerender(rootTable({ snapshot: mapItems(parents, (item) => ({ ...item })) }));
+    expect(rowCount()).toBe(30);
+    await waitFor(() => expect(rowCount()).toBe(100));
+  });
+
   it('sorts root and nested collections from their column headers', async () => {
     const onPresentationChange = vi.fn();
     render(rootTable({ onPresentationChange }));
