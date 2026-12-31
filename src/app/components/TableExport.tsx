@@ -174,7 +174,8 @@ function RootExportPanel({
               Add related collections as columns
             </legend>
             <p className="m-0 mb-1 text-xs text-muted-foreground">
-              Still one row per item. Related items share a cell.
+              Still one row per item. Related items share a cell and follow their table’s search and
+              filters.
             </p>
             {node.children.map((child) => {
               // A collection that is loading or failed to load would sum up as nothing at all.
@@ -255,8 +256,8 @@ function NestedExportPanel({
           label="Rows"
           value={scope}
           options={[
-            { value: 'item', label: `This item ${items.length}` },
-            { value: 'all', label: 'All' },
+            { value: 'item', label: `This parent ${items.length}` },
+            { value: 'all', label: 'All parents' },
           ]}
           onChange={setScope}
         />
