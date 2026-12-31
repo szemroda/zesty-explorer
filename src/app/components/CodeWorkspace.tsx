@@ -1,7 +1,15 @@
 // The Code tab: every `/web/views` file of the instance and the selected file's explained source.
 import { ArrowLeft, ExternalLink, FileCode2, FileQuestion, History, Search } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   CodeFile,
   CodeFileZuid,
@@ -156,26 +164,37 @@ export function CodeWorkspace({
     if (authenticationFailed) onAuthenticationFailure();
   }, [authenticationFailed, onAuthenticationFailure]);
 
-  const select = (next: CodeSelection) => {
-    setReturnTo(undefined);
-    setCallerChanged(false);
-    onSelectionChange(next);
-  };
+  // The source renders again only when these change, so typing in the filter leaves it alone.
+  const select = useCallback(
+    (next: CodeSelection) => {
+      setReturnTo(undefined);
+      setCallerChanged(false);
+      onSelectionChange(next);
+    },
+    [onSelectionChange],
+  );
   // The button that asked for it goes away, so focus moves to what it opened.
-  const viewState = (next: CodeState, id: CodeFileZuid) => {
-    select({ state: next, fileId: id });
-    fileArea.current?.focus({ preventScroll: true });
-  };
+  const viewState = useCallback(
+    (next: CodeState, id: CodeFileZuid) => {
+      select({ state: next, fileId: id });
+      fileArea.current?.focus({ preventScroll: true });
+    },
+    [select],
+  );
+  const viewLatest = useCallback((id: CodeFileZuid) => viewState('latest', id), [viewState]);
   const openFromList = (id: CodeFileZuid) => {
     setCallSites([]);
     select({ state, fileId: id });
   };
-  const openSnippet = (snippetId: CodeFileZuid, callSite: CallSite) => {
-    if (!fileId || !selected) return;
-    const { fileName, version } = selected;
-    setCallSites((current) => [...current, { ...callSite, fileId, fileName, version }]);
-    select({ state, fileId: snippetId });
-  };
+  const openSnippet = useCallback(
+    (snippetId: CodeFileZuid, callSite: CallSite) => {
+      if (!selected) return;
+      const { id, fileName, version } = selected;
+      setCallSites((current) => [...current, { ...callSite, fileId: id, fileName, version }]);
+      select({ state, fileId: snippetId });
+    },
+    [select, selected, state],
+  );
   const returnToCallSite = () => {
     const callSite = callSites.at(-1);
     if (!callSite) return;
@@ -492,7 +511,7 @@ export function CodeWorkspace({
               onPresentationChange={setPresentation}
               {...(returnTo ? { returnTo } : {})}
               onOpenSnippet={openSnippet}
-              onViewLatest={(id) => viewState('latest', id)}
+              onViewLatest={viewLatest}
               onOpenCollection={onOpenCollection}
             />
           ) : stateQuery.isLoading || otherQuery.isLoading ? (
@@ -609,17 +628,20 @@ function ExplainedFile({
     modelZuids: requested,
     credentials,
   });
+  // Schemas arrive one by one, each explaining the whole file again. Deferred, the page stays
+  // responsive and those that arrive together are explained together.
+  const explainedSchemas = useDeferredValue(schemas);
   const document = useMemo(() => parseParsley(file.code), [file.code]);
   const analysis = useMemo(
     () =>
       analyzeParsley(document, {
         collections,
-        schemas,
+        schemas: explainedSchemas,
         files,
         ...(latestFiles ? { latestFiles } : {}),
         ...(file.contentModelZuid ? { boundModelZuid: file.contentModelZuid } : {}),
       }),
-    [collections, document, file.contentModelZuid, files, latestFiles, schemas],
+    [collections, document, explainedSchemas, file.contentModelZuid, files, latestFiles],
   );
   const missing = analysis.wantedModels.filter((modelZuid) => !requested.includes(modelZuid));
   if (missing.length) setRequested([...requested, ...missing]);
@@ -645,7 +667,7 @@ function ExplainedFile({
       presentation={presentation}
       onPresentationChange={onPresentationChange}
       {...(returnTo ? { returnTo } : {})}
-      fieldsLoading={isLoading || missing.length > 0}
+      fieldsLoading={isLoading || missing.length > 0 || explainedSchemas !== schemas}
       // A schema this version of the file no longer needs may have failed too.
       {...(failed && analysis.wantedModels.length > 0 ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}

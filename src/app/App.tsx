@@ -130,7 +130,7 @@ import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import { ClippedTextPreview } from './components/ClippedTextPreview';
 import { CopyButton } from './components/CopyButton';
 import { SharedRichTextPreview } from './components/RichText';
-import { SharedTooltip, TooltipProvider } from './components/ui/tooltip';
+import { SharedTooltip } from './components/ui/tooltip';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs';
 import { cn } from './lib/utils';
 
@@ -1694,12 +1694,10 @@ export function App({ api = defaultApi, tokenStore }: AppProps) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider delay={300}>
-        <Explorer api={api} tokenStore={resolvedTokenStore} />
-        <SharedTooltip />
-        <SharedRichTextPreview />
-        <ClippedTextPreview />
-      </TooltipProvider>
+      <Explorer api={api} tokenStore={resolvedTokenStore} />
+      <SharedTooltip />
+      <SharedRichTextPreview />
+      <ClippedTextPreview />
       <Toaster />
     </QueryClientProvider>
   );

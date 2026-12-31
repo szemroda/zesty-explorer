@@ -1,6 +1,6 @@
 // The entries of the "What this code uses" and "How it works" cards.
 import { CircleHelp, MessageSquareText, Puzzle, Repeat, Split, Variable } from 'lucide-react';
-import { type ReactNode, type Ref } from 'react';
+import { memo, type ReactNode, type Ref } from 'react';
 import type { CodeFileZuid } from '../../domain';
 import { type SnippetUsage, type Step } from '../../parsley';
 import { type ToneLookup } from '../code-presentation';
@@ -84,13 +84,7 @@ export function OpenSnippetButton({
   );
 }
 
-export function StepContent({
-  step,
-  toneFor,
-}: {
-  readonly step: Step;
-  readonly toneFor: ToneLookup;
-}) {
+function StepContent({ step, toneFor }: { readonly step: Step; readonly toneFor: ToneLookup }) {
   const tone = step.collection ? toneFor(step.collection) : undefined;
   const icons: Readonly<Record<Step['kind'], ReactNode>> = {
     loop: <Repeat size={12} className={cn('mt-0.5 shrink-0', tone?.text ?? 'text-orange-300')} />,
@@ -124,16 +118,18 @@ export function StepContent({
 }
 
 export interface UsageEntryState {
+  /** What the entry is about, which its handlers receive. */
+  readonly target: string;
   readonly active: boolean;
   readonly pinned: boolean;
   /** Whether this entry is its card's Tab stop. */
   readonly tabbable: boolean;
   /** The id of the text that says arrow keys move between entries. */
   readonly keysHint: string;
-  readonly onEnter: () => void;
-  readonly onLeave: () => void;
-  readonly onFocus: () => void;
-  readonly onSelect: () => void;
+  /** Undefined when the pointer or focus leaves the entry. */
+  readonly onHover: (target: string | undefined) => void;
+  readonly onFocus: (target: string) => void;
+  readonly onSelect: (target: string) => void;
 }
 
 export function UsageSection({
@@ -164,12 +160,12 @@ export function UsageSection({
 // Hovering an entry previews its lines; activating it pins them. Actions such as "Open snippet"
 // sit beside the pressable area rather than inside it.
 export function UsageEntry({
+  target,
   active,
   pinned,
   tabbable,
   keysHint,
-  onEnter,
-  onLeave,
+  onHover,
   onFocus,
   onSelect,
   actions,
@@ -177,12 +173,12 @@ export function UsageEntry({
 }: UsageEntryState & { readonly actions?: ReactNode; readonly children: ReactNode }) {
   return (
     <div
-      onMouseEnter={onEnter}
-      onMouseLeave={onLeave}
+      onMouseEnter={() => onHover(target)}
+      onMouseLeave={() => onHover(undefined)}
       className={cn(
         'hover:bg-surface-menu-hover rounded-md',
         active && 'bg-surface-menu-hover',
-        pinned && 'ring-primary/50 ring-1',
+        pinned && 'ring-primary/50 ring-1 ring-inset',
       )}
     >
       <div
@@ -192,18 +188,18 @@ export function UsageEntry({
         data-entry=""
         aria-pressed={pinned}
         onFocus={() => {
-          onEnter();
-          onFocus();
+          onHover(target);
+          onFocus(target);
         }}
-        onBlur={onLeave}
-        onClick={onSelect}
+        onBlur={() => onHover(undefined)}
+        onClick={() => onSelect(target)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            onSelect();
+            onSelect(target);
           }
         }}
-        className="focus-visible:ring-ring/40 cursor-pointer rounded-md px-2 py-1.5 text-xs outline-none focus-visible:ring-2"
+        className="focus-visible:ring-ring/40 cursor-pointer rounded-md px-2 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset"
       >
         {children}
       </div>
@@ -211,3 +207,45 @@ export function UsageEntry({
     </div>
   );
 }
+
+/** One step of "How it works". Memoized, so hovering one renders only the steps it changes. */
+export const StepEntry = memo(function StepEntry({
+  step,
+  toneFor,
+  returnTo,
+  onOpenSnippet,
+  onViewLatest,
+  ...entry
+}: UsageEntryState & {
+  readonly step: Step;
+  readonly toneFor: ToneLookup;
+  readonly returnTo: CallSite | undefined;
+  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
+  readonly onViewLatest: (fileId: CodeFileZuid) => void;
+}) {
+  return (
+    <li
+      // A long file has hundreds of steps, so the browser lays out only those in view.
+      className="[contain-intrinsic-size:auto_none_auto_2rem] [content-visibility:auto]"
+      style={{ paddingLeft: `${step.depth * 14}px` }}
+    >
+      <UsageEntry
+        {...entry}
+        actions={
+          step.snippet ? (
+            <OpenSnippetButton
+              snippet={step.snippet}
+              callSite={{ target: step.target, openedFrom: 'steps' }}
+              returnTo={returnTo}
+              onOpen={onOpenSnippet}
+              onViewLatest={onViewLatest}
+              className="ml-5"
+            />
+          ) : undefined
+        }
+      >
+        <StepContent step={step} toneFor={toneFor} />
+      </UsageEntry>
+    </li>
+  );
+});
