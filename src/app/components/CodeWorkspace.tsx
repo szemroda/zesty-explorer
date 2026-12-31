@@ -46,6 +46,7 @@ import { CodeFileHistory } from './CodeFileHistory';
 import { CodeSourceView, type SourcePresentation } from './CodeSourceView';
 import { EndpointRequest } from './EndpointRequest';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
+import { RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
@@ -194,6 +195,12 @@ export function CodeWorkspace({
   );
   const fileList = useRef<HTMLUListElement>(null);
   const fileFilterInput = useRef<HTMLInputElement>(null);
+  const fileArea = useRef<HTMLElement>(null);
+  // A failed refresh leaves the files loaded before it; only a first load has nothing to show.
+  const shownQueries = state === 'latest' ? [latest] : [stateQuery, latest];
+  const outdated = shownQueries.filter(({ error, list }) => error && list);
+  const unloaded = fileId ? stateQuery : (shownQueries.find(({ error }) => error) ?? latest);
+  const loadError = unloaded.list ? undefined : unloaded.error;
 
   return (
     <div className="grid h-[calc(100vh-72px)] min-h-0 grid-cols-[16rem_minmax(0,1fr)]">
@@ -248,12 +255,15 @@ export function CodeWorkspace({
               ))}
             </div>
           ) : null}
-          {latest.error ? (
-            <div className="text-muted-foreground grid gap-2 px-2 text-xs" role="alert">
-              <p>{latest.error.message}</p>
-              <Button variant="outline" size="sm" onClick={() => void latest.refresh()}>
-                Retry
-              </Button>
+          {latest.error && !latest.list ? (
+            <div className="text-muted-foreground grid gap-2 px-2 text-xs">
+              <p>Files couldn’t load.</p>
+              {/* Otherwise the error beside the list says why and offers Retry. */}
+              {loadError === latest.error ? null : (
+                <Button variant="outline" size="sm" onClick={() => void latest.refresh()}>
+                  Retry
+                </Button>
+              )}
             </div>
           ) : null}
           {latest.list?.warning ? (
@@ -281,7 +291,27 @@ export function CodeWorkspace({
         </div>
       </nav>
 
-      <section className="flex min-h-0 min-w-0 flex-col gap-3 p-4 lg:px-6">
+      <section
+        ref={fileArea}
+        tabIndex={-1}
+        className="flex min-h-0 min-w-0 flex-col gap-3 p-4 outline-none lg:px-6"
+      >
+        {outdated.length > 0 ? (
+          <div
+            className="flex items-center justify-between gap-4 rounded-md border border-warning-border bg-warning px-3 py-1.5 text-xs text-warning-foreground"
+            role="status"
+          >
+            <span>
+              <strong>Couldn’t refresh the code files.</strong> Showing the ones loaded earlier.
+            </span>
+            <RetryButton
+              onRetry={async () => {
+                await Promise.all(outdated.map(({ refresh }) => refresh()));
+              }}
+              finalFocus={fileArea}
+            />
+          </div>
+        ) : null}
         {named ? (
           <div className="flex min-h-7 flex-wrap items-center gap-3">
             <h2 className="min-w-0 truncate font-mono text-base font-semibold">{named.fileName}</h2>
@@ -354,13 +384,38 @@ export function CodeWorkspace({
         ) : null}
 
         <div className="min-h-0 flex-1">
-          {stateQuery.error ? (
-            <CodeError error={stateQuery.error} onRetry={() => void stateQuery.refresh()} />
+          {loadError ? (
+            <CodeError error={loadError} onRetry={() => void unloaded.refresh()} />
           ) : !fileId ? (
-            <Empty
-              title="Choose a file"
-              description="Select a file on the left to see its source, what it uses, and how it works."
-            />
+            latest.isLoading ? (
+              <Skeleton className="h-full min-h-64" />
+            ) : files.length === 0 ? (
+              <Empty
+                title="No code files"
+                description="Zesty returned no templates, snippets, or endpoints for this instance."
+              />
+            ) : listedFiles.length === 0 ? (
+              <Empty
+                title="No files match"
+                description={`None of the ${files.length} files matches “${fileFilter.trim()}”.`}
+                action={
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      onFileFilterChange('');
+                      fileFilterInput.current?.focus();
+                    }}
+                  >
+                    Clear filter
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty
+                title="Choose a file"
+                description="Select a file on the left to see its source, what it uses, and how it works."
+              />
+            )
           ) : selected ? (
             <ExplainedFile
               key={`${selected.id}:${state}`}
