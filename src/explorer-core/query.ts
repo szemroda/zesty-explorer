@@ -511,53 +511,6 @@ function itemContains(
   return storedTexts(item).some(matches) || namesIn(graph, nodeId, item).some(matches);
 }
 
-/** Where a search phrase is: an item, and the names of its fields that hold the phrase. */
-export interface SearchHit {
-  /** The nodes that lead to the item, below the one searched; empty for the searched item itself. */
-  readonly nodePath: readonly CollectionNodeId[];
-  /** Empty when the phrase is the item's own ZUID. */
-  readonly fieldNames: readonly string[];
-}
-
-/**
- * Finds where items of `nodeId` hold a phrase from `searchPhrases`: in their own fields, or else
- * in the first related item that has it.
- */
-export function searchHitFinder(
-  graph: ExplorerGraph,
-  nodeId: CollectionNodeId,
-  phrase: string,
-): (itemId: ItemZuid) => SearchHit | undefined {
-  const memo = emptyTreeMemo();
-  const contains: ItemTest = (item, owner) => itemContains(graph, owner, item, phrase);
-  const matches = (text: string) => normalizedText(text).includes(phrase);
-  const find = (
-    owner: CollectionNodeId,
-    itemId: ItemZuid,
-    nodePath: readonly CollectionNodeId[],
-  ): SearchHit | undefined => {
-    if (!matchesHereOrBelow(graph, owner, itemId, contains, memo)) return undefined;
-    const item = graph.snapshot(owner).itemsById.get(itemId);
-    if (!item) return undefined;
-    if (contains(item, owner)) {
-      const holding = Object.entries(item.fields).filter(
-        ([name, value]) =>
-          scalarText(value).some((text) => text.includes(phrase)) ||
-          graph.relatedTexts(owner, item, name)?.some(matches),
-      );
-      return { nodePath, fieldNames: holding.map(([name]) => name) };
-    }
-    for (const childNodeId of graph.childNodeIds(owner)) {
-      for (const childId of graph.relatedItemIds(childNodeId, itemId)) {
-        const hit = find(childNodeId, childId, [...nodePath, childNodeId]);
-        if (hit) return hit;
-      }
-    }
-    return undefined;
-  };
-  return (itemId) => find(nodeId, itemId, []);
-}
-
 export function filterNodeItemIds(
   graph: ExplorerGraph,
   nodeId: CollectionNodeId,

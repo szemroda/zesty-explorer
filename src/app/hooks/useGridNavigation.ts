@@ -10,9 +10,6 @@ import {
 /** Marks the rows the arrow keys move through; an expanded row's related tables are not one. */
 export const gridRowAttribute = { 'data-grid-row': '' } as const;
 
-/** Marks a cell with nothing to show or do, which the arrow keys pass. */
-export const gridSkipAttribute = { 'data-grid-skip': '' } as const;
-
 const pageRows = 10;
 const controlSelector = 'button, a[href], [tabindex]';
 
@@ -27,10 +24,13 @@ function rowsOf(table: HTMLTableElement): HTMLTableRowElement[] {
   return [...table.rows].filter((row) => row.dataset.gridRow !== undefined);
 }
 
-/** What the arrow keys stop at in a cell: each of its controls, or the cell itself. */
+/**
+ * What the arrow keys stop at in a cell: each of its controls, or the cell itself. The header over
+ * the row actions has nothing to show or do, so they pass it.
+ */
 function stopsIn(cell: HTMLTableCellElement): HTMLElement[] {
   const controls = [...cell.querySelectorAll<HTMLElement>(controlSelector)];
-  return controls.length > 0 || cell.dataset.gridSkip !== undefined ? controls : [cell];
+  return controls.length > 0 || cell.tagName === 'TH' ? controls : [cell];
 }
 
 /** The stop holding `target`, unless it belongs to a nested table or an expanded row. */

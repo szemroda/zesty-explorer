@@ -6,7 +6,7 @@ const tint = 'color-mix(in oklab, var(--color-primary) 25%, var(--color-panel))'
 
 /** The whole value a table cell shows, however much of it is cut off; undefined for a blank one. */
 function valueShown(cell: HTMLTableCellElement): string | undefined {
-  const plain = cell.querySelector<HTMLElement>('[data-cell-text]');
+  const plain = cell.querySelector<HTMLElement>('[data-cell-text=""]');
   const text =
     plain?.textContent ??
     cell.querySelector('[data-rich-text]')?.textContent?.replace(/\s+/g, ' ').trim();

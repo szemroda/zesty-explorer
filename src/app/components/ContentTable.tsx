@@ -16,7 +16,6 @@ import { searchPhrases } from '../../explorer-core';
 import {
   actionsColumnId,
   columnsMenuAttribute,
-  foundInColumnId,
   hasPagination,
   paginationHeight,
   showDefaultColumns,
@@ -34,7 +33,7 @@ import { columnFilterField } from '../filter-fields';
 import { fittingColumnWidth } from '../fit-column';
 import { termsPattern } from '../picker-list';
 import { useCellCopy } from '../hooks/useCellCopy';
-import { gridRowAttribute, gridSkipAttribute, useGridNavigation } from '../hooks/useGridNavigation';
+import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
 import { useTextHighlight } from '../hooks/useTextHighlight';
 import { cn, formatCount } from '../lib/utils';
@@ -216,14 +215,6 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
                 <ItemNameButton onOpen={(trigger) => onOpenDetails(row.original, trigger)}>
                   <table.FlexRender cell={cell} />
                 </ItemNameButton>
-              ) : cell.column.id === foundInColumnId ? (
-                // Not marked as searchable text, or a search for "title" would tint this too.
-                <span
-                  data-cell-text="found-in"
-                  className="block truncate text-xs text-muted-foreground data-clipped:cursor-pointer data-clipped:hover:text-content-hover"
-                >
-                  <table.FlexRender cell={cell} />
-                </span>
               ) : (
                 <table.FlexRender cell={cell} />
               )}
@@ -336,9 +327,7 @@ export function ContentTableGrid({
   const pinnedColumns = table.getStartVisibleLeafColumns();
   const visibleColumns = [...pinnedColumns, ...table.getCenterVisibleLeafColumns()];
   const visibleColumnCount = visibleColumns.length;
-  const allHidden = visibleColumns.every(
-    ({ id }) => id === actionsColumnId || id === foundInColumnId,
-  );
+  const allHidden = visibleColumns.every((column) => column.id === actionsColumnId);
   const { rows } = table.getRowModel();
   const foundWords = useMemo(() => {
     const phrases = searchPhrases(freeText);
@@ -398,7 +387,6 @@ export function ContentTableGrid({
                     return (
                       <TableHead
                         key={header.id}
-                        {...(header.column.id === actionsColumnId && gridSkipAttribute)}
                         aria-sort={ariaSort(header.column.getIsSorted())}
                         className={`${gridCellFocus} group/head h-9 max-w-[520px] border-b border-divider-subtle bg-surface-header px-3 py-2 text-left align-middle text-[11px] font-bold tracking-[0.045em] whitespace-nowrap text-foreground/75 uppercase ${
                           index < stickyCount ? `z-4 ${placement.className}` : 'relative'
@@ -409,8 +397,6 @@ export function ContentTableGrid({
                           <span className="sr-only">
                             <table.FlexRender header={header} />
                           </span>
-                        ) : header.column.id === foundInColumnId ? (
-                          <table.FlexRender header={header} />
                         ) : (
                           <ColumnMenuHeader
                             header={{

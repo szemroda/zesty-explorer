@@ -436,28 +436,6 @@ describe('recursive collection tables', () => {
     );
   });
 
-  it('names the fields where a search found each item in a column of its own', () => {
-    const search = (freeText: string) =>
-      rootTable({ treeRoot: { ...root, presentation: { ...root.presentation, freeText } } });
-    const places = () => {
-      const column = headerNames(rootRegion()).indexOf('Found in');
-      return within(rootRegion()).getAllByRole('row')[1]!.querySelectorAll('td')[column];
-    };
-
-    const { rerender } = render(search(''));
-    expect(headerNames(rootRegion())).not.toContain('Found in');
-
-    rerender(search('"Child 1"'));
-    expect(headerNames(rootRegion()).slice(1, 5)).toEqual(['Title', 'ZUID', 'Found in', 'Status']);
-    expect(places()).toHaveTextContent('Children › Title');
-
-    rerender(search('Parent value-1'));
-    expect(places()).toHaveTextContent('Title, optional');
-
-    rerender(search(generated.parents.items[1]!.id));
-    expect(places()).toHaveTextContent('ZUID');
-  });
-
   it('adds a filter on a column from its header menu', async () => {
     const onViewFiltersChange = vi.fn();
     render(rootTable({ onViewFiltersChange }));

@@ -51,7 +51,6 @@ import {
   namedSortValue,
   type LoadedView,
 } from '../load-view';
-import { searchPlaces } from '../search-hits';
 import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
 import type { NamesOffer } from './ColumnMenu';
@@ -330,10 +329,6 @@ export function RootTable({
     () => fieldsAwaitingNames(treeRoot.children, loadedView, contentScope),
     [contentScope, loadedView, treeRoot.children],
   );
-  const foundIn = useMemo(
-    () => searchPlaces(treeRoot, graph, loadedView, freeText),
-    [freeText, graph, loadedView, treeRoot],
-  );
   const columns = useMemo(
     () =>
       createContentTableColumns({
@@ -350,9 +345,8 @@ export function RootTable({
         renderStatus: (item) => (
           <PublicationStatusCell item={item} reference={{ ...reference, itemZuid: item.id }} />
         ),
-        foundIn,
       }),
-    [actionColumnWidth, awaitingNames, foundIn, itemColumnDefinitions, loadedView, reference],
+    [actionColumnWidth, awaitingNames, itemColumnDefinitions, loadedView, reference],
   );
 
   const table = useContentTable({
