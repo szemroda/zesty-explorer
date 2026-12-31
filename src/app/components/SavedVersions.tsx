@@ -298,11 +298,13 @@ function VersionSelect({
   options,
   selected,
   onChange,
+  triggerRef,
 }: {
   readonly label: string;
   readonly options: readonly SavedVersionOption[];
   readonly selected: SavedVersionOption;
   readonly onChange: (number: number) => void;
+  readonly triggerRef?: Ref<HTMLButtonElement> | undefined;
 }) {
   return (
     <Field className="gap-1.5">
@@ -315,7 +317,7 @@ function VersionSelect({
           if (number !== null) onChange(number);
         }}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger ref={triggerRef} className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent align="start" alignItemWithTrigger={false}>
@@ -356,10 +358,12 @@ export function VersionPairSelect<Option extends SavedVersionOption>({
   options,
   pair,
   onChange,
+  beforeRef,
 }: {
   readonly options: readonly Option[];
   readonly pair: VersionPair<Option>;
   readonly onChange: (pair: VersionNumberPair) => void;
+  readonly beforeRef?: Ref<HTMLButtonElement>;
 }) {
   const published = options.find((option) => option.currentlyPublished);
   const latest = options.find((option) => option.latestSaved);
@@ -370,6 +374,7 @@ export function VersionPairSelect<Option extends SavedVersionOption>({
     <div className="space-y-4">
       <VersionSelect
         label="Before"
+        triggerRef={beforeRef}
         options={options.slice(1)}
         selected={pair.before}
         onChange={(before) =>

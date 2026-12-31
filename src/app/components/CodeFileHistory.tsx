@@ -87,8 +87,10 @@ export function CodeFileHistory({
 }: CodeFileHistoryProps) {
   const [presentation, setPresentation] = useState(initialPresentation);
   const [search, setSearch] = useState('');
-  // Focus starts in the version search, as in item details.
+  // Focus starts in the version search, as in item details, or on the compared versions.
   const searchInput = useRef<HTMLInputElement>(null);
+  const beforeSelect = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<HistoryMode>(initialPair ? 'compare' : 'view');
   const [selectedNumber, setSelectedNumber] = useState(shownVersion);
   const [chosenPair, setChosenPair] = useState(initialPair);
@@ -117,6 +119,11 @@ export function CodeFileHistory({
         : undefined,
     [chosenPair, historyLoaded, mode, options, selected?.number],
   );
+  // The dialog holds focus until the versions to choose from arrive.
+  const pairShown = pair !== undefined;
+  useEffect(() => {
+    if (pairShown && document.activeElement === popup.current) beforeSelect.current?.focus();
+  }, [pairShown]);
   const selectedSource = useMemo(
     () => (selected ? versionSource(file.fileName, selected.code, context) : undefined),
     [context, file.fileName, selected],
@@ -173,7 +180,12 @@ export function CodeFileHistory({
         className="grid h-[min(820px,calc(100vh-32px))] w-[min(1120px,calc(100vw-32px))] grid-rows-[65px_minmax(0,1fr)] gap-0 overflow-hidden p-0"
         aria-labelledby="code-history-title"
         data-over-notices
-        initialFocus={searchInput}
+        ref={popup}
+        initialFocus={() =>
+          [searchInput.current, beforeSelect.current].find(
+            (control) => control?.disabled === false,
+          ) ?? popup.current
+        }
         showCloseButton={false}
       >
         <DialogHeader className="flex grid-cols-none flex-row items-center justify-between border-b border-border px-4">
@@ -262,7 +274,12 @@ export function CodeFileHistory({
             ) : null}
             {mode === 'compare' ? (
               pair ? (
-                <VersionPairSelect options={options} pair={pair} onChange={setChosenPair} />
+                <VersionPairSelect
+                  options={options}
+                  pair={pair}
+                  onChange={setChosenPair}
+                  beforeRef={beforeSelect}
+                />
               ) : null
             ) : (
               <>
