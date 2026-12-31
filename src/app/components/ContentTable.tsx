@@ -355,9 +355,13 @@ export function ContentTableGrid({
   const visibleColumnCount = visibleColumns.length;
   const allHidden = visibleColumns.every((column) => column.id === actionsColumnId);
   const { rows } = table.getRowModel();
+  // Without what is scrolled to sideways, so rows keep their notes while the user scrolls.
+  let left = 0;
   const shownColumns = visibleColumns.flatMap((shown) => {
+    const width = Math.min(shown.getSize(), (scrollerWidth ?? Infinity) - left);
+    left += shown.getSize();
     const column = columns.find(({ id }) => id === shown.id);
-    return column ? [{ column, width: shown.getSize() }] : [];
+    return column ? [{ column, width }] : [];
   });
   const foundIn = unseenSearchHits(search, shownColumns);
   const foundInColumn =

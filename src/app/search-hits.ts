@@ -17,14 +17,16 @@ export interface TableSearch {
   readonly freeText: string;
 }
 
-/** A column on show and its width in pixels. */
+/** A column on show and how many pixels of its width are in sight before any scrolling. */
 export interface ShownColumn {
   readonly column: ContentItemColumn;
   readonly width: number;
 }
 
-// What a cell keeps free beside its text, and about what a letter takes at its text size.
+// What a cell keeps free beside its text, the most its text takes, and about what a letter takes
+// at its text size.
 const cellPadding = 24;
+const longestText = 440;
 const letterWidth = 6.2;
 
 /** Whether the cell shows the phrase, rather than cutting its text off before it. */
@@ -42,7 +44,10 @@ function showsPhrase(
   const text = cellText(column, value, () => loadedItemsById(loadedView));
   const shown = normalizedText(text ?? formatContentValue(value));
   const start = shown.indexOf(phrase);
-  return start >= 0 && (start + phrase.length) * letterWidth <= width - cellPadding;
+  return (
+    start >= 0 &&
+    (start + phrase.length) * letterWidth <= Math.min(width - cellPadding, longestText)
+  );
 }
 
 /**
