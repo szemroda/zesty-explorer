@@ -1,5 +1,13 @@
 import { CircleAlert, CircleCheck, FileSpreadsheet, Search, X } from 'lucide-react';
-import { useDeferredValue, useMemo, useRef, useState } from 'react';
+import {
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import type { CollectionCatalogEntry } from '../../domain';
 import {
   fileLines,
@@ -32,12 +40,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 export function ImportCheckWorkspace({
   check,
   collection,
+  focusOnOpen,
+  onReplaceFile,
   onChange,
   onMappingChange,
   onRetry,
 }: {
   readonly check: Check;
   readonly collection: CollectionCatalogEntry;
+  /** What takes focus when the results open, unless it is elsewhere by then. */
+  readonly focusOnOpen: 'headline' | 'change';
+  readonly onReplaceFile: () => void;
+  /** Chooses another collection. */
   readonly onChange: () => void;
   readonly onMappingChange: (mapping: ImportMapping) => void;
   /** Reads the related collections that couldn't be read. */
@@ -57,6 +71,13 @@ export function ImportCheckWorkspace({
     readonly search: string;
     readonly showAll: boolean;
   }>();
+  const headline = useRef<HTMLHeadingElement>(null);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  const opensFocus = useEffectEvent(() => {
+    if (document.activeElement !== document.body) return;
+    (focusOnOpen === 'change' ? changeButton : headline).current?.focus();
+  });
+  useEffect(() => opensFocus(), []);
   const contents = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -159,7 +180,7 @@ export function ImportCheckWorkspace({
     ) : query.kind === 'line' && isHeaderLine(check.parsed, query.line) ? (
       emptyNote(`Line ${query.line} is the header, above.`)
     ) : lines.length === 0 ? (
-      emptyNote(`${emptyFileText(check)} Choose another file with Change.`)
+      emptyNote(`${emptyFileText(check)} Choose another file with Replace file.`)
     ) : query.kind === 'text' ? (
       emptyNote('Search looks in cell text. Type “line 12” or “row 12” to go to a line.')
     ) : query.kind === 'line' ? (
@@ -197,17 +218,14 @@ export function ImportCheckWorkspace({
             aria-hidden="true"
           />
           <span className="truncate font-medium">{check.fileName}</span>
+          <HeaderLink onClick={onReplaceFile}>Replace file</HeaderLink>
           <span className="text-muted-foreground" aria-label="into">
             →
           </span>
           <span className="truncate font-medium">{collection.label}</span>
-          <button
-            type="button"
-            className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/45 rounded-sm text-xs underline-offset-2 outline-none hover:underline focus-visible:ring-2"
-            onClick={onChange}
-          >
+          <HeaderLink ref={changeButton} aria-label="Change collection" onClick={onChange}>
             Change
-          </button>
+          </HeaderLink>
         </p>
         {collection.type === 'pageset' ? (
           <PathPartSelect check={check} onMappingChange={onMappingChange} />
@@ -284,7 +302,7 @@ export function ImportCheckWorkspace({
           className="border-border min-h-0 overflow-y-auto border-r pb-4"
           aria-label="Summary"
         >
-          <Headline check={check} />
+          <Headline check={check} titleRef={headline} />
           <Button
             variant="outline"
             size="sm"
@@ -361,6 +379,16 @@ export function ImportCheckWorkspace({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function HeaderLink(props: ComponentProps<'button'>) {
+  return (
+    <button
+      type="button"
+      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/45 shrink-0 rounded-sm text-xs underline-offset-2 outline-none hover:underline focus-visible:ring-2"
+      {...props}
+    />
   );
 }
 

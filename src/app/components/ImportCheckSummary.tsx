@@ -1,14 +1,26 @@
 import { Columns3, Info } from 'lucide-react';
+import type { Ref } from 'react';
 import type { FindingGroup, ImportCheck as Check } from '../../import-check';
 import { toneDot } from '../import-check-tones';
 import { cn, plural } from '../lib/utils';
 
 /** How many items to expect, and what the prediction leaves out. */
-export function Headline({ check }: { readonly check: Check }) {
+export function Headline({
+  check,
+  titleRef,
+}: {
+  readonly check: Check;
+  readonly titleRef: Ref<HTMLHeadingElement>;
+}) {
   const { funnel } = check;
   return (
     <div className="border-border border-b px-4 py-4">
-      <p className="flex items-baseline gap-2">
+      <h2
+        ref={titleRef}
+        tabIndex={-1}
+        aria-describedby="import-check-subtraction"
+        className="flex items-baseline gap-2 outline-none"
+      >
         <span
           className={cn(
             'text-4xl font-semibold tabular-nums',
@@ -22,8 +34,8 @@ export function Headline({ check }: { readonly check: Check }) {
         <span className="text-muted-foreground text-sm">
           {funnel.created === 1 ? 'item' : 'items'} expected
         </span>
-      </p>
-      <p className="text-muted-foreground mt-1 text-xs">
+      </h2>
+      <p id="import-check-subtraction" className="text-muted-foreground mt-1 text-xs">
         from {plural(funnel.dataLines, 'line', 'lines')} after the header
       </p>
       <PredictionNote className="mt-3" />

@@ -1,5 +1,6 @@
 import { FileSpreadsheet, LoaderCircle, ShieldCheck, Upload } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { toast } from 'sonner';
 import type {
   CollectionCatalog,
   CollectionCatalogEntry,
@@ -8,8 +9,10 @@ import type {
 } from '../../domain';
 import { parseCsv, type ImportMapping } from '../../import-check';
 import type { CollectionApi } from '../../zesty-api';
+import { useFileDrop } from '../hooks/useFileDrop';
 import { useImportCheck, type CsvSource, type ImportCheckState } from '../hooks/useImportCheck';
 import { describeExplorerError } from '../error-message';
+import { readCsvFile } from '../read-csv-file';
 import { CollectionPicker } from './CollectionPicker';
 import { PredictionNote } from './ImportCheckSummary';
 import { ImportCheckWorkspace } from './ImportCheckWorkspace';
@@ -47,12 +50,25 @@ export function ImportCheck({
   const [source, setSource] = useState<CsvSource>();
   // The user's column mapping; a new file or collection starts from a suggested one.
   const [mapping, setMapping] = useState<ImportMapping>();
-  const [changing, setChanging] = useState(false);
-  // Change returns to this form; focus starts in the collection picker it came to change.
+  // What Change came from, so Cancel can go back to it.
+  const [before, setBefore] = useState<{
+    readonly modelZuid: ModelZuid | undefined;
+    readonly mapping: ImportMapping | undefined;
+  }>();
+  const [canceled, setCanceled] = useState(false);
+  const [fileProblem, setFileProblem] = useState<{
+    readonly problem: string;
+    readonly recovery?: string;
+  }>();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const fileButton = useRef<HTMLButtonElement>(null);
+  const area = useRef<HTMLDivElement>(null);
+  const dragging = useFileDrop(area, (files) => void chooseFiles(files));
+  // Change starts in the collection picker it came to change.
   const pickerInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (changing) pickerInput.current?.focus();
-  }, [changing]);
+    if (before) pickerInput.current?.focus();
+  }, [before]);
   const { state, reload, retry, authenticationFailed } = useImportCheck({
     api,
     credentials,
@@ -68,92 +84,152 @@ export function ImportCheck({
     if (authenticationFailed) onAuthenticationFailure();
   }, [authenticationFailed, onAuthenticationFailure]);
 
-  // Zesty's importer also reads the file as UTF-8. Each file is checked against fresh Zesty data.
-  async function chooseFile(file: File) {
-    const text = await file.text();
+  const showsResults = state.status === 'ready' && !before && collection !== undefined;
+
+  // Each file is checked against fresh Zesty data. One that can't be read leaves the check as it is.
+  async function chooseFiles(files: readonly File[]) {
+    const [file] = files;
+    if (!file) return;
+    const read =
+      files.length > 1 ? { problem: 'Drop one CSV file at a time.' } : await readCsvFile(file);
+    if ('problem' in read) {
+      if (showsResults) toast.error(read.problem, { description: read.recovery });
+      else setFileProblem(read);
+      return;
+    }
+    const parsed = parseCsv(read.text);
+    // The same columns keep the fields chosen for them.
+    if (!sameHeader(parsed.header, source?.parsed.header)) setMapping(undefined);
     reload();
-    setSource({ fileName: file.name, parsed: parseCsv(text) });
-    setMapping(undefined);
-    setChanging(false);
+    setSource({ fileName: file.name, parsed });
+    setFileProblem(undefined);
+    setCanceled(false);
+    setBefore(undefined);
   }
 
-  if (state.status === 'ready' && !changing && collection) {
-    return (
-      <ImportCheckWorkspace
-        check={state.check}
-        collection={collection}
-        onChange={() => setChanging(true)}
-        onMappingChange={setMapping}
-        onRetry={retry}
-      />
-    );
+  function cancelChange() {
+    setModelZuid(before?.modelZuid);
+    setMapping(before?.mapping);
+    setFileProblem(undefined);
+    setCanceled(true);
+    setBefore(undefined);
   }
+
   return (
-    <div className="grid min-h-[calc(100vh-72px)] place-items-center p-6">
-      <section className="grid w-full max-w-md gap-5" aria-labelledby="import-check-title">
-        <div className="grid gap-1.5">
-          <h2 id="import-check-title" className="text-xl font-semibold">
-            Check a CSV before you import it
-          </h2>
-          <p className="text-muted-foreground text-sm">
-            See how many rows Zesty will import, and why the others won’t.
-          </p>
-        </div>
-        <CollectionPicker
-          label="Collection to import into"
-          inputRef={pickerInput}
-          collections={collections}
-          value={collection?.reference.modelZuid}
-          onChange={(entry: CollectionCatalogEntry | undefined) => {
-            setModelZuid(entry?.reference.modelZuid);
-            setMapping(undefined);
-          }}
+    <div ref={area} className="relative">
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".csv,text/csv"
+        className="sr-only"
+        // Visible buttons open it; one keyboard stop is enough.
+        tabIndex={-1}
+        aria-label="CSV file to check"
+        onChange={(event) => {
+          void chooseFiles([...(event.target.files ?? [])]);
+          event.target.value = '';
+        }}
+      />
+      {showsResults ? (
+        <ImportCheckWorkspace
+          check={state.check}
+          collection={collection}
+          focusOnOpen={canceled ? 'change' : 'headline'}
+          onReplaceFile={() => fileInput.current?.click()}
+          onChange={() => setBefore({ modelZuid, mapping })}
+          onMappingChange={setMapping}
+          onRetry={retry}
         />
-        <CsvFileButton source={source} onFile={(file) => void chooseFile(file)} />
-        <SetupStatus state={state} onRetry={retry} onShowResults={() => setChanging(false)} />
-        <div className="grid gap-1.5">
-          <p className="text-muted-foreground flex items-center gap-2 text-xs">
-            <ShieldCheck size={14} className="shrink-0 text-emerald-500" aria-hidden="true" />
-            The file stays in your browser. Nothing is written to Zesty.
-          </p>
-          <PredictionNote />
+      ) : (
+        <div className="grid min-h-[calc(100vh-72px)] place-items-center p-6">
+          <section
+            className="grid w-full max-w-md gap-5"
+            aria-labelledby="import-check-title"
+            // Escape closes the picker's list first. Its closed field would clear itself.
+            onKeyDownCapture={(event) => {
+              if (event.key !== 'Escape' || !before) return;
+              if ((event.target as HTMLElement).ariaExpanded === 'true') return;
+              event.stopPropagation();
+              cancelChange();
+            }}
+          >
+            <div className="grid gap-1.5">
+              <h2 id="import-check-title" className="text-xl font-semibold">
+                Check a CSV before you import it
+              </h2>
+              <p className="text-muted-foreground text-sm">
+                See how many rows Zesty will import, and why the others won’t.
+              </p>
+            </div>
+            <CollectionPicker
+              label="Collection to import into"
+              inputRef={pickerInput}
+              collections={collections}
+              value={collection?.reference.modelZuid}
+              onChange={(entry: CollectionCatalogEntry | undefined) => {
+                setModelZuid(entry?.reference.modelZuid);
+                setMapping(undefined);
+              }}
+            />
+            <div className="grid gap-2">
+              <Button
+                ref={fileButton}
+                variant={source ? 'outline' : 'default'}
+                className="w-full"
+                onClick={() => fileInput.current?.click()}
+              >
+                {source ? <FileSpreadsheet size={15} /> : <Upload size={15} />}
+                {source ? source.fileName : 'Choose CSV file'}
+              </Button>
+              {fileProblem ? (
+                <p className="text-sm" role="alert">
+                  <span className="text-destructive font-medium">{fileProblem.problem}</span>{' '}
+                  <span className="text-muted-foreground">{fileProblem.recovery}</span>
+                </p>
+              ) : source ? null : (
+                <p className="text-muted-foreground text-center text-xs">or drop it here</p>
+              )}
+            </div>
+            <SetupStatus state={state} onRetry={retry} finalFocus={fileButton} />
+            {before ? (
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={cancelChange}>
+                  Cancel
+                </Button>
+                <Button
+                  disabled={state.status !== 'ready'}
+                  onClick={() => {
+                    setCanceled(false);
+                    setBefore(undefined);
+                  }}
+                >
+                  Show results
+                </Button>
+              </div>
+            ) : null}
+            <div className="grid gap-1.5">
+              <p className="text-muted-foreground flex items-center gap-2 text-xs">
+                <ShieldCheck size={14} className="shrink-0 text-emerald-500" aria-hidden="true" />
+                The file stays in your browser. Nothing is written to Zesty.
+              </p>
+              <PredictionNote />
+            </div>
+          </section>
         </div>
-      </section>
+      )}
+      {dragging ? (
+        <div className="border-primary bg-background/90 pointer-events-none absolute inset-2 z-50 grid place-items-center rounded-xl border-2 border-dashed">
+          <p className="text-lg font-semibold">
+            {collection ? `Drop to check against ${collection.label}` : 'Drop to choose this file'}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function CsvFileButton({
-  source,
-  onFile,
-}: {
-  readonly source: CsvSource | undefined;
-  readonly onFile: (file: File) => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <input
-        ref={input}
-        type="file"
-        accept=".csv,text/csv"
-        className="sr-only"
-        // The visible button opens it; one keyboard stop is enough.
-        tabIndex={-1}
-        aria-label="CSV file to check"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) onFile(file);
-          event.target.value = '';
-        }}
-      />
-      <Button type="button" className="w-full" onClick={() => input.current?.click()}>
-        {source ? <FileSpreadsheet size={15} /> : <Upload size={15} />}
-        {source ? source.fileName : 'Choose CSV file'}
-      </Button>
-    </>
-  );
-}
+const sameHeader = (header: readonly string[], other: readonly string[] | undefined) =>
+  header.length === other?.length && header.every((name, index) => name === other[index]);
 
 /** Failures that reading again can't fix; a rejected token is asked for by the app. */
 const lastingFailures: ReadonlySet<ExplorerError['kind'] | undefined> = new Set([
@@ -167,16 +243,16 @@ const lastingFailures: ReadonlySet<ExplorerError['kind'] | undefined> = new Set(
 function SetupStatus({
   state: current,
   onRetry,
-  onShowResults,
+  finalFocus,
 }: {
   readonly state: ImportCheckState;
   readonly onRetry: () => Promise<void>;
-  readonly onShowResults: () => void;
+  /** Takes the focus Retry held once it goes. */
+  readonly finalFocus: RefObject<HTMLElement | null>;
 }) {
   // A failure stays, with its Retry and the focus on it, while it is read again.
   const [retried, setRetried] = useState<ImportCheckState>();
   const state = retried ?? current;
-  const status = useRef<HTMLDivElement>(null);
   if (state.status === 'loading') {
     return (
       <p className="text-muted-foreground flex items-center gap-2 text-sm" role="status">
@@ -199,7 +275,7 @@ function SetupStatus({
         </div>
         {lastingFailures.has(failure?.kind) ? null : (
           <RetryButton
-            finalFocus={status}
+            finalFocus={finalFocus}
             onRetry={async () => {
               setRetried(state);
               await onRetry();
@@ -208,13 +284,6 @@ function SetupStatus({
           />
         )}
       </div>
-    );
-  }
-  if (state.status === 'ready') {
-    return (
-      <Button variant="outline" onClick={onShowResults}>
-        Show results
-      </Button>
     );
   }
   return null;
