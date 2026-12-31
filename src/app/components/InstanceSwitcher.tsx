@@ -24,7 +24,7 @@ export function InstanceSwitcherButton({
 }) {
   return (
     <TooltipTrigger
-      text={`Switch instance. Open now: ${instanceZuid}`}
+      text={`Switch instance. Open now: ${name ? `${name}, ` : ''}${instanceZuid}`}
       render={
         <button
           ref={buttonRef}

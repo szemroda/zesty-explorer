@@ -1218,13 +1218,14 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     <main className="bg-background text-foreground flex min-h-screen flex-col">
       <header
         ref={pageHeader}
-        className="border-border bg-card/95 sticky top-0 z-30 flex min-h-[72px] flex-wrap items-center justify-between gap-3 border-b px-4 py-3 shadow-xs backdrop-blur lg:px-6"
+        className="border-border bg-card/95 sticky top-0 z-30 flex h-[72px] items-center justify-between gap-3 border-b px-4 shadow-xs backdrop-blur lg:px-6"
       >
-        <div className="flex items-center gap-3">
+        {/* One row at every width: the app's name goes first, then the instance's is cut short. */}
+        <div className="flex min-w-0 items-center gap-3">
           <img src="/favicon.svg" alt="" className="size-9" />
-          <div>
+          <div className="shrink-0 max-xl:sr-only">
             <h1 className="text-sm font-semibold">Zesty Explorer</h1>
-            <span className="text-muted-foreground text-xs max-xl:hidden">
+            <span className="text-muted-foreground text-xs">
               Read-only content browser
             </span>
           </div>
@@ -1239,7 +1240,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           ) : null}
           {showTabs ? (
             <Tabs
-              className="ml-2"
+              className="shrink-0 xl:ml-2"
               value={activeTab}
               onValueChange={(value: unknown) => {
                 if (value === 'explorer' || value === 'code' || value === 'import') {
@@ -1261,7 +1262,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
             </Tabs>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-2">
           {visibleTab === 'code' && instance ? (
             <>
               <ToggleGroup
