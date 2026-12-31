@@ -419,6 +419,20 @@ describe('recursive collection tables', () => {
     );
   });
 
+  it('adds a filter on a column from its header menu', async () => {
+    const onViewFiltersChange = vi.fn();
+    render(rootTable({ onViewFiltersChange }));
+
+    await columnAction(rootRegion(), 'Title', 'Filter by this column…');
+    const value = await screen.findByRole('textbox', { name: 'View filter value' });
+    fireEvent.change(value, { target: { value: 'Parent 1' } });
+    fireEvent.keyDown(value, { key: 'Enter' });
+
+    expect(onViewFiltersChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ fieldPath: ['title'], operator: 'contains', value: 'Parent 1' }),
+    ]);
+  });
+
   it('sorts a nullable numeric field named id instead of the technical ZUID', async () => {
     const values = [null, 123_456, '', 999, 123.123] as const;
     const snapshot = mapItems(generated.parents, (item, index) => ({

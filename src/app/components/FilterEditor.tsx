@@ -105,34 +105,38 @@ interface FilterPopoverProps extends FilterListContext {
 }
 
 // Opens the filter editor from `trigger` and writes the submitted filter into `filters`.
-function FilterPopover({
-  trigger,
-  control,
-  align,
-  filters,
-  onChange,
-  returnFocus,
-  ...editor
-}: FilterPopoverProps) {
+function FilterPopover({ trigger, control, align, returnFocus, ...editor }: FilterPopoverProps) {
   const own = useState(false);
   const [open, setOpen] = control ?? own;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {trigger}
       <PopoverContent align={align} className="p-0" finalFocus={() => returnFocus?.current ?? true}>
-        <FilterEditor
-          {...editor}
-          search={filters.find(isSearchFilter)}
-          onSubmit={(next) => {
-            if (next) onChange(withFilter(filters, next));
-            else if (filters.some(isSearchFilter)) {
-              onChange(filters.filter((candidate) => !isSearchFilter(candidate)));
-            }
-            setOpen(false);
-          }}
-        />
+        <FilterListEditor {...editor} onDone={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** The filter editor on its own, for a popover that is already open. Calls `onDone` once it wrote. */
+export function FilterListEditor({
+  filters,
+  onChange,
+  onDone,
+  ...editor
+}: FilterListContext & Pick<FilterEditorProps, 'filter' | 'field'> & { onDone: () => void }) {
+  return (
+    <FilterEditor
+      {...editor}
+      search={filters.find(isSearchFilter)}
+      onSubmit={(next) => {
+        if (next) onChange(withFilter(filters, next));
+        else if (filters.some(isSearchFilter)) {
+          onChange(filters.filter((candidate) => !isSearchFilter(candidate)));
+        }
+        onDone();
+      }}
+    />
   );
 }
 

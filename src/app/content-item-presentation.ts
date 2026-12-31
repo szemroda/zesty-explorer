@@ -66,6 +66,9 @@ export type ContentValueColumn = ColumnDefinition & {
   read(item: ContentItem): unknown;
 };
 
+/** The column of an item's publication status, which the graph knows rather than the item. */
+export const statusColumnId = '$status';
+
 export function contentItemColumns(
   schema: Pick<CollectionSchema, 'fields'>,
   items: readonly ContentItem[],
@@ -91,7 +94,7 @@ export function contentItemColumns(
     labelColumn ?? zuid,
     {
       kind: 'status',
-      id: '$status',
+      id: statusColumnId,
       label: 'Status',
       technical: false,
       sortable: false,

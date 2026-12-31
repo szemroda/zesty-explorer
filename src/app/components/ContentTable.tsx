@@ -27,10 +27,12 @@ import {
   type ContentItemColumn,
   isBlankValue,
 } from '../content-item-presentation';
+import { columnFilterField } from '../filter-fields';
 import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
 import { cn, formatCount } from '../lib/utils';
 import { ColumnMenuHeader } from './ColumnMenu';
+import { FilterListEditor, type FilterListContext } from './FilterEditor';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
@@ -45,6 +47,8 @@ interface ContentTableGridProps {
   readonly label: string;
   readonly reference: CollectionReference;
   readonly canExpand: boolean;
+  /** The table's own filters, which column menus add to. */
+  readonly filterContext: FilterListContext;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
   readonly renderExpandedRow: (item: ContentItem) => ReactNode;
   /** Shown under the headers while no rows match. */
@@ -221,6 +225,7 @@ export function ContentTableGrid({
   label,
   reference,
   canExpand,
+  filterContext,
   onOpenDetails,
   renderExpandedRow,
   emptyContent,
@@ -239,6 +244,13 @@ export function ContentTableGrid({
     startAtTop(kind === 'sort');
     setAnnounced(kind);
     change();
+  };
+  const columnFilterEditor = (columnId: string) => {
+    const field = columnFilterField(filterContext.fields, columnId);
+    if (!field) return undefined;
+    return (onDone: () => void) => (
+      <FilterListEditor {...filterContext} field={field} onDone={onDone} />
+    );
   };
   const [expanded, setExpanded] = useState<ReadonlySet<ContentItem['id']>>(new Set());
   const toggleExpanded = useCallback(
@@ -355,6 +367,7 @@ export function ContentTableGrid({
                                 showRowsAfter('sort', () =>
                                   header.column.toggleSorting(direction === 'desc'),
                                 ),
+                              filterEditor: columnFilterEditor(header.column.id),
                               hide: () => header.column.toggleVisibility(false),
                               pinned: header.column.getIsPinned() === 'start',
                               hasRoomToStick: header.column.getIsPinned()

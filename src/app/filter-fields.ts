@@ -20,7 +20,7 @@ import {
   resolveFieldPath,
   yesNoValue,
 } from '../explorer-core';
-import { isNumericField } from './content-item-presentation';
+import { isNumericField, statusColumnId } from './content-item-presentation';
 
 /** One field a filter can test: a content field of the table's own node or of a descendant node. */
 export interface FilterField {
@@ -186,6 +186,16 @@ export function withPublicationField(
         : fields.groups,
     byKey: new Map([[field.key, field], ...fields.byKey]),
   };
+}
+
+/** The field a filter from the table's column `columnId` tests, if the picker offers it. */
+export function columnFilterField(
+  { groups }: FilterFields,
+  columnId: string,
+): FilterField | undefined {
+  const name = columnId === statusColumnId ? publicationField.name : columnId;
+  const key = fieldKey([], name);
+  return groups.flatMap((group) => group.items).find((field) => field.key === key);
 }
 
 /** `filters` with `next` in place of the filter that has its id, or added at the end. */

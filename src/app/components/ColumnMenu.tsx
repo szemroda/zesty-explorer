@@ -1,4 +1,13 @@
-import { ArrowDown, ArrowUp, Check, ChevronDown, EyeOff, Pin, PinOff } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  EyeOff,
+  ListFilter,
+  Pin,
+  PinOff,
+} from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { columnsMenuAttribute } from '../content-table-model';
 import { cn } from '../lib/utils';
@@ -13,6 +22,8 @@ export interface ColumnHeader {
   readonly canSort: boolean;
   readonly sorted: false | 'asc' | 'desc';
   readonly sort: (direction: 'asc' | 'desc') => void;
+  /** The editor for a new filter on this column; undefined for a column no filter can test. */
+  readonly filterEditor: ((onDone: () => void) => ReactNode) | undefined;
   readonly hide: () => void;
   /** Pinned columns lead the table and, where there is room, stay in place as it scrolls sideways. */
   readonly pinned: boolean;
@@ -21,9 +32,11 @@ export interface ColumnHeader {
   readonly setPinned: (pinned: boolean) => void;
 }
 
-/** The whole header is a button that opens the column menu: sort, pin, and hide. */
+/** The whole header is a button that opens the column menu: sort, filter, pin, and hide. */
 export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) {
   const [open, setOpen] = useState(false);
+  // The filter editor takes the menu's place in the same popover.
+  const [filtering, setFiltering] = useState(false);
   const headingId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
 
@@ -42,7 +55,13 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setFiltering(false);
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger
         ref={trigger}
         tabIndex={-1}
@@ -76,61 +95,75 @@ export function ColumnMenuHeader({ header }: { readonly header: ColumnHeader }) 
           )}
         />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-56 p-1" aria-labelledby={headingId}>
-        <p
-          id={headingId}
-          className="m-0 truncate px-2 pt-1.5 pb-1 text-[10px] font-bold tracking-[0.06em] text-muted-foreground uppercase"
-        >
-          {header.label}
-        </p>
-        {header.canSort ? (
-          <>
-            <div role="group" aria-label="Sort">
-              <MenuButton
-                icon={<ArrowUp size={14} />}
-                checked={header.sorted === 'asc'}
-                onClick={() => {
-                  header.sort('asc');
-                  setOpen(false);
-                }}
-              >
-                Sort ascending
+      {filtering && header.filterEditor ? (
+        <PopoverContent align="start" className="p-0">
+          {header.filterEditor(() => setOpen(false))}
+        </PopoverContent>
+      ) : (
+        <PopoverContent align="start" className="w-56 p-1" aria-labelledby={headingId}>
+          <p
+            id={headingId}
+            className="m-0 truncate px-2 pt-1.5 pb-1 text-[10px] font-bold tracking-[0.06em] text-muted-foreground uppercase"
+          >
+            {header.label}
+          </p>
+          {header.canSort ? (
+            <>
+              <div role="group" aria-label="Sort">
+                <MenuButton
+                  icon={<ArrowUp size={14} />}
+                  checked={header.sorted === 'asc'}
+                  onClick={() => {
+                    header.sort('asc');
+                    setOpen(false);
+                  }}
+                >
+                  Sort ascending
+                </MenuButton>
+                <MenuButton
+                  icon={<ArrowDown size={14} />}
+                  checked={header.sorted === 'desc'}
+                  onClick={() => {
+                    header.sort('desc');
+                    setOpen(false);
+                  }}
+                >
+                  Sort descending
+                </MenuButton>
+              </div>
+              <MenuSeparator />
+            </>
+          ) : null}
+          {header.filterEditor ? (
+            <>
+              <MenuButton icon={<ListFilter size={14} />} onClick={() => setFiltering(true)}>
+                Filter by this column…
               </MenuButton>
-              <MenuButton
-                icon={<ArrowDown size={14} />}
-                checked={header.sorted === 'desc'}
-                onClick={() => {
-                  header.sort('desc');
-                  setOpen(false);
-                }}
-              >
-                Sort descending
-              </MenuButton>
-            </div>
-            <MenuSeparator />
-          </>
-        ) : null}
-        <MenuButton
-          icon={header.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-          disabled={!header.pinned && !header.hasRoomToStick}
-          note={
-            header.hasRoomToStick
-              ? undefined
-              : header.pinned
-                ? 'Scrolls until there is more room'
-                : 'Not enough room'
-          }
-          onClick={() => {
-            setOpen(false);
-            header.setPinned(!header.pinned);
-          }}
-        >
-          {header.pinned ? 'Unpin column' : 'Pin column'}
-        </MenuButton>
-        <MenuButton icon={<EyeOff size={14} />} onClick={hide}>
-          Hide column
-        </MenuButton>
-      </PopoverContent>
+              <MenuSeparator />
+            </>
+          ) : null}
+          <MenuButton
+            icon={header.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+            disabled={!header.pinned && !header.hasRoomToStick}
+            note={
+              header.hasRoomToStick
+                ? undefined
+                : header.pinned
+                  ? 'Scrolls until there is more room'
+                  : 'Not enough room'
+            }
+            onClick={() => {
+              setOpen(false);
+              header.setPinned(!header.pinned);
+            }}
+          >
+            {header.pinned ? 'Unpin column' : 'Pin column'}
+          </MenuButton>
+          <MenuButton icon={<EyeOff size={14} />} onClick={hide}>
+            Hide column
+          </MenuButton>
+        </PopoverContent>
+      )}
     </Popover>
   );
 }

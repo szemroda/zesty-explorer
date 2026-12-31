@@ -41,6 +41,7 @@ import {
   cellText,
   sortForColumn,
   visibleColumnIds,
+  statusColumnId,
 } from '../content-item-presentation';
 import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
@@ -460,7 +461,7 @@ function NestedTableContent(props: NestedTableProps) {
           columns.map((column) => [column.id, !next.hiddenColumns.has(column.id)]),
         ),
       ),
-      statusColumnHidden: next.hiddenColumns.has('$status'),
+      statusColumnHidden: next.hiddenColumns.has(statusColumnId),
       columnWidths: next.columnWidths,
       pinnedColumns: next.pinnedColumns,
     });
@@ -545,6 +546,7 @@ function NestedTableContent(props: NestedTableProps) {
           label={node.name}
           reference={node.reference}
           canExpand={canExpand}
+          filterContext={filterContext}
           onOpenDetails={onOpenDetails}
           itemCount={items.length}
           emptyContent={

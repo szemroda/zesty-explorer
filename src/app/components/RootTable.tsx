@@ -478,6 +478,7 @@ export function RootTable({
                 label={title}
                 reference={reference}
                 canExpand={canExpand}
+                filterContext={filterContext}
                 onOpenDetails={onOpenDetails}
                 itemCount={filteredItems.length}
                 stickyPagination
