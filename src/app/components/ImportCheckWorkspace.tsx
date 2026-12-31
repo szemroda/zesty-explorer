@@ -61,7 +61,9 @@ export function ImportCheckWorkspace({
   const groups = useMemo(() => summarize(check), [check]);
   const lines = useMemo(() => fileLines(check), [check]);
   const [findingId, setFindingId] = useState<string>();
-  const [showAll, setShowAll] = useState(() => !lines.some(needsAttention));
+  const [showAll, setShowAll] = useState(
+    () => !lines.some((line) => needsAttention(line, check.fileRejected)),
+  );
   const [search, setSearch] = useState('');
   // The line whose details are open; opened from the keyboard, they take focus.
   const [opened, setOpened] = useState<{ readonly line: number; readonly byKeyboard: boolean }>();
@@ -92,9 +94,9 @@ export function ImportCheckWorkspace({
       lines.filter((line) => {
         if (query.kind !== 'none') return matchesLineQuery(line, query);
         if (finding?.lines) return takesAnyLine(line, finding.lines);
-        return finding !== undefined || showAll || needsAttention(line);
+        return finding !== undefined || showAll || needsAttention(line, check.fileRejected);
       }),
-    [finding, lines, query, showAll],
+    [check, finding, lines, query, showAll],
   );
   // A filter can hide the chosen line; its details close with it.
   const selected = opened && visible.find((line) => line.line === opened.line);
@@ -103,7 +105,10 @@ export function ImportCheckWorkspace({
     () => finding && { columns: findingColumns(check, finding), issueKey: finding.issueKey },
     [check, finding],
   );
-  const attentionCount = useMemo(() => lines.filter(needsAttention).length, [lines]);
+  const attentionCount = useMemo(
+    () => lines.filter((line) => needsAttention(line, check.fileRejected)).length,
+    [check, lines],
+  );
 
   function pick(id: string) {
     setFindingId((current) => (current === id ? undefined : id));

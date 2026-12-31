@@ -49,10 +49,10 @@ export function takesAnyLine(entry: FileLine, lines: ReadonlySet<number>): boole
   return false;
 }
 
-/** Whether the line explains a difference between the line count and the items created. */
-export function needsAttention(entry: FileLine): boolean {
-  if (entry.kind !== 'record') return true;
-  return entry.row.outcome !== 'created' || entry.row.record.lineSpan > 1 || Boolean(entry.problem);
+/** Whether there is something to fix on the line. In a rejected file, only lines at fault count. */
+export function needsAttention(entry: FileLine, fileRejected: boolean): boolean {
+  if (entry.kind !== 'record') return entry.kind === 'unread';
+  return Boolean(entry.problem) || (!fileRejected && entry.row.outcome !== 'created');
 }
 
 /** Whether the physical line belongs to the header, which may span several. */

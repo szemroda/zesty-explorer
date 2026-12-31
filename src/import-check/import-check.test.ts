@@ -433,7 +433,9 @@ describe('file lines', () => {
         .map((entry) => entry.line);
 
     expect(lines.map((entry) => [entry.line, entry.kind])).toContainEqual([9, 'blank']);
-    expect(lines.filter((entry) => !needsAttention(entry)).map((entry) => entry.line)).toEqual([2]);
+    expect(
+      lines.filter((entry) => needsAttention(entry, false)).map((entry) => entry.line),
+    ).toEqual([3, 4, 5, 6, 7, 8, 12]);
     expect(parseLineQuery(' Line 11 ')).toEqual({ kind: 'line', line: 11 });
     expect(find('line 11')).toEqual([10]);
     expect(find('line 9')).toEqual([9]);
