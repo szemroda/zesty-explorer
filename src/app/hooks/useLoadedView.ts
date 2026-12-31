@@ -209,7 +209,10 @@ export function useLoadedView({
     [contentState, resolvedLanguage],
   );
   // Without a named language the view can't load until the default one is known.
-  const languagesFailure = language ? undefined : explorerFailure(languagesQuery.error);
+  const keepsLanguages =
+    languagesQuery.data !== undefined && !isTokenRejected(languagesQuery.error);
+  const languagesFailure =
+    language || keepsLanguages ? undefined : explorerFailure(languagesQuery.error);
   const [rootProgress, setRootProgress] = useState<CollectionLoadProgress>();
   const rootQueryKey =
     root && contentScope
@@ -319,9 +322,9 @@ export function useLoadedView({
     return rootLoadedView(root, contentScope, rootQuery.data, viewQuery.data);
   }, [contentScope, root, rootQuery.data, viewQuery.data, viewQuery.isPlaceholderData]);
   // A root that only failed to refresh keeps the items it loaded before.
-  const refreshFailed = rootQuery.data !== undefined && !isTokenRejected(rootQuery.error);
+  const keepsLoadedRoot = rootQuery.data !== undefined && !isTokenRejected(rootQuery.error);
   const rootFailure =
-    languagesFailure ?? (refreshFailed ? undefined : explorerFailure(rootQuery.error));
+    languagesFailure ?? (keepsLoadedRoot ? undefined : explorerFailure(rootQuery.error));
 
   const currentKeys = useMemo(
     () =>
@@ -364,10 +367,11 @@ export function useLoadedView({
       type: 'all',
       predicate: (query) => query.queryHash === rootQueryHash,
     });
-    return queryClient
-      .getQueryCache()
-      .findAll({ queryKey: collections, predicate: inView })
-      .every((query) => query.state.status !== 'error');
+    const cache = queryClient.getQueryCache();
+    return [
+      ...cache.findAll({ queryKey: ['languages', credentials.revision], type: 'active' }),
+      ...cache.findAll({ queryKey: collections, predicate: inView }),
+    ].every((query) => query.state.status !== 'error');
   }, [credentials.revision, currentKeys, queryClient, rootQueryHash]);
   const { refetch: refetchView } = viewQuery;
   const retryFailed = useCallback(async () => {

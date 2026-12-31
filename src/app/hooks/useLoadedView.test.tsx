@@ -241,6 +241,23 @@ describe('loaded view query', () => {
     expect(statuses()).toEqual(['complete', 'complete']);
   });
 
+  it('keeps the view when only its languages fail to refresh', async () => {
+    let online = true;
+    const { result } = renderLoadedView(
+      collectionApi({
+        loadCollectionSnapshot: loadSnapshot,
+        loadLanguages: () =>
+          online ? Effect.succeed([]) : Effect.fail({ kind: 'network', message: 'Unreachable' }),
+      }),
+      { language: undefined },
+    );
+    await waitFor(() => expect(result.current.status).toEqual({ kind: 'ready' }));
+
+    online = false;
+    await act(async () => expect(await result.current.refresh()).toBe(false));
+    expect(result.current.status).toEqual({ kind: 'ready' });
+  });
+
   it('shows the open view until its other content state loads, related collections too', async () => {
     let finishLoad = () => {};
     const published = new Promise<void>((resolve) => {
