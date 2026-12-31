@@ -88,10 +88,10 @@ export function contentItemColumns(
   };
   const zuid = technicalColumn('$id', 'ZUID', 160, (item) => item.id);
 
-  // The item's name leads, or its ZUID when no field names it; otherwise the ZUID follows the
-  // fields, where it stays out of the way of the content.
   return [
-    labelColumn ?? zuid,
+    // What tells items apart: the name, when a field holds one, and the ZUID.
+    ...(labelColumn ? [labelColumn] : []),
+    zuid,
     {
       kind: 'status',
       id: statusColumnId,
@@ -101,7 +101,6 @@ export function contentItemColumns(
       defaultWidth: 168,
     },
     ...schema.fields.filter((field) => field !== labelField).map(fieldColumn),
-    ...(labelColumn ? [zuid] : []),
     technicalColumn('$created', 'Created', 180, (item) => item.metadata.created),
     technicalColumn('$modified', 'Modified', 180, (item) => item.metadata.modified),
     {

@@ -120,10 +120,10 @@ describe('table export', () => {
     });
 
     expect(table).toEqual({
-      headers: ['Title', 'Body', 'Featured', 'Words', 'ZUID', 'Comments', 'Comments count'],
+      headers: ['Title', 'ZUID', 'Body', 'Featured', 'Words', 'Comments', 'Comments count'],
       rows: [
-        ['First', 'Hello world.\nOne\nTwo', 'Yes', 120, '7-a1', 'Ann', 1],
-        ['Second', null, 'No', 80, '7-a2', 'Cid', 1],
+        ['First', '7-a1', 'Hello world.\nOne\nTwo', 'Yes', 120, 'Ann', 1],
+        ['Second', '7-a2', null, 'No', 80, 'Cid', 1],
       ],
     });
   });

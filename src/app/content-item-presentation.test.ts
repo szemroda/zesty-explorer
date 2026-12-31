@@ -27,9 +27,9 @@ describe('content item presentation', () => {
 
     expect(columns.map(({ id, label, technical }) => [id, label, technical])).toEqual([
       ['title', 'Title', false],
+      ['$id', 'ZUID', true],
       ['$status', 'Status', false],
       ['score', 'Score', false],
-      ['$id', 'ZUID', true],
       ['$created', 'Created', true],
       ['$modified', 'Modified', true],
       ['$version', 'Version', true],
@@ -68,7 +68,7 @@ describe('content item presentation', () => {
     const visible = (saved: string[], statusHidden?: boolean) =>
       visibleColumnIds(columns, initialColumnVisibility(columns, saved, statusHidden));
 
-    expect(visible(['*'])).toEqual(['title', '$status', 'score', '$id']);
+    expect(visible(['*'])).toEqual(['title', '$id', '$status', 'score']);
     expect([...hiddenColumnIds(columns, ['*'])]).toEqual([
       '$created',
       '$modified',
@@ -76,7 +76,7 @@ describe('content item presentation', () => {
       '$meta.workflowStatus',
       '$raw',
     ]);
-    expect(visible(['title', '$id'])).toEqual(['title', '$status', '$id']);
+    expect(visible(['title', '$id'])).toEqual(['title', '$id', '$status']);
     expect(visible(['title'], true)).toEqual(['title']);
   });
 
