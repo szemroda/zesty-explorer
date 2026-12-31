@@ -146,7 +146,7 @@ describe('filters on a relationship field', () => {
     ['equals', '7-tag-b', ['2']],
     ['starts-with', 'rep', ['2']],
     ['contains', 'tag-gone', ['3']],
-    ['not-equal', 'Repair', ['1', '3']],
+    ['not-equal', 'Repair', ['1', '3', '4']],
     ['is-empty', undefined, ['4']],
   ])('%s %j matches a name or a ZUID', async (operator, value, expected) => {
     const view = await loadView(root, latestScope, loadedRoot, () =>

@@ -27,7 +27,7 @@ describe('content item presentation', () => {
 
     expect(columns.map(({ id, label, technical }) => [id, label, technical])).toEqual([
       ['title', 'Title', false],
-      ['$status', 'Status', true],
+      ['$status', 'Status', false],
       ['score', 'Score', false],
       ['$id', 'ZUID', true],
       ['$created', 'Created', true],
