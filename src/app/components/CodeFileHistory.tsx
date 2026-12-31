@@ -338,9 +338,9 @@ export function CodeFileHistory({
                       <CopyButton
                         variant="outline"
                         size="sm"
-                        text={shownText(selected)}
+                        text={selected.code}
                         name={`Source of version ${selected.number}`}
-                        label={presentation === 'formatted' ? 'Copy formatted' : 'Copy as saved'}
+                        label={presentation === 'formatted' ? 'Copy as saved' : 'Copy'}
                       />
                     ) : undefined
                   }
