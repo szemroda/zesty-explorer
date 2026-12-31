@@ -340,7 +340,7 @@ test('finds a file by its code and keeps that text out of the link', async ({ pa
   await page.getByRole('tab', { name: 'Code' }).click();
   await expect(fileButton(page, '/data/articles.json')).toBeVisible();
   const link = page.url();
-  await page.getByRole('searchbox', { name: 'Filter code files' }).fill('hero_image');
+  await page.getByRole('searchbox', { name: 'Filter code files' }).fill('getImage(800)');
   await expect(page.getByRole('heading', { name: 'In code · 1' })).toBeVisible();
   await page.keyboard.press('Enter');
 
@@ -348,5 +348,5 @@ test('finds a file by its code and keeps that text out of the link', async ({ pa
   await expect.poll(() => firstHighlightVisible(page)).toBe(true);
   const state = ViewCodec.decode(new URL(page.url()).hash);
   expect(page.url()).not.toBe(link);
-  expect(JSON.stringify(state)).not.toContain('hero_image');
+  expect(JSON.stringify(state)).not.toContain('getImage');
 });
