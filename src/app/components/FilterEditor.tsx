@@ -12,6 +12,7 @@ import {
   useId,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -33,8 +34,10 @@ import {
   type MissingFields,
 } from '../filter-fields';
 import { matchesTerms, searchTerms } from '../picker-list';
+import { suggestedNames, type RelatedName, type RelatedNameList } from '../related-names';
 import { useFilterDraft, type DraftValueProps } from '../hooks/useFilterDraft';
 import { cn, listNames, listText, plural } from '../lib/utils';
+import { Autocomplete } from './ui/autocomplete';
 import { Button } from './ui/button';
 import { Checkbox, CheckboxGroup } from './ui/checkbox';
 import { Combobox } from './ui/combobox';
@@ -56,6 +59,8 @@ interface FilterContext {
   /** The collection whose rows the filter keeps, e.g. `Articles`, used in the related-items hint. */
   readonly subject: string;
   readonly relatedNames: (field: CollectionField) => RelatedNames;
+  /** The names of the items a relationship field can hold, once their collection has loaded. */
+  readonly namesToSuggest: (field: CollectionField) => RelatedNameList | undefined;
   /** Says at the top of the editor what the filter affects, e.g. in a nested table. */
   readonly hint?: string | undefined;
   readonly fields: FilterFields;
@@ -430,6 +435,7 @@ function FilterEditor({
   label,
   subject,
   relatedNames,
+  namesToSuggest,
   hint,
   fields,
   countOptions,
@@ -569,6 +575,7 @@ function FilterEditor({
                 field={field}
                 condition={condition}
                 zuidsOnly={zuidsOnly}
+                namesToSuggest={namesToSuggest}
                 countOptions={(counted) => countOptions(counted, filter)}
               />
             ) : null}
@@ -753,6 +760,7 @@ interface ValueControlProps extends DraftValueProps {
   readonly condition: Condition;
   /** The view lacks the collection that names the related items this field holds. */
   readonly zuidsOnly: boolean;
+  readonly namesToSuggest: FilterContext['namesToSuggest'];
   readonly countOptions: (field: FilterField) => OptionCounts | undefined;
 }
 
@@ -769,6 +777,7 @@ function ValueControl({
   field,
   condition,
   zuidsOnly,
+  namesToSuggest,
   draft,
   problemInput,
   countOptions,
@@ -871,17 +880,106 @@ function ValueControl({
       </div>
     );
   }
+  const inputProps = {
+    ref: controlRef,
+    type,
+    inputMode,
+    'aria-label': `${label} value`,
+    'aria-invalid': invalid,
+    placeholder: valuePlaceholder(condition, zuidsOnly, field),
+    onKeyDown,
+  } as const;
+  // Only a whole name can match these conditions, so they suggest the names there are.
+  const takesName = condition.id === 'equals' || condition.id === 'not-equal';
+  if (takesName && field.field.kind === 'relationship') {
+    return (
+      <NameInput
+        {...inputProps}
+        nameList={namesToSuggest(field.field)}
+        value={draft.value}
+        onValueChange={(value) => onChange({ value })}
+      />
+    );
+  }
   return (
     <Input
-      ref={controlRef}
-      type={type}
-      inputMode={inputMode}
-      aria-label={`${label} value`}
-      aria-invalid={invalid}
-      placeholder={valuePlaceholder(condition, zuidsOnly, field)}
+      {...inputProps}
       value={draft.value}
       onChange={(event) => onChange({ value: event.target.value })}
-      onKeyDown={onKeyDown}
     />
+  );
+}
+
+const suggestionLimit = 8;
+
+interface NameInputProps extends Omit<ComponentProps<typeof Input>, 'onChange'> {
+  /** Undefined until the related items have loaded. */
+  readonly nameList: RelatedNameList | undefined;
+  readonly value: string;
+  readonly onValueChange: (value: string) => void;
+}
+
+/**
+ * Suggests the names of related items under the value input. Any text is taken: Enter submits
+ * what was typed, unless the arrow keys chose a suggestion, which it then fills in.
+ */
+function NameInput({ nameList, value, onValueChange, onKeyDown, ...props }: NameInputProps) {
+  const chosen = useRef<RelatedName | undefined>(undefined);
+  const suggestions = nameList ? suggestedNames(nameList, value, suggestionLimit) : [];
+  return (
+    <Autocomplete.Root
+      items={suggestions}
+      mode="none"
+      value={value}
+      onValueChange={onValueChange}
+      onItemHighlighted={(next) => {
+        chosen.current = next;
+      }}
+      itemToStringValue={({ name }) => name}
+      highlightItemOnHover={false}
+      openOnInputClick
+    >
+      <Autocomplete.Input
+        {...props}
+        render={<Input />}
+        onKeyDown={(event) => {
+          // With no suggestions open, Escape closes the editor rather than emptying the input.
+          if (event.key === 'Escape' && event.currentTarget.ariaExpanded !== 'true') {
+            event.preventBaseUIHandler();
+          }
+          if (event.key !== 'Enter' || !chosen.current) onKeyDown?.(event);
+        }}
+      />
+      {nameList && value.trim() !== '' && !nameList.recognizes(value) ? (
+        <p
+          className="mx-1 mt-1.5 mb-0 text-[11px] leading-snug text-muted-foreground"
+          role="status"
+        >
+          No exact name found. Choose a suggestion or try “contains”.
+        </p>
+      ) : null}
+      <Autocomplete.Portal>
+        <Autocomplete.Positioner className="isolate z-50" sideOffset={4}>
+          <Autocomplete.Popup className="max-h-56 w-[var(--anchor-width)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl data-empty:hidden">
+            <Autocomplete.List className="outline-none">
+              {(suggestion: RelatedName) => (
+                <Autocomplete.Item
+                  key={suggestion.name}
+                  value={suggestion}
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-surface-menu-hover data-highlighted:bg-surface-menu-hover"
+                >
+                  <span className="min-w-0 flex-1 truncate">{suggestion.name}</span>
+                  {suggestion.itemCount > 1 ? (
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {plural(suggestion.itemCount, 'item', 'items')}
+                    </span>
+                  ) : null}
+                </Autocomplete.Item>
+              )}
+            </Autocomplete.List>
+          </Autocomplete.Popup>
+        </Autocomplete.Positioner>
+      </Autocomplete.Portal>
+    </Autocomplete.Root>
   );
 }

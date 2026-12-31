@@ -33,6 +33,7 @@ import {
   type LoadedView,
 } from './load-view';
 import type { FilterListContext, RelatedNames } from './components/FilterEditor';
+import { relatedNameList, type RelatedNameList } from './related-names';
 
 type Schemas = ReadonlyMap<CollectionNodeId, CollectionSchema>;
 
@@ -96,21 +97,32 @@ export function tableFilterContext(options: TableFilterOptions): TableFilters {
   const failedAmong = (nodes: readonly CollectionNode[]) =>
     nodesByLoadState(nodes, loadedView, contentScope).failed;
 
+  // The nodes that show the collection a relationship field points to.
+  const namingNodes = (field: CollectionField) =>
+    flattenCollectionNodes(root).filter(
+      ({ reference }) => reference.modelZuid === field.relatedModelZuid,
+    );
+
   function relatedNames(field: CollectionField): RelatedNames {
     if (field.kind !== 'relationship') return { kind: 'known' };
     if (lacksRelatedNames(field, root)) return { kind: findingRelated ? 'finding' : 'not-in-view' };
-    const naming = flattenCollectionNodes(root).filter(
-      ({ reference }) => reference.modelZuid === field.relatedModelZuid,
-    );
-    const failed = failedAmong(naming)[0];
+    const failed = failedAmong(namingNodes(field))[0];
     return failed ? { kind: 'failed', collection: failed.name } : { kind: 'known' };
   }
+
+  function namesToSuggest(field: CollectionField): RelatedNameList | undefined {
+    const [node] = field.kind === 'relationship' ? namingNodes(field) : [];
+    const snapshot = node && loadedSnapshot(node, loadedView, contentScope);
+    return snapshot && relatedNameList(snapshot);
+  }
+
   // The editor and the chips see the search as the first filter; writes split it back out.
   const currentSearch = freeText.trim() ? searchFilter(freeText) : undefined;
   return {
     label: options.label,
     subject: options.subject,
     relatedNames,
+    namesToSuggest,
     withoutPublications: (filter) => withoutPublications(publicationsRead(node, [filter]), graph),
     failedFor: (filter) =>
       failedAmong(

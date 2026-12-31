@@ -137,7 +137,7 @@ export function isBlankText(value: string): boolean {
   return stripHtml(text) === '' && !wordlessContent.test(text);
 }
 
-function normalizedText(value: string): string {
+export function normalizedText(value: string): string {
   return stripHtml(value).toLowerCase();
 }
 
