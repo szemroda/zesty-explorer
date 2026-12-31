@@ -93,7 +93,7 @@ export function contentItemColumns(
       kind: 'status',
       id: '$status',
       label: 'Status',
-      technical: true,
+      technical: false,
       sortable: false,
       defaultWidth: 168,
     },
