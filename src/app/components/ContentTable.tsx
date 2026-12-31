@@ -7,10 +7,12 @@ import {
   use,
   useCallback,
   useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import type { CollectionReference, ContentItem } from '../../domain';
+import { searchPhrases } from '../../explorer-core';
 import {
   actionsColumnId,
   columnsMenuAttribute,
@@ -29,9 +31,10 @@ import {
 } from '../content-item-presentation';
 import { columnFilterField } from '../filter-fields';
 import { unseenSearchHits, type TableSearch } from '../search-hits';
+import { termsPattern } from '../picker-list';
 import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
-import { useSearchHighlight } from '../hooks/useSearchHighlight';
+import { useTextHighlight } from '../hooks/useTextHighlight';
 import { cn, formatCount } from '../lib/utils';
 import { ColumnMenuHeader } from './ColumnMenu';
 import { FilterListEditor, type FilterListContext } from './FilterEditor';
@@ -335,7 +338,12 @@ export function ContentTableGrid({
   const foundInColumn =
     shownColumns.find(({ column }) => column.lead) ??
     shownColumns.find(({ column }) => column.kind === 'value');
-  useSearchHighlight(scroller, searchableCells, search.freeText);
+  const { freeText } = search;
+  const foundWords = useMemo(() => {
+    const phrases = searchPhrases(freeText);
+    return phrases.length > 0 ? termsPattern(phrases) : undefined;
+  }, [freeText]);
+  useTextHighlight(scroller, searchableCells, foundWords);
   const pinnedWidths = pinnedColumns.map((column) => column.getSize());
   const stickyCount = stickyColumnCount(pinnedWidths, scrollerWidth);
   const stickyWidth = pinnedWidths.slice(0, stickyCount).reduce((sum, width) => sum + width, 0);

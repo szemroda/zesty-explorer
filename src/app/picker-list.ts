@@ -22,13 +22,18 @@ export function matchesTerms(terms: readonly string[], texts: readonly string[])
   return terms.every((term) => searched.includes(term));
 }
 
+/** Finds any of the terms, ignoring case and how much space is between their words. */
+export function termsPattern(terms: readonly string[]): RegExp {
+  const patterns = terms
+    .toSorted((left, right) => right.length - left.length)
+    .map((term) => term.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/\s+/g, '\\s+'));
+  return new RegExp(patterns.join('|'), 'gi');
+}
+
 /** Splits text around the matched terms: every second part, from index 1, is a match. */
 export function splitByTerms(text: string, terms: readonly string[]): readonly string[] {
   if (terms.length === 0) return [text];
-  const patterns = terms
-    .toSorted((left, right) => right.length - left.length)
-    .map((term) => term.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
-  return text.split(new RegExp(`(${patterns.join('|')})`, 'gi'));
+  return text.split(new RegExp(`(${termsPattern(terms).source})`, 'gi'));
 }
 
 /**

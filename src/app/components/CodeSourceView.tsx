@@ -48,7 +48,9 @@ import {
   type CollectionTone,
   type ToneLookup,
 } from '../code-presentation';
-import { useClosestOffscreenLine, type OffscreenLine } from '../hooks/useClosestOffscreenLine';
+import { useOffscreenLine, type OffscreenLine } from '../hooks/useOffscreenLine';
+import { termsPattern } from '../picker-list';
+import { matchingRanges, useTextHighlight } from '../hooks/useTextHighlight';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
 import { CopyButton } from './CopyButton';
@@ -93,8 +95,8 @@ interface CodeSourceViewProps {
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
-// Fading thousands of lines at once makes hovering an entry stutter.
-const maxFadingLines = 500;
+// Dimming the other lines of a longer source makes hovering an entry stutter.
+const maxDimmedLines = 500;
 
 const accessLabels: Readonly<Record<CollectionAccess, string>> = {
   loop: 'loop',
@@ -156,7 +158,17 @@ export function CodeSourceView({
   );
   const activeTone = toneForTarget(active, analysis.steps, toneFor);
   const codeRef = useRef<HTMLDivElement>(null);
-  const offscreen = useClosestOffscreenLine(codeRef, matches);
+  const foundPattern = useMemo(
+    () => (find && pinned && isTextTarget(pinned) ? termsPattern([find.text]) : undefined),
+    [find, pinned],
+  );
+  useTextHighlight(codeRef, codeText, foundPattern);
+  // Found text leads on from match to match; other highlights only point to the closest line.
+  const offscreen = useOffscreenLine(
+    codeRef,
+    matches,
+    foundPattern && !hovered ? 'next' : 'closest',
+  );
   const usageCard = useRef<HTMLElement>(null);
   const notRecognized = useRef<HTMLElement>(null);
   const { usage, steps } = analysis;
@@ -198,7 +210,17 @@ export function CodeSourceView({
     const visible =
       top >= container.scrollTop &&
       top + line.offsetHeight <= container.scrollTop + container.clientHeight;
-    if (!visible) container.scrollTo?.({ top: Math.max(0, top - container.clientHeight / 4) });
+    const [found] = foundPattern ? matchingRanges(line.querySelector(codeText)!, foundPattern) : [];
+    const left =
+      found && hiddenSideways(container, found) ? sidewaysTo(container, found) : undefined;
+    if (visible && left === undefined) return;
+    const far = left !== undefined && Math.abs(left - container.scrollLeft) > maxSmoothScroll;
+    container.scrollTo?.({
+      // A smooth scroll along a very long line takes seconds.
+      ...(far ? { behavior: 'instant' } : {}),
+      ...(visible ? {} : { top: Math.max(0, top - container.clientHeight / 4) }),
+      ...(left === undefined ? {} : { left }),
+    });
   };
   const entryProps = (target: string, card: Card) => ({
     active: active === target,
@@ -307,45 +329,19 @@ export function CodeSourceView({
             role="region"
             aria-label="Source lines"
             tabIndex={0}
-            className="focus-visible:ring-ring/45 relative min-h-0 flex-1 overflow-auto py-2 font-mono motion-safe:scroll-smooth text-[12.5px] leading-6 outline-none [tab-size:2] focus-visible:ring-2 focus-visible:ring-inset"
+            className="focus-visible:ring-ring/45 relative min-h-0 flex-1 scroll-pl-12 overflow-auto py-2 font-mono motion-safe:scroll-smooth text-[12.5px] leading-6 outline-none [tab-size:2] focus-visible:ring-2 focus-visible:ring-inset"
             data-testid="code-lines"
           >
-            {lines.map((line, index) => {
-              const matched = matches?.has(index);
-              return (
-                <div
-                  key={index}
-                  data-line={index}
-                  {...(matched ? { 'data-highlighted': '' } : {})}
-                  className={cn(
-                    'flex',
-                    lines.length <= maxFadingLines && 'motion-safe:transition-opacity',
-                    matches?.size && !matched && 'opacity-35',
-                    matched && activeTone.row,
-                  )}
-                >
-                  <span className="text-muted-foreground w-12 shrink-0 pr-3 text-right select-none">
-                    {index + 1}
-                  </span>
-                  <span
-                    className={cn(
-                      'min-w-0 pr-4',
-                      presentation === 'saved' ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
-                    )}
-                  >
-                    <IndentGuides count={line.indent} />
-                    <LineTokens
-                      line={line}
-                      saved={presentation === 'saved'}
-                      toneFor={toneFor}
-                      onSelect={togglePin}
-                      snippetFiles={snippetFiles}
-                      onOpenInclude={openInclude}
-                    />
-                  </span>
-                </div>
-              );
-            })}
+            <SourceLines
+              lines={lines}
+              saved={presentation === 'saved'}
+              matches={matches}
+              matchClassName={activeTone.row}
+              toneFor={toneFor}
+              onSelect={togglePin}
+              snippetFiles={snippetFiles}
+              onOpenInclude={openInclude}
+            />
           </div>
           {offscreen ? (
             <OffscreenLineHint
@@ -599,9 +595,89 @@ type Card = 'usage' | 'steps';
 const cardHeader = 'bg-card sticky top-0 z-10 -mx-4 px-4 pt-4 pb-2';
 
 // Says where the closest highlighted line is while none is in view.
+/** The part of a line that holds its code, without the line number. */
+const codeText = '[data-code-text]';
+
+const gutterWidth = 48;
+const maxSmoothScroll = 3000;
+
+function hiddenSideways(container: HTMLElement, range: Range): boolean {
+  const pane = container.getBoundingClientRect();
+  const text = range.getBoundingClientRect();
+  return text.left < pane.left + gutterWidth || text.right > pane.left + container.clientWidth;
+}
+
+// The scroll offset that shows the text a quarter of the way into the pane.
+function sidewaysTo(container: HTMLElement, range: Range): number {
+  const offset = range.getBoundingClientRect().left - container.getBoundingClientRect().left;
+  return Math.max(0, container.scrollLeft + offset - gutterWidth - container.clientWidth / 4);
+}
+
+/**
+ * Numbered source lines, as wide as the longest one. The numbers stay at the left edge while the
+ * lines scroll sideways, unless `saved`, which wraps long lines instead.
+ */
+export function SourceLines({
+  lines,
+  saved,
+  matches,
+  matchClassName,
+  ...actions
+}: TokenActions & {
+  readonly lines: readonly DisplayLine[];
+  readonly saved: boolean;
+  /** The highlighted lines, by index. */
+  readonly matches?: ReadonlySet<number> | undefined;
+  readonly matchClassName?: string;
+}) {
+  const dims = matches !== undefined && matches.size > 0 && lines.length <= maxDimmedLines;
+  return (
+    <div className={saved ? undefined : 'w-max min-w-full'}>
+      {lines.map((line, index) => {
+        const matched = matches?.has(index);
+        return (
+          <div
+            key={index}
+            data-line={index}
+            {...(matched ? { 'data-highlighted': '' } : {})}
+            className={cn(
+              'flex',
+              lines.length <= maxDimmedLines && 'motion-safe:transition-opacity',
+              dims && !matched && 'opacity-35',
+              matched && matchClassName,
+            )}
+          >
+            <span className="bg-surface-recessed sticky left-0 z-1 w-12 shrink-0 select-none">
+              <span
+                className={cn(
+                  'text-muted-foreground block h-full pr-3 text-right',
+                  matched && matchClassName,
+                )}
+              >
+                {index + 1}
+              </span>
+            </span>
+            <span
+              data-code-text=""
+              className={cn(
+                'min-w-0 pr-4',
+                saved ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
+              )}
+            >
+              <IndentGuides count={line.indent} />
+              <LineTokens line={line} saved={saved} {...actions} />
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function OffscreenLineHint({
   line,
   above,
+  wraps,
   onGo,
 }: OffscreenLine & { readonly onGo: (() => void) | undefined }) {
   const className = cn(
@@ -611,7 +687,7 @@ function OffscreenLineHint({
   const Arrow = above ? ArrowUp : ArrowDown;
   const label = (
     <>
-      Line {line + 1} <Arrow size={13} aria-hidden="true" />
+      {wraps ? 'First match' : `Line ${line + 1}`} <Arrow size={13} aria-hidden="true" />
     </>
   );
   if (onGo) {
@@ -620,7 +696,7 @@ function OffscreenLineHint({
         variant="outline"
         size="sm"
         className={className}
-        aria-label={`Go to line ${line + 1}`}
+        aria-label={wraps ? 'Go to the first match' : `Go to line ${line + 1}`}
         onClick={onGo}
       >
         {label}
@@ -652,7 +728,7 @@ function moveBetweenEntries(event: ReactKeyboardEvent<HTMLElement>) {
   entries[move(index, entries.length)]?.focus();
 }
 
-export function IndentGuides({ count }: { readonly count: number }) {
+function IndentGuides({ count }: { readonly count: number }) {
   return Array.from({ length: count }, (_, guide) => (
     <span
       key={guide}
@@ -683,7 +759,7 @@ interface TokenActions {
   readonly onOpenInclude?: (fileId: CodeFileZuid, include: string) => void;
 }
 
-export function LineTokens({
+function LineTokens({
   line,
   saved,
   ...actions

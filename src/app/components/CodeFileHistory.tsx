@@ -20,8 +20,7 @@ import {
   type VersionNumberPair,
 } from '../item-version-comparison';
 import { authorLabel, savedDescription, searchVersionOptions } from '../item-version-preview';
-import { cn } from '../lib/utils';
-import { IndentGuides, LineTokens, type SourcePresentation } from './CodeSourceView';
+import { SourceLines, type SourcePresentation } from './CodeSourceView';
 import { CopyButton } from './CopyButton';
 import { SideBySideComparison } from './ItemVersionComparison';
 import {
@@ -346,25 +345,13 @@ function VersionSourceLines({
   readonly toneFor: ToneLookup;
 }) {
   const saved = presentation === 'saved';
-  const lines = saved ? source.saved : source.formatted;
   return (
     <div className="mt-3 overflow-auto rounded-lg border border-border bg-surface-recessed py-2 font-mono text-[12px] leading-6 [tab-size:2]">
-      {lines.map((line, index) => (
-        <div key={index} className="flex">
-          <span className="w-12 shrink-0 pr-3 text-right text-muted-foreground/60 select-none">
-            {index + 1}
-          </span>
-          <span
-            className={cn(
-              'min-w-0 pr-4',
-              saved ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
-            )}
-          >
-            <IndentGuides count={line.indent} />
-            <LineTokens line={line} saved={saved} toneFor={toneFor} />
-          </span>
-        </div>
-      ))}
+      <SourceLines
+        lines={saved ? source.saved : source.formatted}
+        saved={saved}
+        toneFor={toneFor}
+      />
     </div>
   );
 }
