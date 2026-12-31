@@ -208,6 +208,22 @@ describe('recursive collection tables', () => {
     ).toHaveLength(1);
   });
 
+  it('copies the focused cell, leaving selected text and blank cells to the browser', () => {
+    render(rootTable());
+    const copyFrom = (element: HTMLElement) => {
+      const setData = vi.fn();
+      fireEvent.copy(element, { clipboardData: { setData } });
+      return setData.mock.calls;
+    };
+    const name = within(rootRegion()).getAllByRole('button', { name: /^Parent/ })[0]!;
+    expect(copyFrom(name)).toEqual([['text/plain', name.textContent]]);
+    expect(copyFrom(screen.getAllByRole('button', { name: /^Open details/ })[0]!)).toEqual([]);
+
+    window.getSelection()?.selectAllChildren(name);
+    expect(copyFrom(name)).toEqual([]);
+    window.getSelection()?.removeAllRanges();
+  });
+
   it('mounts related rows only after their parent expands', async () => {
     const onOpenDetails = vi.fn();
     render(rootTable({ onOpenDetails }));

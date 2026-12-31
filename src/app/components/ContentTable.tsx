@@ -32,6 +32,7 @@ import {
 import { columnFilterField } from '../filter-fields';
 import { unseenSearchHits, type TableSearch } from '../search-hits';
 import { termsPattern } from '../picker-list';
+import { useCellCopy } from '../hooks/useCellCopy';
 import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
 import { useTextHighlight } from '../hooks/useTextHighlight';
@@ -280,6 +281,7 @@ export function ContentTableGrid({
   const scroller = useRef<HTMLDivElement>(null);
   const { startAtTop, keepRow, reveal } = useReadingPlace(scroller, dock);
   const navigation = useGridNavigation(scroller, reveal);
+  const { copied, onCopy } = useCellCopy();
   const hintId = useId();
   // Set once the user pages or sorts, so only the table they used announces its rows.
   const [announced, setAnnounced] = useState<'page' | 'sort'>();
@@ -376,6 +378,7 @@ export function ContentTableGrid({
             role="grid"
             tabIndex={-1}
             {...navigation}
+            onCopy={onCopy}
             className="border-separate border-spacing-0 text-xs outline-none"
             style={{
               width: `max(100%, ${table.getTotalSize()}px)`,
@@ -494,10 +497,14 @@ export function ContentTableGrid({
         />
       </div>
       <span id={hintId} hidden>
-        Use arrow keys to move between cells and actions. Tab leaves this grid.
+        Use arrow keys to move between cells and actions. The copy shortcut copies a cell. Tab
+        leaves this grid.
       </span>
       <span className="sr-only" role="status">
         {announced ? rowsAnnouncement(table, label, itemCount, announced) : ''}
+      </span>
+      <span className="sr-only" role="status">
+        {copied ? 'Copied' : ''}
       </span>
       <ContentTablePagination
         table={table}

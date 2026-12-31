@@ -327,7 +327,8 @@ export function managerItemUrl(
   return `${reference.managerBaseUrl}/${reference.area}/${reference.modelZuid}/${itemId}`;
 }
 
-const noValue = '\u2014';
+/** Stands for a value that has nothing to show. */
+export const noValue = '\u2014';
 
 /** Whether a value has nothing to show but a dash. */
 export function isBlankValue(value: unknown): boolean {

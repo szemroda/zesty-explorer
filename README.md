@@ -90,8 +90,8 @@ V1 assumes one open tab: multiple tabs can multiply the request rate, and a cool
 - A table is one tab stop. Arrow keys, `Home`, `End`, `Page Up`, and `Page Down` move between its cells and their buttons, and `Escape` returns from a related table to the row it belongs to.
 - `Search`, or `/`, finds items that hold every word you type, in any of their fields or their related items'. Put words in double quotes to find them as one phrase. A whole ZUID finds its item. Found words are tinted, and an item whose row does not show them says where they are, e.g. `Found in Authors › Bio`. `Filter` tests one field; find it by any words of its name, API name, or collection, or pick `Filter by this column…` in a column header's menu.
 - `Columns` chooses what a table shows. Type to find a column; `Show all content` adds every content field, and `Reset to default` restores the content fields, `Status`, and `ZUID`.
-- Hover or click a cut off cell, or press `Enter` on it, to read all of it.
-- Pinned columns stay in place while a table scrolls sideways, as long as 240 pixels remain for the other columns.
+- Hover or click a cut off cell, or press `Enter` on it, to read all of it. `Ctrl+C` or `Cmd+C` copies the whole value of the focused cell.
+- The column that names an item starts out pinned. Pinned columns stay in place while a table scrolls sideways, as long as 240 pixels remain for the other columns.
 - A collection node shares its filters, columns, widths, and sorting across every rendered occurrence. Nested page numbers and expanded rows remain local UI state.
 - An item's name, or its details button, opens read-only item history. Choose any saved version to inspect its content fields, technical metadata, and raw JSON together; status badges identify the latest saved, currently published, and scheduled versions when Zesty returns that information. Save times use the browser's locale and time zone, and authors appear when the active session can resolve them.
 - `Compare` shows what changed between two saved versions; `Compare published with latest` picks that pair. Search saved versions by number (`v7` finds only version 7), author, or status.

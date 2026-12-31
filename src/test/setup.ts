@@ -8,6 +8,8 @@ if (typeof window !== 'undefined') {
   window.scrollBy = () => undefined;
   Element.prototype.scrollBy = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
+  // Nor does it animate.
+  Element.prototype.animate = () => ({}) as Animation;
 }
 
 // Vitest globals are off, so Testing Library cannot register its own cleanup.
