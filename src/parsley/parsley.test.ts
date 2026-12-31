@@ -66,14 +66,17 @@ function lineText(line: DisplayLine): string {
   return line.tokens.map((token) => token.text).join('');
 }
 
-// The formatted source, each line indented two spaces per level.
+// The formatted source, each line indented two spaces per level. Search and history lay it out
+// without annotations, which has to give the same lines.
 function format(source: string, mode?: 'json' | 'markup', fileName = '/x') {
   const { document, analysis } = explain(source);
-  return formattedLines(
-    document,
-    analysis.annotations,
-    mode ?? sourceModeFor(fileName, document),
-  ).map((line) => '  '.repeat(line.indent) + lineText(line));
+  const layout = (annotations: typeof analysis.annotations) =>
+    formattedLines(document, annotations, mode ?? sourceModeFor(fileName, document)).map(
+      (line) => '  '.repeat(line.indent) + lineText(line),
+    );
+  const lines = layout(analysis.annotations);
+  expect(layout([])).toEqual(lines);
+  return lines;
 }
 
 // The messy one-line endpoint from the accepted prototype, with a relationship and a separator.
