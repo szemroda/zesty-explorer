@@ -1,5 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { cors, fulfillPage, modelFields, pasteUrl, rawItem, signIn } from './helpers';
+import { pasteUrl, signIn } from './helpers';
+import {
+  installLargeInstance,
+  largeCollectionUrl,
+  largeInstanceUrl,
+  longFileLines,
+} from './large-fixtures';
 
 interface BrowserMetrics {
   readonly longTasks: number[];
@@ -50,6 +56,45 @@ async function searchUntilPaint(
   }, expectedCount);
 }
 
+interface ChangeTiming {
+  readonly painted: number;
+  readonly settled: number;
+}
+
+/** Times a click to its first paint, and until `selector` matches `count` elements for good. */
+async function changeTimingAfterClick(
+  locator: Locator,
+  selector: string,
+  count: number,
+): Promise<ChangeTiming> {
+  return locator.evaluate(
+    async (element, expected) => {
+      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const started = performance.now();
+      (element as HTMLElement).click();
+      await frame();
+      await frame();
+      const painted = performance.now() - started;
+      while (document.querySelectorAll(expected.selector).length !== expected.count) {
+        if (performance.now() - started > 5_000) throw new Error('The change did not settle.');
+        await frame();
+      }
+      return { painted, settled: performance.now() - started };
+    },
+    { selector, count },
+  );
+}
+
+function summarizeChanges(timings: readonly ChangeTiming[]) {
+  const painted = timings.map((timing) => timing.painted);
+  const settled = timings.map((timing) => timing.settled);
+  return {
+    p50: percentile(painted, 0.5),
+    p95: percentile(painted, 0.95),
+    settledP95: percentile(settled, 0.95),
+  };
+}
+
 async function nextPaintAfterClick(locator: Locator): Promise<number> {
   return locator.evaluate(async (element) => {
     const started = performance.now();
@@ -61,57 +106,28 @@ async function nextPaintAfterClick(locator: Locator): Promise<number> {
   });
 }
 
-const rootItems = Array.from({ length: 10_000 }, (_, index) => ({
-  ...rawItem(`7-performance-${String(index).padStart(6, '0')}`, {
-    title: `Performance item ${index}`,
-    score: (index * 7_919) % 10_000,
-    childRef: '7-performance-child',
-  }),
-  meta: {
-    ZUID: `7-performance-${String(index).padStart(6, '0')}`,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: `2026-02-${String((index % 28) + 1).padStart(2, '0')}T00:00:00.000Z`,
-    version: 1,
-  },
-}));
-const childItems = [rawItem('7-performance-child', { title: 'Performance child' })];
-const models = ['6-performance-root', '6-performance-child'].map((ZUID) => ({
-  ZUID,
-  label: ZUID,
-  name: ZUID.slice(2),
-  type: 'pageset',
-}));
-const rootFields = modelFields('root', [
-  ['title', 'Title', 'text'],
-  ['score', 'Score', 'number'],
-  ['childRef', 'Child', 'relationship', '6-performance-child'],
-]);
-const childFields = modelFields('child', [['title', 'Title', 'text']]);
-
-async function installPerformanceApi(page: Page) {
-  await page.route('https://accounts.api.zesty.io/v1/instances', async (route) => {
-    await route.fulfill({ headers: cors, json: { data: [] } });
-  });
-  await page.route('https://8-performance.api.zesty.io/**', async (route) => {
-    if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: cors });
-      return;
-    }
-    const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/content/models')) {
-      await route.fulfill({ headers: cors, json: { data: models } });
-      return;
-    }
-    const child = url.pathname.includes('6-performance-child');
-    if (url.pathname.endsWith('/fields')) {
-      await route.fulfill({ headers: cors, json: { data: child ? childFields : rootFields } });
-      return;
-    }
-    const limit = Number(url.searchParams.get('limit') ?? 2_500);
-    const pageNumber = Number(url.searchParams.get('page') ?? 1);
-    const data = child ? childItems : rootItems;
-    await fulfillPage(route, data.slice((pageNumber - 1) * limit, pageNumber * limit));
-  });
+/** Types `text` into the focused field and times each key press until its change is painted. */
+async function keyPressTimings(page: Page, text: string): Promise<readonly number[]> {
+  const samples: number[] = [];
+  for (const key of text) {
+    const painted = await page.evaluateHandle(() => {
+      const timing = new Promise<number>((resolve) => {
+        document.addEventListener(
+          'keydown',
+          // The event's own time counts what it waited for the page to answer.
+          ({ timeStamp }) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => resolve(performance.now() - timeStamp)),
+            ),
+          { once: true, capture: true },
+        );
+      });
+      return { timing };
+    });
+    await page.keyboard.press(key);
+    samples.push(await painted.evaluate(({ timing }) => timing));
+  }
+  return samples;
 }
 
 test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
@@ -122,9 +138,9 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
       metrics.__zestyMetrics.longTasks.push(...entries.getEntries().map((entry) => entry.duration));
     }).observe({ type: 'longtask', buffered: true });
   });
-  await installPerformanceApi(page);
+  await installLargeInstance(page);
   await signIn(page);
-  await pasteUrl(page, 'https://8-performance.manager.zesty.io/content/6-performance-root');
+  await pasteUrl(page, largeCollectionUrl);
   await page.getByRole('button', { name: /^Open (?!a collection$|URL$)/ }).click();
   await expect(page.getByText('10,000 items', { exact: true })).toBeVisible();
 
@@ -167,18 +183,19 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
   await page.waitForTimeout(350);
 
   // Each sample opens the Score menu, then times the sort from the click to the next paint.
-  const sortSamples: number[] = [];
+  const pageRows = 'tbody > tr[data-grid-row]';
+  const sortSamples: ChangeTiming[] = [];
   for (let index = 0; index < 21; index += 1) {
     await page.getByRole('button', { name: /^Score/ }).click();
     const direction = index % 2 === 0 ? 'Sort ascending' : 'Sort descending';
-    const sample = await nextPaintAfterClick(page.getByRole('button', { name: direction }));
+    const sample = await changeTimingAfterClick(
+      page.getByRole('button', { name: direction }),
+      pageRows,
+      100,
+    );
     if (index > 0) sortSamples.push(sample);
   }
-  const sortTiming = {
-    p50: percentile(sortSamples, 0.5),
-    p95: percentile(sortSamples, 0.95),
-    samples: sortSamples,
-  };
+  const sortTiming = summarizeChanges(sortSamples);
 
   await page.getByRole('button', { name: /^Add related collections to / }).click();
   await page.getByRole('button', { name: 'Other collection or custom relationship…' }).click();
@@ -249,4 +266,52 @@ test('reports loaded-data browser p50 and p95 budgets', async ({ page }) => {
   expect(expansionTiming.p95).toBeLessThan(100);
   expect(expansionTiming.p95).toBeLessThan(40 * 2);
   expect(await page.locator('tbody > tr').count()).toBeLessThanOrEqual(100);
+});
+
+test('keeps typing and switching quick beside a long code file', async ({ page }) => {
+  await installLargeInstance(page);
+  await signIn(page);
+  await pasteUrl(page, largeInstanceUrl);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  await page.getByRole('button', { name: /file-0\.html/ }).click();
+  const source = page.getByTestId('code-lines');
+  await expect(source.locator('[data-line]')).not.toHaveCount(0);
+  const lastLine = source.locator('[data-line]').last();
+  await expect(lastLine).toContainText('end-each');
+
+  await page.getByPlaceholder('Filter by name or URL').focus();
+  const filterSamples = await keyPressTimings(page, 'file-12');
+
+  const presentation = page.getByRole('group', { name: 'Source presentation' });
+  const lineCounts = { 'As saved': longFileLines.saved, Formatted: longFileLines.formatted };
+  const presentationSamples: ChangeTiming[] = [];
+  for (const name of ['As saved', 'Formatted', 'As saved', 'Formatted'] as const) {
+    presentationSamples.push(
+      await changeTimingAfterClick(
+        presentation.getByRole('button', { name }),
+        '[data-line]',
+        lineCounts[name],
+      ),
+    );
+  }
+
+  await page.getByRole('button', { name: 'Add a query parameter' }).click();
+  await page.getByLabel('Parameter name').last().focus();
+  const parameterSamples = await keyPressTimings(page, 'category');
+
+  const timings = {
+    fileFilter: percentile(filterSamples, 0.95),
+    presentation: summarizeChanges(presentationSamples),
+    parameter: percentile(parameterSamples, 0.95),
+  };
+  console.info(
+    'BROWSER PERF code tab',
+    timings,
+    'lines',
+    await source.locator('[data-line]').count(),
+  );
+  expect(timings.fileFilter).toBeLessThan(60);
+  expect(timings.presentation.p95).toBeLessThan(60);
+  expect(timings.presentation.settledP95).toBeLessThan(1_500);
+  expect(timings.parameter).toBeLessThan(60);
 });

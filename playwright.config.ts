@@ -28,7 +28,12 @@ export default defineConfig({
       name: 'chromium-performance',
       testMatch: '**/performance.spec.ts',
       dependencies: ['chromium-laptop', 'chromium-desktop'],
-      use: { ...devices['Desktop Chrome'], viewport: { width: 1600, height: 1000 } },
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1600, height: 1000 },
+        // A trace copies the page around every action, which would count as the app's time.
+        trace: 'off',
+      },
     },
   ],
 });

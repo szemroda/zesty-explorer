@@ -14,6 +14,7 @@ import {
   Variable,
 } from 'lucide-react';
 import {
+  useDeferredValue,
   useEffect,
   useEffectEvent,
   useId,
@@ -33,7 +34,7 @@ import {
   type Step,
 } from '../../parsley';
 import { neutralTone, type CollectionTone, type ToneLookup } from '../code-presentation';
-import { useOffscreenLine, type OffscreenLine } from '../hooks/useOffscreenLine';
+import { useOffscreenLine, type OffscreenLine, visibleSpan } from '../hooks/useOffscreenLine';
 import { isReachable } from '../hooks/useSlashKey';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
@@ -43,13 +44,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
-import {
-  OpenSnippetButton,
-  PlainEntries,
-  StepContent,
-  UsageEntry,
-  UsageSection,
-} from './CodeUsage';
+import { OpenSnippetButton, PlainEntries, StepEntry, UsageEntry, UsageSection } from './CodeUsage';
 import { SourceLines } from './SourceLines';
 
 export type SourcePresentation = 'formatted' | 'saved';
@@ -89,6 +84,9 @@ const accessLabels: Readonly<Record<CollectionAccess, string>> = {
   reference: 'referenced',
 };
 
+// More lines than the source shows at once.
+const firstLineCount = 100;
+
 function toneForTarget(
   target: string | undefined,
   steps: readonly Step[],
@@ -116,13 +114,28 @@ export function CodeSourceView({
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
   const [pinned, setPinned] = useState(returnTo?.target);
-  const lines = presentation === 'formatted' ? formatted : saved;
+  const chosenLines = presentation === 'formatted' ? formatted : saved;
+  const chosen = useMemo(
+    () => ({ code, presentation, lines: chosenLines }),
+    [chosenLines, code, presentation],
+  );
+  // Thousands of lines take a while to render, so the first ones show at once and the page answers
+  // while the rest, or the other presentation, follows.
+  const deferred = useDeferredValue(
+    chosen,
+    chosenLines.length > firstLineCount
+      ? { ...chosen, lines: chosenLines.slice(0, firstLineCount) }
+      : chosen,
+  );
+  // Source a refresh brings shows at once, so it never differs from what Copy and the cards hold.
+  const shown = deferred.code === code ? deferred : chosen;
+  const { lines } = shown;
   // A refresh can bring other source, where a tag's id may belong to another tag.
   const [shownCode, setShownCode] = useState(code);
   if (code !== shownCode) {
     setShownCode(code);
     setHovered(undefined);
-    if (pinned && (targetNodeId(pinned) || !matchingLines(lines, pinned).size)) {
+    if (pinned && (targetNodeId(pinned) || !matchingLines(chosenLines, pinned).size)) {
       setPinned(undefined);
     }
   }
@@ -166,30 +179,37 @@ export function CodeSourceView({
   };
   const keysHint = useId();
   // Brings a target's first line into view unless it already is.
-  const reveal = (target: string) => revealLine(Math.min(...matchingLines(lines, target)));
+  const reveal = (target: string) => {
+    const [line] = matchingLines(lines, target);
+    if (line !== undefined) revealLine(line);
+    return line !== undefined;
+  };
   const revealLine = (index: number) => {
     const container = codeRef.current;
     const line = container?.querySelector<HTMLElement>(`[data-line="${index}"]`);
     if (!container || !line) return;
-    const top = line.offsetTop;
-    const visible =
-      top >= container.scrollTop &&
-      top + line.offsetHeight <= container.scrollTop + container.clientHeight;
-    if (!visible) container.scrollTo?.({ top: Math.max(0, top - container.clientHeight / 4) });
+    const visible = visibleSpan(container);
+    const { top, bottom } = line.getBoundingClientRect();
+    if (top >= visible.top && bottom <= visible.bottom) return;
+    const lineTop = container.scrollTop + top - visible.top;
+    container.scrollTo?.({ top: Math.max(0, lineTop - container.clientHeight / 4) });
+  };
+  // An entry focused before its lines rendered. They come into view once they do.
+  const awaitedTarget = useRef<string>(undefined);
+  // Focus previews like hover does, and scrolls to the lines, since a keyboard can't look.
+  const focusEntry = (target: string) => {
+    setFocusedTarget(target);
+    awaitedTarget.current = reveal(target) ? undefined : target;
   };
   const entryProps = (target: string, card: Card) => ({
+    target,
     active: active === target,
     pinned: pinned === target,
     tabbable: tabStops[card] === target,
     keysHint,
-    onEnter: () => setHovered(target),
-    onLeave: () => setHovered(undefined),
-    // Focus previews like hover does, and scrolls to the lines, since a keyboard can't look.
-    onFocus: () => {
-      setFocusedTarget(target);
-      reveal(target);
-    },
-    onSelect: () => togglePin(target),
+    onHover: setHovered,
+    onFocus: focusEntry,
+    onSelect: togglePin,
   });
   const usageProps = (target: string) => entryProps(target, 'usage');
 
@@ -198,6 +218,13 @@ export function CodeSourceView({
   useEffect(() => {
     if (pinned) revealPinned(pinned);
   }, [pinned, lines]);
+  const revealAwaited = useEffectEvent(() => {
+    const target = awaitedTarget.current;
+    if (!target) return;
+    const left = !document.activeElement?.matches('[data-entry]');
+    if (left || reveal(target)) awaitedTarget.current = undefined;
+  });
+  useEffect(() => revealAwaited(), [lines]);
 
   const returnsToSource = useEffectEvent(() => returnTo?.openedFrom === 'source');
   useEffect(() => {
@@ -262,7 +289,7 @@ export function CodeSourceView({
             <ToggleGroupItem value="saved">As saved</ToggleGroupItem>
           </ToggleGroup>
           <span className="text-muted-foreground ml-auto text-xs tabular-nums">
-            {lines.length} {lines.length === 1 ? 'line' : 'lines'}
+            {chosenLines.length} {chosenLines.length === 1 ? 'line' : 'lines'}
             {saved.length === formatted.length
               ? null
               : presentation === 'formatted'
@@ -289,8 +316,10 @@ export function CodeSourceView({
             data-testid="code-lines"
           >
             <SourceLines
+              // New elements, since changing nearly every line of the old ones takes longer.
+              key={shown.presentation}
               lines={lines}
-              saved={presentation === 'saved'}
+              saved={shown.presentation === 'saved'}
               matches={matches}
               matchClassName={activeTone.row}
               toneFor={toneFor}
@@ -515,25 +544,15 @@ export function CodeSourceView({
           {steps.length ? (
             <ol className="grid gap-0.5">
               {steps.map((step) => (
-                <li key={step.target} style={{ paddingLeft: `${step.depth * 14}px` }}>
-                  <UsageEntry
-                    {...entryProps(step.target, 'steps')}
-                    actions={
-                      step.snippet ? (
-                        <OpenSnippetButton
-                          snippet={step.snippet}
-                          callSite={{ target: step.target, openedFrom: 'steps' }}
-                          returnTo={returnTo}
-                          onOpen={onOpenSnippet}
-                          onViewLatest={onViewLatest}
-                          className="ml-5"
-                        />
-                      ) : undefined
-                    }
-                  >
-                    <StepContent step={step} toneFor={toneFor} />
-                  </UsageEntry>
-                </li>
+                <StepEntry
+                  key={step.target}
+                  step={step}
+                  {...entryProps(step.target, 'steps')}
+                  toneFor={toneFor}
+                  returnTo={returnTo}
+                  onOpenSnippet={onOpenSnippet}
+                  onViewLatest={onViewLatest}
+                />
               ))}
             </ol>
           ) : (
