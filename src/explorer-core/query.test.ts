@@ -298,6 +298,21 @@ describe('graph queries', () => {
     expect(search('7-')).toEqual([]);
   });
 
+  it.each(['', ' ', '<p><br></p>', '<p>&nbsp;</p>'])('reads %j as no value', (blank) => {
+    const entry = item('7-blank', { value: blank });
+    const passes = (operator: FilterOperator, value?: unknown) =>
+      matchesFilter(entry, { fieldPath: ['value'], operator, value });
+    expect(passes('is-empty')).toBe(true);
+    expect(passes('less-than', '2026-01-02')).toBe(false);
+    expect(passes('not-equal', 'x')).toBe(true);
+  });
+
+  it('keeps content without words as a value', () => {
+    const entry = item('7-embed', { value: '<p><iframe src="https://video.test"></iframe></p>' });
+    const filter = { fieldPath: ['value'], operator: 'is-not-empty' } as const;
+    expect(matchesFilter(entry, filter)).toBe(true);
+  });
+
   it('matches rich text by the characters its entities show', () => {
     const root = snapshot([
       item('7-fish', { body: '<p>Fish &amp; chips</p>' }),

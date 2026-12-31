@@ -121,6 +121,19 @@ export function stripHtml(value: string): string {
     .trim();
 }
 
+// Content that rich text can hold without any words.
+const wordlessContent = /<(?:img|iframe|video|audio|embed|object)\b/i;
+
+/** Whether text has nothing in it, like an editor's `<p>&nbsp;</p>`. */
+export function isBlankText(value: string): boolean {
+  // Editors pad empty lines with zero-width spaces.
+  const text = value.replaceAll('\u200b', '').trim();
+  if (text === '') return true;
+  // Blank markup starts with a tag or a character reference, so other text needs no parsing.
+  if (!/^[<&]/.test(text)) return false;
+  return stripHtml(text) === '' && !wordlessContent.test(text);
+}
+
 function normalizedText(value: string): string {
   return stripHtml(value).toLowerCase();
 }
@@ -129,7 +142,7 @@ function isEmpty(value: ResolvedFieldValue): boolean {
   return (
     value.kind === 'missing' ||
     value.kind === 'null' ||
-    (value.kind === 'scalar' && typeof value.value === 'string' && value.value.trim() === '')
+    (value.kind === 'scalar' && typeof value.value === 'string' && isBlankText(value.value))
   );
 }
 
@@ -218,7 +231,7 @@ export function matchesFilter(
   // No value is not the operand either.
   if (filter.operator === 'not-equal' && isEmpty(resolved)) return true;
   // Empty values match no other condition, and structured ones match none.
-  if (resolved.kind !== 'scalar') return false;
+  if (resolved.kind !== 'scalar' || isEmpty(resolved)) return false;
 
   if (relatedTexts) return matchesRelatedTexts(relatedTexts, filter);
 
@@ -520,7 +533,7 @@ export function sortableValue(
 ): Scalar | undefined {
   if (!item) return undefined;
   const resolved = resolveFieldPath(item, fieldPath);
-  if (resolved.kind !== 'scalar' || resolved.value === '') return undefined;
+  if (resolved.kind !== 'scalar' || isEmpty(resolved)) return undefined;
   return resolved.value;
 }
 

@@ -1,6 +1,6 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { createElement, Fragment, useState, type ReactNode } from 'react';
-import { droppedElements, parseRichText } from '../rich-text';
+import { droppedElements, mediaLabels, mediaText, parseRichText } from '../rich-text';
 import { PopoverContent } from './ui/popover';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 
@@ -81,10 +81,10 @@ function renderNode(node: Node, layout: RichTextLayout, key: number): ReactNode 
   const tag = node.localName;
   if (droppedElements.has(tag)) return null;
   if (tag === 'br') return layout === 'inline' ? ' ' : <br key={key} />;
-  if (tag === 'img') {
+  if (mediaLabels.has(tag)) {
     return (
       <span key={key} className="text-muted-foreground">
-        [{node.getAttribute('alt') || 'image'}]{' '}
+        {mediaText(node)}{' '}
       </span>
     );
   }

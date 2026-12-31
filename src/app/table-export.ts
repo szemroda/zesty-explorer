@@ -1,5 +1,5 @@
 import type { CollectionNode, ContentItem, ContentScope, ItemZuid } from '../domain';
-import { filterNodeItemIds, sortItemIds, type ExplorerGraph } from '../explorer-core';
+import { filterNodeItemIds, isBlankText, sortItemIds, type ExplorerGraph } from '../explorer-core';
 import {
   cellText,
   columnIdForSort,
@@ -143,7 +143,8 @@ function exportCell(
   loadedItems: () => ReadonlyMap<string, ContentItem>,
 ): ExportCell {
   const value = column.read(item);
-  if (value === null || value === undefined || value === '') return null;
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && isBlankText(value)) return null;
   const shown = cellText(column, value, loadedItems);
   if (shown !== undefined) return shown;
   if (column.richText && typeof value === 'string') return richTextLines(value) || null;
