@@ -31,7 +31,7 @@ import {
   createContentTableColumns,
   useContentTable,
 } from '../content-table-model';
-import { uncertainCountNote } from '../collections-read';
+import { uncertainCountNote, type FilterReads } from '../collections-read';
 import { loadedItemsById, loadedSnapshot, namedSortValue, type LoadedView } from '../load-view';
 import { describeExplorerError } from '../error-message';
 import {
@@ -81,7 +81,7 @@ interface NestedTableProps {
   /** Root items that match the view's search and filters, in table order. */
   readonly rootItems: readonly ContentItem[];
   /** The collections the view's search and filters read to choose `rootItems`. */
-  readonly rootFilterReads: readonly CollectionNode[];
+  readonly rootFilterReads: FilterReads;
 }
 
 type ContentItemColumns = ReturnType<typeof contentItemColumns>;

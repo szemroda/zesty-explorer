@@ -5,6 +5,7 @@ import type {
   ContentScope,
   ViewFilter,
 } from '../domain';
+import { isPublicationFilter, type ExplorerGraph } from '../explorer-core';
 import { lacksRelatedNames } from './filter-fields';
 import {
   flattenCollectionNodes,
@@ -67,8 +68,44 @@ export function collectionsRead(
   return [...read];
 }
 
+/**
+ * The collections, a table's own included, whose items' publication state its filters test. "Or
+ * below" tests every collection under the filtered one.
+ */
+export function publicationsRead(
+  node: CollectionNode,
+  filters: readonly ViewFilter[],
+): readonly CollectionNode[] {
+  const read = filters.filter(isPublicationFilter).flatMap(({ nodePath, operator }) => {
+    let tested: CollectionNode | undefined = node;
+    for (const id of nodePath) tested = tested?.children.find((child) => child.id === id);
+    if (!tested) return [];
+    return operator === 'one-of-or-below' ? flattenCollectionNodes(tested) : [tested];
+  });
+  return [...new Set(read)];
+}
+
+/** What a table's search and filters read to choose its rows. */
+export interface FilterReads {
+  readonly collections: readonly CollectionNode[];
+  /** Collections whose items' publication state is tested. */
+  readonly publications: readonly CollectionNode[];
+}
+
+export const nothingRead: FilterReads = { collections: [], publications: [] };
+
+/** The nodes among some whose publication state couldn't load. */
+export function withoutPublications(
+  nodes: readonly CollectionNode[],
+  { failedPublications }: ExplorerGraph,
+): readonly CollectionNode[] {
+  return nodes.filter(({ reference }) => failedPublications.has(reference.modelZuid));
+}
+
 /** What a table's search and filters read that isn't all there, so its results may be wrong. */
 export interface MissingData extends NodesByLoadState {
+  /** Collections whose publication state couldn't load. */
+  readonly publications: readonly CollectionNode[];
   /** The view is still finding the related collections that may name its items. */
   readonly finding: boolean;
 }
@@ -77,6 +114,7 @@ export function missingData(
   table: { readonly node: CollectionNode; readonly root: CollectionNode },
   loadedView: LoadedView,
   scope: ContentScope,
+  graph: ExplorerGraph,
   findingRelated: boolean,
   filters: readonly ViewFilter[],
   freeText: string,
@@ -90,9 +128,10 @@ export function missingData(
     return nodePath.length === 0 && field !== undefined && lacksRelatedNames(field, table.root);
   });
   const finding = findingRelated && (freeText.trim() !== '' || readsUnfoundNames);
+  const publications = withoutPublications(publicationsRead(table.node, filters), graph);
   const { loading, failed, partial } = states;
-  const complete = [loading, failed, partial].every((nodes) => nodes.length === 0);
-  return complete && !finding ? undefined : { ...states, finding };
+  const complete = [loading, failed, partial, publications].every((nodes) => nodes.length === 0);
+  return complete && !finding ? undefined : { ...states, publications, finding };
 }
 
 /** Follows a table's result count while data that its search or filters read is missing. */

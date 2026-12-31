@@ -72,8 +72,9 @@ import { PublicationStatusProvider } from './components/PublicationStatusCell';
 import {
   clearModelPublicationsOutsideScope,
   refreshActiveModelPublications,
+  retryFailedModelPublications,
 } from './hooks/model-publications-query';
-import { useViewPublications, type ViewPublications } from './hooks/useViewPublications';
+import { useViewPublications } from './hooks/useViewPublications';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { TreeEditor } from './components/TreeEditor';
 import { CodeWorkspace } from './components/CodeWorkspace';
@@ -485,6 +486,9 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     contentState,
     enabled: screen === 'view',
   });
+  const retryView = async () => {
+    await Promise.all([retryFailed(), retryFailedModelPublications(queryClient)]);
+  };
   const catalogQuery = useCollectionCatalog({
     api,
     reference: catalogInstance,
@@ -563,7 +567,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       instanceListAuthenticationFailed ||
       catalogAuthenticationFailed ||
       authenticationFailed ||
-      (viewPublications.kind === 'failed' && viewPublications.tokenRejected) ||
+      (viewPublications.kind === 'ready' && viewPublications.tokenRejected) ||
       previewAuthenticationFailureRevision === credentialRevision ||
       workspaceAuthenticationFailureRevision === credentialRevision;
     if (!tokenRejected || !activeToken) return;
@@ -1525,7 +1529,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
               className="transition-opacity delay-150 duration-150 inert:opacity-60"
               inert={replacingView}
             >
-              <PublicationNotice publications={viewPublications} />
+              {viewPublications.kind === 'published-content' ? (
+                <p
+                  className="mb-4 rounded-md border border-warning-border bg-warning px-3 py-2 text-sm text-warning-foreground"
+                  role="status"
+                >
+                  Publication status is known only for latest content. Filters on it match no items
+                  here. Switch to Latest to use them.
+                </p>
+              ) : null}
               {/* Stays mounted while related data loads, so search, sort, and pages are kept. */}
               <PublicationStatusProvider
                 api={api}
@@ -1550,15 +1562,13 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                         : undefined
                   }
                   findingRelated={relatedBuild.pending}
-                  publishedVersion={
-                    viewPublications.kind === 'ready'
-                      ? viewPublications.publishedVersion
-                      : undefined
+                  publications={
+                    viewPublications.kind === 'ready' ? viewPublications.publications : undefined
                   }
                   viewFilters={viewFilters}
                   onViewFiltersChange={setViewFilters}
                   onOpenDetails={openDetails}
-                  onRetry={retryFailed}
+                  onRetry={retryView}
                   onPresentationChange={changePresentation}
                   pageHeader={pageHeader}
                   headingRef={focusOpenedView}
@@ -1697,28 +1707,4 @@ export function App({ api = defaultApi, tokenStore }: AppProps) {
       <Toaster />
     </QueryClientProvider>
   );
-}
-
-/** Says why filters on publication status can't show their results yet, or at all. */
-function PublicationNotice({ publications }: { readonly publications: ViewPublications }) {
-  const text = publicationNoticeText(publications);
-  if (!text) return null;
-  return (
-    <p
-      className="mb-4 rounded-md border border-warning-border bg-warning px-3 py-2 text-sm text-warning-foreground"
-      role="status"
-    >
-      {text}
-    </p>
-  );
-}
-
-function publicationNoticeText(publications: ViewPublications): string | undefined {
-  if (publications.kind === 'failed') {
-    return `Publication status could not load: ${publications.message} Filters on it match no items until Refresh loads it.`;
-  }
-  if (publications.kind === 'published-content') {
-    return 'Publication status is known only for latest content. Filters on it match no items here. Switch to Latest to use them.';
-  }
-  return undefined;
 }

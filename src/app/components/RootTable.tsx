@@ -14,7 +14,6 @@ import type {
   CollectionSnapshot,
   ContentItem,
   ContentScope,
-  ItemZuid,
   NodePresentation,
   ViewFilter,
 } from '../../domain';
@@ -24,7 +23,8 @@ import {
   sortItemIds,
   type ExplorerGraph,
 } from '../../explorer-core';
-import { collectionsRead, uncertainCountNote } from '../collections-read';
+import { collectionsRead, publicationsRead, uncertainCountNote } from '../collections-read';
+import type { Publications } from '../hooks/useViewPublications';
 import { contentItemVersionNumber } from '../item-version-preview';
 import type { CollectionLoadProgress } from '../../zesty-api';
 import {
@@ -150,7 +150,7 @@ interface RootTableProps {
   /** The related collections are still being found, before they join the tree. */
   readonly findingRelated: boolean;
   /** The version of an item live now; undefined until publication state is loaded or needed. */
-  readonly publishedVersion?: ((itemId: ItemZuid) => number | undefined) | undefined;
+  readonly publications?: Publications | undefined;
   readonly viewFilters?: readonly ViewFilter[];
   readonly onViewFiltersChange: (filters: readonly ViewFilter[]) => void;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
@@ -173,7 +173,7 @@ export function RootTable({
   contentScope,
   waitingFor,
   findingRelated,
-  publishedVersion,
+  publications,
   viewFilters = [],
   onViewFiltersChange,
   onOpenDetails,
@@ -247,13 +247,17 @@ export function RootTable({
   // Stays the same graph while only the presentation changes, so a column resize filters nothing.
   const loadedGraph = buildLoadedViewGraph(treeRoot, loadedView, contentScope);
   const graph = useMemo((): ExplorerGraph => {
-    if (!publishedVersion) return loadedGraph;
+    if (!publications) return loadedGraph;
+    const { failedModels, publishedVersion } = publications;
     return {
       ...loadedGraph,
-      publicationState: (item) =>
-        publicationStateOf(contentItemVersionNumber(item), publishedVersion(item.id)),
+      failedPublications: failedModels,
+      publicationState: (item, nodeId) =>
+        failedModels.has(loadedGraph.snapshot(nodeId).modelZuid)
+          ? undefined
+          : publicationStateOf(contentItemVersionNumber(item), publishedVersion(item.id)),
     };
-  }, [loadedGraph, publishedVersion]);
+  }, [loadedGraph, publications]);
   const allItemIds = useMemo(() => snapshot.items.map((item) => item.id), [snapshot.items]);
   // Filtering and sorting are memoized apart, so changing one doesn't repeat the other's work.
   const matchingIds = useMemo(
@@ -302,11 +306,14 @@ export function RootTable({
     },
   });
   const { missingData } = filterContext;
-  const filterReads = collectionsRead(
-    { node: treeRoot, root: treeRoot, schemas: loadedView.schemas },
-    viewFilters,
-    freeText,
-  );
+  const filterReads = {
+    collections: collectionsRead(
+      { node: treeRoot, root: treeRoot, schemas: loadedView.schemas },
+      viewFilters,
+      freeText,
+    ),
+    publications: publicationsRead(treeRoot, viewFilters),
+  };
   const hasManagerLink = reference.area !== 'other';
   const canExpand = treeRoot.children.length > 0;
   const actionColumnWidth = contentActionColumnWidth(canExpand, hasManagerLink);
@@ -450,6 +457,7 @@ export function RootTable({
           root={treeRoot}
           loadedView={loadedView}
           contentScope={contentScope}
+          failedPublications={graph.failedPublications}
           onRetry={onRetry}
           finalFocus={filterButton}
         />

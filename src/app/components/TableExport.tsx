@@ -4,7 +4,13 @@ import { toast } from 'sonner';
 import type { CollectionNode, ContentItem, ItemZuid } from '../../domain';
 import { nodePath } from '../../explorer-core';
 import type { ContentItemColumn, ContentValueColumn } from '../content-item-presentation';
-import { collectionsRead } from '../collections-read';
+import {
+  collectionsRead,
+  nothingRead,
+  publicationsRead,
+  withoutPublications,
+  type FilterReads,
+} from '../collections-read';
 import {
   excelCellLimit,
   exportBaseName,
@@ -47,7 +53,7 @@ interface RootTableExportProps extends ColumnsShown {
   /** Root items that match the view's search and filters, in table order. */
   readonly filteredItems: readonly ContentItem[];
   /** The collections the view's search and filters read to choose `filteredItems`. */
-  readonly filterReads: readonly CollectionNode[];
+  readonly filterReads: FilterReads;
   /** Every root item, in table order. */
   readonly allItemIds: readonly ItemZuid[];
 }
@@ -73,7 +79,7 @@ interface NestedTableExportProps extends ColumnsShown {
   /** Root items that match the view's search and filters, in table order. */
   readonly rootItems: readonly ContentItem[];
   /** The collections the view's search and filters read to choose `rootItems`. */
-  readonly rootFilterReads: readonly CollectionNode[];
+  readonly rootFilterReads: FilterReads;
 }
 
 /**
@@ -113,6 +119,15 @@ function ExportPopover({
   );
 }
 
+/** Why a related collection would sum up as nothing at all, if it would. */
+function unavailable(view: ExportView, child: CollectionNode): string | undefined {
+  if (!loadedSnapshot(child, view.loadedView, view.scope)) return 'Not loaded';
+  const tested = publicationsRead(child, child.presentation.filters);
+  return withoutPublications(tested, view.graph).length > 0
+    ? 'Publication status unavailable'
+    : undefined;
+}
+
 interface PanelProps {
   readonly onExported: () => void;
 }
@@ -137,8 +152,7 @@ function RootExportPanel({
   const visibleColumns = allColumns.filter((column) => columnVisibility[column.id] !== false);
   const related = node.children.flatMap((child) => {
     const summary = summaries[child.id];
-    const loaded = loadedSnapshot(child, view.loadedView, view.scope) !== undefined;
-    return summary && loaded ? [{ node: child, summary }] : [];
+    return summary && !unavailable(view, child) ? [{ node: child, summary }] : [];
   });
   const filtered = rows === 'filtered' || filteredItems.length === allItemIds.length;
   const loaded = loadedItemsById(view.loadedView);
@@ -184,21 +198,20 @@ function RootExportPanel({
               filters.
             </p>
             {node.children.map((child) => {
-              // A collection that is loading or failed to load would sum up as nothing at all.
-              const loaded = loadedSnapshot(child, view.loadedView, view.scope) !== undefined;
-              const summary = loaded ? summaries[child.id] : undefined;
+              const problem = unavailable(view, child);
+              const summary = problem ? undefined : summaries[child.id];
               return (
                 <div key={child.id} className="flex min-h-8 items-center gap-2">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs has-disabled:cursor-default has-disabled:text-muted-foreground">
                     <Checkbox
-                      disabled={!loaded}
+                      disabled={problem !== undefined}
                       checked={summary !== undefined}
                       onCheckedChange={(checked) =>
                         setSummaries({ ...summaries, [child.id]: checked ? 'names' : undefined })
                       }
                     />
                     <span className="truncate">{child.name}</span>
-                    {loaded ? null : <span className="shrink-0">Not loaded</span>}
+                    {problem ? <span className="shrink-0">{problem}</span> : null}
                   </label>
                   {summary ? (
                     <SummarySelect
@@ -222,7 +235,7 @@ function RootExportPanel({
             view={view}
             root={node}
             nodes={[node, ...related.map((column) => column.node)]}
-            filterReads={filtered ? filterReads : []}
+            filterReads={filtered ? filterReads : nothingRead}
           />
         }
         view={view}
@@ -298,7 +311,7 @@ function NestedExportPanel({
             view={view}
             root={root}
             nodes={scope === 'item' ? [node] : path}
-            filterReads={scope === 'item' ? [] : rootFilterReads}
+            filterReads={scope === 'item' ? nothingRead : rootFilterReads}
           />
         }
         view={view}
@@ -412,7 +425,7 @@ function IncompleteNote({
   /** The collections whose items the file holds. */
   readonly nodes: readonly CollectionNode[];
   /** The collections read by the view's filters, if they choose the file's rows. */
-  readonly filterReads: readonly CollectionNode[];
+  readonly filterReads: FilterReads;
 }) {
   const { schemas } = view.loadedView;
   // Tables below the root have a search and filters of their own.
@@ -425,12 +438,22 @@ function IncompleteNote({
         node.presentation.freeText,
       ),
     );
-  const needed = [...new Set([...nodes, ...filterReads, ...tableReads])];
+  const needed = [...new Set([...nodes, ...filterReads.collections, ...tableReads])];
+  const tested = nodes
+    .filter((node) => node !== root)
+    .flatMap((node) => publicationsRead(node, node.presentation.filters));
+  const unknown = withoutPublications(
+    [...new Set([...filterReads.publications, ...tested])],
+    view.graph,
+  );
   const { loading, failed, partial } = nodesByLoadState(needed, view.loadedView, view.scope);
   const problems = [
     ...(loading.length > 0 ? [`${listNames(loading)} still loading.`] : []),
     ...(failed.length > 0 ? [`${listNames(failed)} couldn’t load.`] : []),
     ...(partial.length > 0 ? [`${listNames(partial)} loaded only in part.`] : []),
+    ...(unknown.length > 0
+      ? [`The publication status of ${listNames(unknown)} couldn’t load.`]
+      : []),
   ];
   if (problems.length === 0) return null;
   return (

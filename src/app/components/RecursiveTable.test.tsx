@@ -536,7 +536,8 @@ describe('recursive collection tables', () => {
         value: ['published'],
       },
     ] as const;
-    const { rerender } = render(rootTable({ publishedVersion, viewFilters }));
+    const publications = { publishedVersion, failedModels: new Set<never>() };
+    const { rerender } = render(rootTable({ publications, viewFilters }));
     const checks = publishedVersion.mock.calls.length;
     expect(checks).toBeGreaterThan(0);
 
@@ -544,7 +545,7 @@ describe('recursive collection tables', () => {
       ...root,
       presentation: { ...root.presentation, columnWidths: { title: 90 } },
     };
-    rerender(rootTable({ publishedVersion, viewFilters, treeRoot: resized }));
+    rerender(rootTable({ publications, viewFilters, treeRoot: resized }));
     expect(publishedVersion).toHaveBeenCalledTimes(checks);
   });
 

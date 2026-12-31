@@ -9,7 +9,13 @@ import type {
   ViewFilter,
 } from '../domain';
 import { filterNodeItemIds, relatedItemsAlong, type ExplorerGraph } from '../explorer-core';
-import { collectionsRead, missingData, type MissingData } from './collections-read';
+import {
+  collectionsRead,
+  missingData,
+  publicationsRead,
+  withoutPublications,
+  type MissingData,
+} from './collections-read';
 import {
   filterFields,
   isSearchFilter,
@@ -105,13 +111,22 @@ export function tableFilterContext(options: TableFilterOptions): TableFilters {
     label: options.label,
     subject: options.subject,
     relatedNames,
+    withoutPublications: (filter) => withoutPublications(publicationsRead(node, [filter]), graph),
     failedFor: (filter) =>
       failedAmong(
         isSearchFilter(filter)
           ? collectionsRead(table, [], freeText)
           : collectionsRead(table, [filter], ''),
       ),
-    missingData: missingData(table, loadedView, contentScope, findingRelated, filters, freeText),
+    missingData: missingData(
+      table,
+      loadedView,
+      contentScope,
+      graph,
+      findingRelated,
+      filters,
+      freeText,
+    ),
     hint: options.hint,
     fields: cachedFilterFields(node, loadedView, contentScope.state),
     countOptions: (field, edited) => {
@@ -126,7 +141,15 @@ export function tableFilterContext(options: TableFilterOptions): TableFilters {
         operator: 'is-not-empty',
       } as const;
       if (
-        missingData(table, loadedView, contentScope, findingRelated, [...others, counted], freeText)
+        missingData(
+          table,
+          loadedView,
+          contentScope,
+          graph,
+          findingRelated,
+          [...others, counted],
+          freeText,
+        )
       ) {
         return undefined;
       }

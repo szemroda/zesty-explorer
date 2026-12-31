@@ -4,6 +4,7 @@ import type {
   ContentItem,
   FieldPath,
   ItemZuid,
+  ModelZuid,
   PublicationState,
   Scalar,
   SortState,
@@ -61,8 +62,10 @@ export interface ExplorerGraph {
   snapshot(nodeId: CollectionNodeId): CollectionSnapshot;
   childNodeIds(nodeId: CollectionNodeId): readonly CollectionNodeId[];
   relatedItemIds(childNodeId: CollectionNodeId, parentItemId: ItemZuid): readonly ItemZuid[];
-  /** Undefined until the publication state of the view's items has loaded. */
-  publicationState(item: ContentItem): PublicationState | undefined;
+  /** Undefined while the publication state of the node's items is not known. */
+  publicationState(item: ContentItem, nodeId: CollectionNodeId): PublicationState | undefined;
+  /** Models whose publication state couldn't load. */
+  readonly failedPublications: ReadonlySet<ModelZuid>;
   readonly relatedTexts: RelatedTexts;
 }
 
@@ -293,6 +296,7 @@ export function createExplorerGraph(input: ExplorerGraphInput): ExplorerGraph {
     relatedItemIds: (childNodeId, parentItemId) =>
       input.relationshipsByChildNode.get(childNodeId)?.get(parentItemId) ?? noRelatedItems,
     publicationState: () => undefined,
+    failedPublications: new Set(),
     relatedTexts: input.relatedTexts ?? noRelatedTexts,
   };
 }
@@ -392,8 +396,8 @@ function rememberedFilterTest({ relatedTexts }: ExplorerGraph, filter: ViewFilte
 function itemTest(graph: ExplorerGraph, filter: ViewFilter): ItemTest {
   if (!isPublicationFilter(filter)) return rememberedFilterTest(graph, filter);
   const states: readonly unknown[] = Array.isArray(filter.value) ? filter.value : [];
-  return (item) => {
-    const state = graph.publicationState(item);
+  return (item, nodeId) => {
+    const state = graph.publicationState(item, nodeId);
     return state !== undefined && states.includes(state);
   };
 }

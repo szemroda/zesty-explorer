@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { CollectionNode, ContentScope } from '../../domain';
+import type { CollectionNode, ContentScope, ModelZuid } from '../../domain';
 import { flattenCollectionNodes, nodesByLoadState, type LoadedView } from '../load-view';
 import { listNames } from '../lib/utils';
 import { Button } from './ui/button';
@@ -8,6 +8,7 @@ interface IncompleteViewNoticeProps {
   readonly root: CollectionNode;
   readonly loadedView: LoadedView;
   readonly contentScope: ContentScope;
+  readonly failedPublications: ReadonlySet<ModelZuid>;
   readonly onRetry: () => Promise<void>;
   /** Takes the focus Retry held once everything has loaded and the notice goes. */
   readonly finalFocus: RefObject<HTMLElement | null>;
@@ -18,14 +19,13 @@ export function IncompleteViewNotice({
   root,
   loadedView,
   contentScope,
+  failedPublications,
   ...retry
 }: IncompleteViewNoticeProps) {
-  const { failed, partial } = nodesByLoadState(
-    flattenCollectionNodes(root),
-    loadedView,
-    contentScope,
-  );
-  if (failed.length === 0 && partial.length === 0) return null;
+  const nodes = flattenCollectionNodes(root);
+  const { failed, partial } = nodesByLoadState(nodes, loadedView, contentScope);
+  const unknown = nodes.filter(({ reference }) => failedPublications.has(reference.modelZuid));
+  if (failed.length + partial.length + unknown.length === 0) return null;
   return (
     <div
       className="flex items-center justify-between gap-4 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
@@ -38,6 +38,12 @@ export function IncompleteViewNotice({
             {failed.length === 1 ? 'it' : 'them'} are incomplete.
           </p>
         ) : null}
+        {unknown.length > 0 ? (
+          <p className="m-0">
+            <strong>The publication status of {listNames(unknown)} couldn’t load.</strong> Filters
+            on it can’t tell which items match.
+          </p>
+        ) : null}
         {partial.length > 0 ? (
           <p className="m-0">
             <strong>{listNames(partial)} loaded only in part</strong> because of the item limit.
@@ -45,7 +51,7 @@ export function IncompleteViewNotice({
           </p>
         ) : null}
       </div>
-      {failed.length > 0 ? <RetryButton {...retry} /> : null}
+      {failed.length + unknown.length > 0 ? <RetryButton {...retry} /> : null}
     </div>
   );
 }

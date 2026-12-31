@@ -58,6 +58,15 @@ export async function refreshActiveModelPublications(queryClient: QueryClient): 
     .every((query) => query.state.status !== 'error');
 }
 
+/** Loads the publications in use again that failed to load. */
+export async function retryFailedModelPublications(queryClient: QueryClient): Promise<void> {
+  await queryClient.refetchQueries({
+    queryKey: modelPublicationsQueryPrefix,
+    type: 'active',
+    predicate: (query) => query.state.status === 'error',
+  });
+}
+
 /** Drops publications read with another session or for another instance. */
 export function clearModelPublicationsOutsideScope(
   queryClient: QueryClient,

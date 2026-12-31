@@ -5,7 +5,7 @@ import { cn, listNames } from '../lib/utils';
 import { RetryButton } from './IncompleteViewNotice';
 import { Button } from './ui/button';
 
-function explain({ finding, loading, failed, partial }: MissingData) {
+function explain({ finding, loading, failed, partial, publications }: MissingData) {
   if (finding) {
     return {
       title: 'Still finding related collections',
@@ -21,9 +21,11 @@ function explain({ finding, loading, failed, partial }: MissingData) {
   return {
     title: 'Can’t tell which items match',
     detail:
-      failed.length > 0
-        ? `Your search or filters need data from ${listNames(failed)}, which couldn’t load.`
-        : `Your search or filters need data from ${listNames(partial)}, which loaded only in part because of the item limit.`,
+      publications.length > 0
+        ? `Your filters need the publication status of ${listNames(publications)}, which couldn’t load.`
+        : failed.length > 0
+          ? `Your search or filters need data from ${listNames(failed)}, which couldn’t load.`
+          : `Your search or filters need data from ${listNames(partial)}, which loaded only in part because of the item limit.`,
   };
 }
 
@@ -62,7 +64,7 @@ export function UncertainResults({
       </p>
       <p className="m-0">{detail}</p>
       <div className="mt-1 flex gap-2">
-        {!waiting && missing.failed.length > 0 ? (
+        {!waiting && missing.failed.length + missing.publications.length > 0 ? (
           <RetryButton onRetry={onRetry} finalFocus={finalFocus} />
         ) : null}
         <Button variant="ghost" size="sm" onClick={onClear}>

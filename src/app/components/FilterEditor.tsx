@@ -34,7 +34,7 @@ import {
 } from '../filter-fields';
 import { matchesTerms, searchTerms } from '../picker-list';
 import { useFilterDraft, type DraftValueProps } from '../hooks/useFilterDraft';
-import { cn, listNames, plural } from '../lib/utils';
+import { cn, listNames, listText, plural } from '../lib/utils';
 import { Button } from './ui/button';
 import { Checkbox, CheckboxGroup } from './ui/checkbox';
 import { Combobox } from './ui/combobox';
@@ -84,6 +84,8 @@ export interface FilterListContext extends FilterContext {
   readonly onChange: (filters: readonly ViewFilter[]) => void;
   /** The collections a filter reads that couldn't load, so it may match the wrong items. */
   readonly failedFor: (filter: ViewFilter) => readonly CollectionNode[];
+  /** The collections whose publication state a filter tests and that couldn't load. */
+  readonly withoutPublications: (filter: ViewFilter) => readonly CollectionNode[];
 }
 
 type FilterButtonRef = RefObject<HTMLButtonElement | null>;
@@ -278,7 +280,10 @@ function FilterChip({
 }: FilterListContext & { filter: ViewFilter; filterButton: FilterButtonRef }) {
   const chip = useRef<HTMLSpanElement>(null);
   const description = describeFilter(filter, context.fields);
-  const failed = context.failedFor(filter);
+  const problems = [
+    ...context.failedFor(filter).map(({ name }) => name),
+    ...context.withoutPublications(filter).map(({ name }) => `${name} publication status`),
+  ];
   const { state } = description;
 
   function remove() {
@@ -303,7 +308,7 @@ function FilterChip({
       ref={chip}
       className={cn(
         'inline-flex h-7 max-w-full items-center rounded-full border text-xs font-medium transition-colors',
-        chipClassNames[failed.length > 0 ? 'failed' : state],
+        chipClassNames[problems.length > 0 ? 'failed' : state],
       )}
     >
       <FilterPopover
@@ -324,8 +329,8 @@ function FilterChip({
             aria-label={
               state !== 'editable'
                 ? `${summary} (${chipNotes[state]})`
-                : failed.length > 0
-                  ? `Edit filter ${summary} (${listNames(failed)} couldn’t load)`
+                : problems.length > 0
+                  ? `Edit filter ${summary} (${listText(problems)} couldn’t load)`
                   : `Edit filter ${summary}`
             }
           >
