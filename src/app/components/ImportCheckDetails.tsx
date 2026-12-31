@@ -1,7 +1,8 @@
-import { ArrowLeft, ArrowUpRight, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   describeFileProblem,
+  describeLine,
   isDropped,
   issueCopy,
   lineRange,
@@ -16,12 +17,20 @@ import { Button } from './ui/button';
 export function ImportCheckDetails({
   entry,
   check,
+  lines,
+  takesFocus,
+  onStep,
   onClose,
   onJump,
   back,
 }: {
   readonly entry: FileLine;
   readonly check: Check;
+  /** The lines shown, which Previous and Next go through. */
+  readonly lines: readonly FileLine[];
+  /** Opened from the keyboard, so focus goes to the heading. */
+  readonly takesFocus: boolean;
+  readonly onStep: (line: number) => void;
   readonly onClose: () => void;
   readonly onJump: (row: number) => void;
   /** Set after Go to row, to return to the line it was followed from. */
@@ -32,44 +41,85 @@ export function ImportCheckDetails({
     entry.kind === 'record'
       ? `${lineRange(entry.row)} · row ${entry.row.row}`
       : `Line ${entry.line}`;
-  // Opened from a row's button, focus follows into the panel; a click on the row leaves it.
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (document.activeElement?.closest('tr[data-line]')) headingRef.current?.focus();
-  }, [entry]);
+    if (takesFocus) headingRef.current?.focus();
+  }, [entry, takesFocus]);
+  // Stepping keeps focus on its button, so the new line is announced instead.
+  const [steppedTo, setSteppedTo] = useState<number>();
+  const index = lines.indexOf(entry);
+  function step(to: number) {
+    const next = lines[to];
+    if (!next) return;
+    setSteppedTo(next.line);
+    onStep(next.line);
+  }
   // Below `xl` the panel slides over the bottom of the page instead of taking a column.
   return (
     <aside
-      className="border-border bg-card max-xl:shadow-panel min-h-0 overflow-y-auto border-t p-4 max-xl:fixed max-xl:inset-x-0 max-xl:bottom-0 max-xl:z-40 max-xl:max-h-[50vh] xl:border-t-0 xl:border-l"
+      className="border-border bg-card max-xl:shadow-panel flex min-h-0 flex-col border-t max-xl:fixed max-xl:inset-x-0 max-xl:bottom-0 max-xl:z-40 max-xl:max-h-[50vh] xl:border-t-0 xl:border-l"
       aria-label="Line details"
     >
-      <div className="flex items-center gap-2">
-        <h3 ref={headingRef} tabIndex={-1} className="font-semibold outline-none">
+      <div
+        className="border-border flex items-center gap-1 border-b py-2 pr-2 pl-4"
+        onKeyDown={(event) => {
+          const delta = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          step(index + delta);
+        }}
+      >
+        <h3
+          ref={headingRef}
+          tabIndex={-1}
+          className="mr-auto min-w-0 text-sm font-semibold outline-none"
+        >
           {heading}
         </h3>
+        <span className="text-muted-foreground shrink-0 px-1 text-xs tabular-nums">
+          {(index + 1).toLocaleString()} of {lines.length.toLocaleString()}
+        </span>
+        <span className="sr-only" role="status">
+          {steppedTo === entry.line ? describeLine(entry) : ''}
+        </span>
         <Button
           variant="ghost"
           size="icon-xs"
-          className="ml-auto"
-          aria-label="Close line details"
-          onClick={onClose}
+          aria-label="Previous line"
+          aria-disabled={index === 0}
+          onClick={() => step(index - 1)}
         >
+          <ChevronUp />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Next line"
+          aria-disabled={index === lines.length - 1}
+          onClick={() => step(index + 1)}
+        >
+          <ChevronDown />
+        </Button>
+        <Button variant="ghost" size="icon-xs" aria-label="Close line details" onClick={onClose}>
           <X />
         </Button>
       </div>
-      {back ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-muted-foreground -ml-2 h-7"
-          onClick={back.onBack}
-        >
-          <ArrowLeft size={13} /> Back to line {back.line}
-        </Button>
-      ) : null}
-      {/* Long values break anywhere, so a URL cannot widen the panel. */}
-      <div className="mt-3 grid gap-4 text-sm [overflow-wrap:anywhere] [&>*]:min-w-0">
-        <DetailsBody entry={entry} check={check} onJump={onJump} />
+      {/* Every line starts at its top. */}
+      <div key={entry.line} className="relative min-h-0 flex-1 overflow-y-auto p-4">
+        {back ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground -mt-1 mb-2 -ml-2 h-7"
+            onClick={back.onBack}
+          >
+            <ArrowLeft size={13} /> Back to line {back.line}
+          </Button>
+        ) : null}
+        {/* Long values break anywhere, so a URL cannot widen the panel. */}
+        <div className="grid gap-4 text-sm [overflow-wrap:anywhere] [&>*]:min-w-0">
+          <DetailsBody entry={entry} check={check} onJump={onJump} />
+        </div>
       </div>
     </aside>
   );

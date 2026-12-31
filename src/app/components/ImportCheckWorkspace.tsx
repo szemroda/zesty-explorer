@@ -44,7 +44,8 @@ export function ImportCheckWorkspace({
   const [findingId, setFindingId] = useState<string>();
   const [showAll, setShowAll] = useState(() => !lines.some(needsAttention));
   const [search, setSearch] = useState('');
-  const [selectedLine, setSelectedLine] = useState<number>();
+  // The line whose details are open; opened from the keyboard, they take focus.
+  const [opened, setOpened] = useState<{ readonly line: number; readonly byKeyboard: boolean }>();
   // Where Go to row came from, so Back can restore that line and its filter.
   const [returnTo, setReturnTo] = useState<{
     readonly line: number;
@@ -70,7 +71,7 @@ export function ImportCheckWorkspace({
     [finding, lines, query, showAll],
   );
   // A filter can hide the chosen line; its details close with it.
-  const selected = visible.find((line) => line.line === selectedLine);
+  const selected = opened && visible.find((line) => line.line === opened.line);
   const openLine = selected?.line;
   const focus = useMemo(
     () => finding && { columns: findingColumns(check, finding), issueKey: finding.issueKey },
@@ -81,8 +82,18 @@ export function ImportCheckWorkspace({
   function pick(id: string) {
     setFindingId((current) => (current === id ? undefined : id));
     setSearch('');
-    setSelectedLine(undefined);
+    closeLine();
+  }
+
+  function closeLine() {
+    setOpened(undefined);
     setReturnTo(undefined);
+  }
+
+  function selectLine(line: number, byKeyboard: boolean) {
+    setOpened(openLine === line ? undefined : { line, byKeyboard });
+    setReturnTo(undefined);
+    if (!byKeyboard || openLine === line) focusRow(line);
   }
 
   function jumpToRow(row: number) {
@@ -95,7 +106,7 @@ export function ImportCheckWorkspace({
       setSearch('');
       setShowAll(true);
     }
-    setSelectedLine(line);
+    setOpened({ line, byKeyboard: false });
     focusRow(line);
   }
 
@@ -104,7 +115,7 @@ export function ImportCheckWorkspace({
     setFindingId(returnTo.findingId);
     setSearch(returnTo.search);
     setShowAll(returnTo.showAll);
-    setSelectedLine(returnTo.line);
+    setOpened({ line: returnTo.line, byKeyboard: false });
     setReturnTo(undefined);
     focusRow(returnTo.line);
   }
@@ -159,8 +170,7 @@ export function ImportCheckWorkspace({
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         if ((event.target as HTMLElement).closest('[role="listbox"], [role="menu"]')) return;
         if (openLine !== undefined) {
-          setSelectedLine(undefined);
-          setReturnTo(undefined);
+          closeLine();
           focusRow(openLine);
           return;
         }
@@ -207,8 +217,7 @@ export function ImportCheckWorkspace({
               onChange={(event) => {
                 setSearch(event.target.value);
                 setFindingId(undefined);
-                setSelectedLine(undefined);
-                setReturnTo(undefined);
+                closeLine();
               }}
             />
             {search ? (
@@ -277,10 +286,12 @@ export function ImportCheckWorkspace({
             check={check}
             lines={visible}
             selectedLine={openLine}
-            onSelect={(line) => {
-              setSelectedLine((current) => (current === line ? undefined : line));
-              setReturnTo(undefined);
+            onSelect={selectLine}
+            onStep={(line) => {
+              setOpened({ line, byKeyboard: false });
+              focusRow(line);
             }}
+            onClose={closeLine}
             onMap={(header, field) => onMappingChange(mapColumn(check.mapping, header, field))}
             {...(query.kind === 'text' ? { highlight: query.text } : {})}
             focus={focus}
@@ -291,10 +302,12 @@ export function ImportCheckWorkspace({
           <ImportCheckDetails
             entry={selected}
             check={check}
+            lines={visible}
+            takesFocus={opened?.byKeyboard ?? false}
+            onStep={(line) => setOpened({ line, byKeyboard: false })}
             onClose={() => {
               if (openLine !== undefined) focusRow(openLine);
-              setSelectedLine(undefined);
-              setReturnTo(undefined);
+              closeLine();
             }}
             onJump={jumpToRow}
             {...(returnTo && returnTo.line !== openLine

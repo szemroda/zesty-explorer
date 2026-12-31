@@ -1,17 +1,18 @@
 import { CornerDownLeft, FileWarning } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { FieldZuid } from '../../domain';
 import {
-  describeFileProblem,
+  blankLineText,
+  describeLine,
   isDropped,
   isHeaderLine,
   issueKey,
-  lineRange,
   type ColumnCheck,
   type FileLine,
   type ImportCheck,
   type RowIssue,
   type RowOutcome,
+  unreadLineText,
 } from '../../import-check';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
@@ -23,12 +24,6 @@ const outcomeStripe: Readonly<Record<RowOutcome, string>> = {
   created: 'bg-emerald-500/70',
   'at-risk': 'bg-amber-400',
   rejected: 'bg-destructive',
-};
-
-const outcomeWord: Readonly<Record<RowOutcome, string>> = {
-  created: 'will be created',
-  'at-risk': 'may fail',
-  rejected: 'won’t import',
 };
 
 const linesPerPage = 200;
@@ -63,6 +58,8 @@ export function ImportCheckGrid({
   lines,
   selectedLine,
   onSelect,
+  onStep,
+  onClose,
   highlight,
   focus,
   onMap,
@@ -73,7 +70,12 @@ export function ImportCheckGrid({
   readonly filter: string;
   readonly lines: readonly FileLine[];
   readonly selectedLine: number | undefined;
-  readonly onSelect: (line: number) => void;
+  /** Opens or closes a line's details. */
+  readonly onSelect: (line: number, byKeyboard: boolean) => void;
+  /** Moves the open details, and focus, to another line. */
+  readonly onStep: (line: number) => void;
+  /** Closes the details of a line that is no longer on the page. */
+  readonly onClose: () => void;
   /** Maps a column header to a field, or to none. */
   readonly onMap: (header: string, field: FieldZuid | undefined) => void;
   /** Text to mark in cells. */
@@ -83,7 +85,7 @@ export function ImportCheckGrid({
   /** Shown instead of “Nothing matches.” when no line is shown. */
   readonly empty?: ReactNode;
 }) {
-  // The lines are one Tab stop: the last focused line, else the selected one, else the first.
+  // The lines are one Tab stop: the open line, else the last focused one, else the first.
   // Arrow keys, Home and End move between lines.
   const [focusedLine, setFocusedLine] = useState<number>();
   const keysHint = useId();
@@ -127,14 +129,15 @@ export function ImportCheckGrid({
   const pageLines = lines.slice(pageIndex * linesPerPage, (pageIndex + 1) * linesPerPage);
   const openPage = (next: number) => {
     setPage(next);
+    onClose();
     scroller.current?.scrollTo({ top: 0 });
   };
   const shown = (line: number | undefined) =>
     line !== undefined && pageLines.some((entry) => entry.line === line);
-  const tabStop = shown(focusedLine)
-    ? focusedLine
-    : shown(selectedLine)
-      ? selectedLine
+  const tabStop = shown(selectedLine)
+    ? selectedLine
+    : shown(focusedLine)
+      ? focusedLine
       : pageLines[0]?.line;
   return (
     <>
@@ -182,6 +185,14 @@ export function ImportCheckGrid({
             onKeyDown={(event) => {
               const move = listKeys[event.key];
               if (!move) return;
+              // Open details follow the arrow keys, onto other pages too.
+              if (selectedLine !== undefined) {
+                const from = lines.findIndex((entry) => entry.line === focusedLine);
+                const next = lines[move(from, lines.length)];
+                event.preventDefault();
+                if (next) onStep(next.line);
+                return;
+              }
               const buttons = [
                 ...event.currentTarget.querySelectorAll<HTMLElement>('tr[data-line] > th button'),
               ];
@@ -220,6 +231,7 @@ export function ImportCheckGrid({
           <Button
             variant="outline"
             disabled={pageIndex === 0}
+            focusableWhenDisabled
             onClick={() => openPage(pageIndex - 1)}
           >
             Previous
@@ -230,6 +242,7 @@ export function ImportCheckGrid({
           <Button
             variant="outline"
             disabled={pageIndex === pageCount - 1}
+            focusableWhenDisabled
             onClick={() => openPage(pageIndex + 1)}
           >
             Next
@@ -383,7 +396,7 @@ function GridRow({
   readonly tabbable: boolean;
   readonly keysHint: string;
   readonly selected: boolean;
-  readonly onSelect: (line: number) => void;
+  readonly onSelect: (line: number, byKeyboard: boolean) => void;
   readonly highlight: string | undefined;
   readonly focus: GridFocus | undefined;
 }) {
@@ -391,15 +404,13 @@ function GridRow({
     'group scroll-mt-10 scroll-mb-4 cursor-pointer',
     selected ? 'bg-primary/10' : 'hover:bg-surface-hover',
   );
+  // A click without a pointer comes from the keyboard.
+  const select = (event: MouseEvent) => onSelect(entry.line, event.detail === 0);
   if (entry.kind !== 'record') {
     const blank = entry.kind === 'blank';
-    const description = blank
-      ? 'Blank line · skipped by Zesty without a message'
-      : entry.problem
-        ? describeFileProblem(entry.problem)
-        : 'Not read as a record.';
+    const description = blank ? blankLineText : unreadLineText(entry.problem);
     return (
-      <tr data-line={entry.line} className={rowClass} onClick={() => onSelect(entry.line)}>
+      <tr data-line={entry.line} className={rowClass} onClick={select}>
         <Gutter
           lines={[entry.line]}
           stripe={blank ? undefined : outcomeStripe.rejected}
@@ -407,7 +418,7 @@ function GridRow({
           tabbable={tabbable}
           keysHint={keysHint}
           selected={selected}
-          label={`Line ${entry.line}: ${description}`}
+          label={describeLine(entry)}
         />
         <td
           colSpan={check.columns.length}
@@ -450,16 +461,14 @@ function GridRow({
     return issues.find((issue) => issueKey(issue) === focus?.issueKey) ?? issues[0];
   };
   return (
-    <tr data-line={entry.line} className={rowClass} onClick={() => onSelect(entry.line)}>
+    <tr data-line={entry.line} className={rowClass} onClick={select}>
       <Gutter
         lines={lineNumbers}
         stripe={problem ? outcomeStripe.rejected : outcomeStripe[row.outcome]}
         tabbable={tabbable}
         keysHint={keysHint}
         selected={selected}
-        label={`${lineRange(row)}, row ${row.row}: ${outcomeWord[row.outcome]}${
-          primary ? `. ${primary.message}` : ''
-        }`}
+        label={describeLine(entry)}
       />
       {check.columns.map((column) => (
         <Cell

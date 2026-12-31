@@ -1,6 +1,6 @@
 // The file as the checker shows it: one entry per record, blank line or unreadable line, and the
 // searches that narrow it.
-import type { ImportCheck, RowCheck } from './analysis';
+import { describeFileProblem, type ImportCheck, type RowCheck, type RowOutcome } from './analysis';
 import type { FileProblem, ParsedCsv } from './csv';
 
 /** One entry per physical line a record starts on, blank line, or line Zesty could not read. */
@@ -63,6 +63,26 @@ export function isHeaderLine({ headerLine, headerLineSpan }: ParsedCsv, line: nu
 export function lineRange(row: RowCheck): string {
   const { line, lineSpan } = row.record;
   return lineSpan > 1 ? `Lines ${line}–${line + lineSpan - 1}` : `Line ${line}`;
+}
+
+export const blankLineText = 'Blank line · skipped by Zesty without a message';
+
+export const unreadLineText = (problem: FileProblem | undefined): string =>
+  problem ? describeFileProblem(problem) : 'Not read as a record.';
+
+const outcomeWord: Readonly<Record<RowOutcome, string>> = {
+  created: 'will be created',
+  'at-risk': 'may fail',
+  rejected: 'won’t import',
+};
+
+/** The line, what happens to it, and why, as one text for screen readers. */
+export function describeLine(entry: FileLine): string {
+  if (entry.kind === 'blank') return `Line ${entry.line}: ${blankLineText}`;
+  if (entry.kind === 'unread') return `Line ${entry.line}: ${unreadLineText(entry.problem)}`;
+  const { row } = entry;
+  const why = row.primary ? `. ${row.primary.message}` : '';
+  return `${lineRange(row)}, row ${row.row}: ${outcomeWord[row.outcome]}${why}`;
 }
 
 export type LineQuery =
