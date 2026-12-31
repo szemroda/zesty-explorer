@@ -7,13 +7,18 @@ export interface OffscreenLine {
 
 /**
  * The highlighted line (`data-line`, `data-highlighted`) closest to what `scroller` shows, or
- * undefined while one is in view or nothing is highlighted.
+ * undefined while one is in view or nothing is highlighted. It looks again when `rendered`, which
+ * says what lines there are, changes.
  */
 export function useOffscreenLine(
   scroller: RefObject<HTMLElement | null>,
   highlighted: ReadonlySet<number> | undefined,
+  rendered: number,
 ): OffscreenLine | undefined {
-  const [offscreen, setOffscreen] = useState<OffscreenLine>();
+  const [found, setFound] = useState<{
+    readonly highlighted: ReadonlySet<number>;
+    readonly line: OffscreenLine | undefined;
+  }>();
 
   useEffect(() => {
     const container = scroller.current;
@@ -21,7 +26,11 @@ export function useOffscreenLine(
     const rows = [...container.querySelectorAll<HTMLElement>('[data-highlighted]')];
     const update = () => {
       const next = nearestLine(rows, container);
-      setOffscreen((current) => (sameLine(current, next) ? current : next));
+      setFound((current) =>
+        current?.highlighted === highlighted && sameLine(current.line, next)
+          ? current
+          : { highlighted, line: next },
+      );
     };
     const resize = new ResizeObserver(update);
     resize.observe(container);
@@ -29,11 +38,10 @@ export function useOffscreenLine(
     return () => {
       resize.disconnect();
       container.removeEventListener('scroll', update);
-      setOffscreen(undefined);
     };
-  }, [scroller, highlighted]);
+  }, [scroller, highlighted, rendered]);
 
-  return offscreen;
+  return highlighted?.size && found?.highlighted === highlighted ? found.line : undefined;
 }
 
 /** The window coordinates `scroller` shows lines between, without its horizontal scrollbar. */
