@@ -1,8 +1,6 @@
-# Zesty Explorer
+# Glossary
 
-Zesty Explorer is a read-only browser for examining content from Zesty across related collections. A team member supplies their own credentials, while views can be shared without credentials.
-
-## Language
+The words Zesty Explorer uses in its interface and code.
 
 **View**:
 A shareable definition of selected collections, relationships, filters, and presentation settings from one Zesty instance. A view never contains a session token.

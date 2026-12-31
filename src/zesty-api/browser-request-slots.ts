@@ -1,4 +1,7 @@
-/** How many HTTP requests tabs on this origin may have active at once. */
+/**
+ * How many HTTP requests tabs on this origin may have active at once. Tabs still running an older
+ * build share the limit only while this count and the lock names below stay the same.
+ */
 const browserRequestSlots = 4;
 
 /** Claims one of the active HTTP slots shared by tabs on this origin. */

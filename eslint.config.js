@@ -51,7 +51,7 @@ const noNativeTitle = {
 };
 
 export default tseslint.config(
-  { ignores: ['dist', 'build', 'playwright-report', 'test-results', 'docs'] },
+  { ignores: ['dist', 'build', 'playwright-report', 'test-results'] },
   eslint.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],
@@ -74,7 +74,8 @@ export default tseslint.config(
       'local/no-native-title': 'error',
     },
   },
-  // Security invariants for runtime code: see docs/adr/0007 and docs/adr/0011.
+  // Security invariants for runtime code: the session token carries all of the user's Zesty
+  // permissions, so it must not outlive its tab, be logged, or be used to change content.
   {
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}'],

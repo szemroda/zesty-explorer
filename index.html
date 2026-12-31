@@ -8,6 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Zesty Explorer</title>
     <script>
+      // Zesty's APIs accept browser requests from localhost, on any port, but not from 127.0.0.1.
       if (window.location.hostname === '127.0.0.1') {
         const canonicalUrl = new URL(window.location.href);
         canonicalUrl.hostname = 'localhost';
