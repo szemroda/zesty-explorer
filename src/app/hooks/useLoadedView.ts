@@ -353,6 +353,12 @@ export function useLoadedView({
       refetchType: 'none',
       predicate: (query) => !inView(query),
     });
+    // Items a failed refresh left are for the view that has them, not for a later one.
+    queryClient.removeQueries({
+      queryKey: collections,
+      type: 'inactive',
+      predicate: (query) => !inView(query) && query.state.status === 'error',
+    });
     // A refreshed root rebuilds the view, so the collections it joins have to be ready first.
     await Promise.all([
       queryClient.refetchQueries({ queryKey: ['languages', credentials.revision], type: 'all' }),

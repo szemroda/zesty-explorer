@@ -241,6 +241,34 @@ describe('loaded view query', () => {
     expect(statuses()).toEqual(['complete', 'complete']);
   });
 
+  it('downloads a related collection again when it returns after a refresh failed', async () => {
+    let online = true;
+    let childLoads = 0;
+    const whole = collectionNode('node-root', '6-root', [collectionNode('node-child', '6-child')]);
+    const { result, rerender } = renderLoadedView(
+      collectionApi({
+        loadCollectionSnapshot: (reference, scope) => {
+          if (!online) return Effect.fail({ kind: 'network', message: 'Unreachable' });
+          if (reference.modelZuid === '6-child') childLoads += 1;
+          return loadSnapshot(reference, scope, '');
+        },
+      }),
+      { root: whole },
+    );
+    const size = () => result.current.loadedView?.snapshots.snapshots.size;
+    await waitFor(() => expect(size()).toBe(2));
+    online = false;
+    await act(async () => expect(await result.current.refresh()).toBe(false));
+
+    online = true;
+    rerender({ contentState: 'latest', root });
+    await waitFor(() => expect(size()).toBe(1));
+    await act(async () => expect(await result.current.refresh()).toBe(true));
+    rerender({ contentState: 'latest', root: whole });
+    await waitFor(() => expect(size()).toBe(2));
+    expect(childLoads).toBe(2);
+  });
+
   it('keeps the view when only its languages fail to refresh', async () => {
     let online = true;
     const { result } = renderLoadedView(
