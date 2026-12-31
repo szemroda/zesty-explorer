@@ -107,6 +107,7 @@ export function ImportCheckGrid({
   const [shownFilter, setShownFilter] = useState(filter);
   if (shownFilter !== filter) {
     setShownFilter(filter);
+    setFocusedLine(undefined);
     setPage(pageOf(selectedLine) ?? 0);
   }
   const scroller = useRef<HTMLDivElement>(null);
@@ -124,8 +125,11 @@ export function ImportCheckGrid({
     const row = element?.querySelector(`tr[data-line="${selectedLine}"]`);
     if (!element || !row) return;
     row.scrollIntoView({ block: 'nearest' });
-    const problem = row.querySelector('[data-found]') ?? row.querySelector('[data-primary]');
-    if (problem) revealSideways(element, problem);
+    const target =
+      row.querySelector('mark') ??
+      row.querySelector('[data-found]') ??
+      row.querySelector('[data-primary]');
+    if (target) revealSideways(element, target);
   }, [selectedLine]);
   const pageCount = Math.max(1, Math.ceil(lines.length / linesPerPage));
   const pageIndex = Math.min(page, pageCount - 1);
@@ -581,7 +585,7 @@ function Cell({
   readonly highlight: string | undefined;
   readonly focused: boolean;
 }) {
-  const parts = value.split('\n');
+  const parts = value.split('\n').map((part) => fromMatch(part, highlight));
   const content =
     value.trim() === '' && issue ? (
       <span className="text-destructive/80 italic">empty</span>
@@ -632,6 +636,13 @@ function Cell({
       )}
     </td>
   );
+}
+
+/** Skips to a match that the end of the cell would cut off; the details show the whole value. */
+function fromMatch(text: string, query: string | undefined): string {
+  const needle = query?.trim().toLowerCase();
+  const at = needle ? text.toLowerCase().indexOf(needle) : -1;
+  return at > 24 ? `…${text.slice(at - 12)}` : text;
 }
 
 /** Marks every case-insensitive occurrence of `query` in `text`. */

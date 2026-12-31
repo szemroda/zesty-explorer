@@ -311,14 +311,16 @@ export function ImportCheckWorkspace({
           aria-label="Summary"
         >
           <Headline check={check} titleRef={headline} />
-          <Button
-            variant="outline"
-            size="sm"
-            className="sr-only focus-visible:not-sr-only focus-visible:mx-4 focus-visible:mt-3 focus-visible:h-7 focus-visible:px-2.5"
-            onClick={focusFirstLine}
-          >
-            Skip to lines
-          </Button>
+          {visible.length > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="sr-only focus-visible:not-sr-only focus-visible:mx-4 focus-visible:mt-3 focus-visible:h-7 focus-visible:px-2.5"
+              onClick={focusFirstLine}
+            >
+              Skip to lines
+            </Button>
+          ) : null}
           {lines.length === 0 && !check.fileRejected ? (
             <p className="text-muted-foreground px-4 pt-4 text-sm">{emptyFileText(check)}</p>
           ) : groups.length === 0 ? (
