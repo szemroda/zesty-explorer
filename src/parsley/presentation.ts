@@ -573,6 +573,10 @@ export function textTarget(text: string): string {
   return `${textPrefix}${text.toLowerCase()}`;
 }
 
+export function isTextTarget(target: string): boolean {
+  return target.startsWith(textPrefix);
+}
+
 /**
  * Line indexes that mention a reference (`collection:…`), belong to a node (`node:…`), or contain
  * text (`text:…`).

@@ -56,9 +56,14 @@ import {
 } from '../hooks/useCodeFiles';
 import { useCutFileName } from '../hooks/useCutFileName';
 import { listKeys } from '../lib/list-keys';
-import { cn } from '../lib/utils';
+import { cn, plural } from '../lib/utils';
 import { CodeFileHistory } from './CodeFileHistory';
-import { CodeSourceView, type CallSite, type SourcePresentation } from './CodeSourceView';
+import {
+  CodeSourceView,
+  type CallSite,
+  type FoundText,
+  type SourcePresentation,
+} from './CodeSourceView';
 import { EndpointRequest } from './EndpointRequest';
 import { FileName } from './FileName';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
@@ -108,8 +113,8 @@ export function CodeWorkspace({
     readonly (CallSite & { readonly fileId: CodeFileZuid; readonly fileName: string })[]
   >([]);
   const [returnTo, setReturnTo] = useState<CallSite>();
-  // The filter text whose lines are marked in a file opened from its code matches.
-  const [find, setFind] = useState<string>();
+  // The filter text to mark in a file opened from its code matches; a new object marks it again.
+  const [find, setFind] = useState<FoundText>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const { state, fileId } = selection;
   const queryClient = useQueryClient();
@@ -174,10 +179,13 @@ export function CodeWorkspace({
     setCallSites([]);
     select({ state, fileId: id });
   };
-  const openCodeHit = (file: CodeFile) => {
+  // Opens a listed file, at the first match when the filter's text is in its code.
+  const openListed = (id: CodeFileZuid) => {
+    openFromList(id);
+    const file = stateQuery.list?.files.find((candidate) => candidate.id === id);
+    if (!file || codeHits([file], fileFilter).length === 0) return;
     const text = fileFilter.trim();
-    openFromList(file.id);
-    setFind(text);
+    setFind({ text });
     // Formatting may split the text over lines; the saved source always has it on one.
     const document = parseParsley(file.code);
     const formatted = formattedLines(document, [], sourceModeFor(file.fileName, document));
@@ -215,16 +223,23 @@ export function CodeWorkspace({
     [fileFilter, files],
   );
   const searchedText = useDeferredValue(fileFilter);
+  const stateFiles = stateQuery.list?.files;
+  const allCodeHits = useMemo(
+    () => codeHits(stateFiles ?? [], searchedText),
+    [searchedText, stateFiles],
+  );
   const listedCodeHits = useMemo(() => {
     const listed = new Set(listedFiles.map((file) => file.id));
-    return codeHits(stateQuery.list?.files ?? [], searchedText)
+    return allCodeHits
       .filter(({ file }) => !listed.has(file.id))
       .sort((left, right) => byFileName(left.file, right.file));
-  }, [listedFiles, searchedText, stateQuery.list]);
+  }, [allCodeHits, listedFiles]);
   const listedCount = listedFiles.length + listedCodeHits.length;
   // A link keeps only text that names a file; anything else may be code.
-  const changeFileFilter = (text: string) =>
+  const changeFileFilter = (text: string) => {
+    setFind(undefined);
     onFileFilterChange(text, !text || files.some((file) => codeFileMatches(file, text)));
+  };
   const fileList = useRef<HTMLDivElement>(null);
   const fileFilterInput = useRef<HTMLInputElement>(null);
   const fileArea = useRef<HTMLElement>(null);
@@ -262,12 +277,13 @@ export function CodeWorkspace({
               onChange={(event) => changeFileFilter(event.target.value)}
               // ArrowDown moves from the filter into the files it left; Enter opens the first.
               onKeyDown={(event) => {
-                const [first] = listedFiles;
-                const [firstHit] = listedCodeHits;
-                if (event.key === 'Enter' && (first || firstHit)) {
+                if (event.key === 'Enter') {
+                  // The listed matches may still be those of the text before.
+                  const upToDate = searchedText === fileFilter;
+                  const first = listedFiles[0] ?? (upToDate ? listedCodeHits[0]?.file : undefined);
+                  if (!first) return;
                   event.preventDefault();
-                  if (first) openFromList(first.id);
-                  else if (firstHit) openCodeHit(firstHit.file);
+                  openListed(first.id);
                   return;
                 }
                 if (event.key !== 'ArrowDown') return;
@@ -319,9 +335,9 @@ export function CodeWorkspace({
             openId={fileId}
             filtered={listedFiles.length < files.length}
             codeHits={listedCodeHits}
+            hitCounts={new Map(allCodeHits.map(({ file, count }) => [file.id, count]))}
             codeHitsLabel={state === 'latest' ? 'In code' : 'In published code'}
-            onOpen={openFromList}
-            onOpenCodeHit={openCodeHit}
+            onOpen={openListed}
             onLeaveTop={() => fileFilterInput.current?.focus()}
           />
         </div>
@@ -460,7 +476,7 @@ export function CodeWorkspace({
           ) : selected ? (
             <ExplainedFile
               // The depth sets a snippet that includes itself apart from the file it opened from.
-              key={`${selected.id}:${state}:${callSites.length}:${find ?? ''}`}
+              key={`${selected.id}:${state}:${callSites.length}`}
               api={api}
               instance={instance}
               credentials={credentials}
@@ -519,7 +535,7 @@ interface ExplainedFileProps {
   readonly presentation: SourcePresentation;
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
   readonly returnTo?: CallSite;
-  readonly find?: string;
+  readonly find?: FoundText;
   readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
@@ -534,9 +550,9 @@ function CodeFileList({
   openId,
   filtered,
   codeHits,
+  hitCounts,
   codeHitsLabel,
   onOpen,
-  onOpenCodeHit,
   onLeaveTop,
 }: {
   readonly ref: RefObject<HTMLDivElement | null>;
@@ -546,10 +562,12 @@ function CodeFileList({
   readonly onLeaveTop: () => void;
   readonly files: readonly Pick<CodeFile, 'id' | 'type' | 'fileName'>[];
   readonly openId: CodeFileZuid | undefined;
+  /** The other files whose code matches the filter. */
   readonly codeHits: readonly CodeHit[];
+  /** How often the code of any file matches the filter. */
+  readonly hitCounts: ReadonlyMap<CodeFileZuid, number>;
   readonly codeHitsLabel: string;
   readonly onOpen: (id: CodeFileZuid) => void;
-  readonly onOpenCodeHit: (file: CodeFile) => void;
 }) {
   // A focused file is the Tab stop only until another file opens; then the open one is.
   const [focus, setFocus] = useState<{
@@ -571,6 +589,7 @@ function CodeFileList({
     open: file.id === openId,
     tabIndex: file.id === tabStop ? 0 : -1,
     onFocus: () => setFocus({ id: file.id, openId }),
+    onClick: () => onOpen(file.id),
     'aria-describedby': keysHint,
   });
   return (
@@ -592,11 +611,21 @@ function CodeFileList({
         }}
       >
         <ul className="grid grid-cols-1 gap-0.5">
-          {files.map((file) => (
-            <li key={file.id}>
-              <FileButton {...buttonProps(file)} onClick={() => onOpen(file.id)} />
-            </li>
-          ))}
+          {files.map((file) => {
+            const count = hitCounts.get(file.id);
+            return (
+              <li key={file.id}>
+                <FileButton
+                  {...buttonProps(file)}
+                  note={
+                    count
+                      ? `${fileTypeLabel(file)} · ${plural(count, 'match', 'matches')} in code`
+                      : fileTypeLabel(file)
+                  }
+                />
+              </li>
+            );
+          })}
         </ul>
         {codeHits.length ? (
           <section aria-label={codeHitsLabel}>
@@ -606,11 +635,7 @@ function CodeFileList({
             <ul className="grid grid-cols-1 gap-0.5">
               {codeHits.map(({ file, count }) => (
                 <li key={file.id}>
-                  <FileButton
-                    {...buttonProps(file)}
-                    note={count === 1 ? '1 match' : `${count} matches`}
-                    onClick={() => onOpenCodeHit(file)}
-                  />
+                  <FileButton {...buttonProps(file)} note={plural(count, 'match', 'matches')} />
                 </li>
               ))}
             </ul>
@@ -624,14 +649,14 @@ function CodeFileList({
 function FileButton({
   file,
   open,
-  note = fileTypeLabel(file),
+  note,
   onFocus,
   ...props
 }: Omit<ComponentProps<'button'>, 'ref'> & {
   readonly file: Pick<CodeFile, 'type' | 'fileName'>;
   readonly open: boolean;
-  /** The second line: the file's type unless set. */
-  readonly note?: string;
+  /** The second line, e.g. the file's type. */
+  readonly note: string;
 }) {
   const { cut, measure } = useCutFileName();
   return (
@@ -749,7 +774,7 @@ function ExplainedFile({
       file={file}
       files={stateFiles}
       hosts={hosts}
-      showSource={Boolean(find ?? returnTo)}
+      showSourceFor={find ?? returnTo}
     >
       {source}
     </EndpointRequest>

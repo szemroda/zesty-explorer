@@ -29,6 +29,7 @@ import {
 } from 'react';
 import type { CodeFileZuid, ModelZuid } from '../../domain';
 import {
+  isTextTarget,
   matchingLines,
   nodeTarget,
   refCollection,
@@ -66,6 +67,11 @@ export interface CallSite {
   readonly openedFrom: Card | 'source';
 }
 
+/** Text to mark in the source. Each new object marks it and shows its first match again. */
+export interface FoundText {
+  readonly text: string;
+}
+
 interface CodeSourceViewProps {
   readonly analysis: CodeAnalysis;
   /** The source as saved, for Copy. */
@@ -76,8 +82,8 @@ interface CodeSourceViewProps {
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
   /** The include a user returns to: pinned and focused when the view opens. */
   readonly returnTo?: CallSite;
-  /** Text whose lines are pinned when the view opens. */
-  readonly find?: string;
+  /** Text whose lines are pinned; without it, a pin on found text goes. */
+  readonly find?: FoundText;
   readonly fieldsLoading: boolean;
   /** Set when fields failed to load, so the explanation may lack collections they relate to. */
   readonly onRetryFields?: () => Promise<void>;
@@ -124,8 +130,15 @@ export function CodeSourceView({
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
   const [pinned, setPinned] = useState(
-    returnTo?.target ?? (find === undefined ? undefined : textTarget(find)),
+    returnTo?.target ?? (find ? textTarget(find.text) : undefined),
   );
+  const [shownFind, setShownFind] = useState(find);
+  if (find !== shownFind) {
+    setShownFind(find);
+    setHovered(undefined);
+    if (find) setPinned(textTarget(find.text));
+    else if (pinned && isTextTarget(pinned)) setPinned(undefined);
+  }
   const lines = presentation === 'formatted' ? formatted : saved;
   // A refresh can bring other source, where a tag's id may belong to another tag.
   const [shownCode, setShownCode] = useState(code);
@@ -207,7 +220,7 @@ export function CodeSourceView({
   const revealPinned = useEffectEvent((target: string) => reveal(target));
   useEffect(() => {
     if (pinned) revealPinned(pinned);
-  }, [pinned, lines]);
+  }, [pinned, lines, find]);
 
   const returnsToSource = useEffectEvent(() => returnTo?.openedFrom === 'source');
   useEffect(() => {
