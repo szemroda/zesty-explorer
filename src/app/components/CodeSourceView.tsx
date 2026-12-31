@@ -1,6 +1,8 @@
 // Annotated source with a "What this code uses" card and a "How it works" card.
 // Hovering an entry or step highlights its source lines; clicking pins it and scrolls to it.
 import {
+  ArrowDown,
+  ArrowUp,
   Braces,
   CircleHelp,
   Database,
@@ -29,6 +31,7 @@ import {
   matchingLines,
   nodeTarget,
   refCollection,
+  targetNodeId,
   type CodeAnalysis,
   type CollectionAccess,
   type DisplayLine,
@@ -42,12 +45,14 @@ import {
   type CollectionTone,
   type ToneLookup,
 } from '../code-presentation';
+import { useClosestOffscreenLine, type OffscreenLine } from '../hooks/useClosestOffscreenLine';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
 import { CopyButton } from './CopyButton';
 import { RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { buttonVariants } from './ui/button-variants';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 import { TooltipTrigger } from './ui/tooltip';
 
@@ -77,6 +82,9 @@ interface CodeSourceViewProps {
   readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
+
+// Fading thousands of lines at once makes hovering an entry stutter.
+const maxFadingLines = 500;
 
 const accessLabels: Readonly<Record<CollectionAccess, string>> = {
   loop: 'loop',
@@ -111,14 +119,24 @@ export function CodeSourceView({
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
   const [pinned, setPinned] = useState(returnTo?.target);
-  const active = hovered ?? pinned;
   const lines = presentation === 'formatted' ? formatted : saved;
+  // A refresh can bring other source, where a tag's id may belong to another tag.
+  const [shownCode, setShownCode] = useState(code);
+  if (code !== shownCode) {
+    setShownCode(code);
+    setHovered(undefined);
+    if (pinned && (targetNodeId(pinned) || !matchingLines(lines, pinned).size)) {
+      setPinned(undefined);
+    }
+  }
+  const active = hovered ?? pinned;
   const matches = useMemo(
     () => (active ? matchingLines(lines, active) : undefined),
     [active, lines],
   );
   const activeTone = toneForTarget(active, analysis.steps, toneFor);
   const codeRef = useRef<HTMLDivElement>(null);
+  const offscreen = useClosestOffscreenLine(codeRef, matches);
   const usageCard = useRef<HTMLElement>(null);
   const { usage, steps } = analysis;
   const togglePin = (target: string) =>
@@ -150,20 +168,16 @@ export function CodeSourceView({
   };
   const keysHint = useId();
   // Brings a target's first line into view unless it already is.
-  const reveal = (target: string) => {
-    const first = Math.min(...matchingLines(lines, target));
+  const reveal = (target: string) => revealLine(Math.min(...matchingLines(lines, target)));
+  const revealLine = (index: number) => {
     const container = codeRef.current;
-    const line = container?.querySelector<HTMLElement>(`[data-line="${first}"]`);
+    const line = container?.querySelector<HTMLElement>(`[data-line="${index}"]`);
     if (!container || !line) return;
     const top = line.offsetTop;
     const visible =
       top >= container.scrollTop &&
       top + line.offsetHeight <= container.scrollTop + container.clientHeight;
-    if (!visible)
-      container.scrollTo?.({
-        top: Math.max(0, top - container.clientHeight / 4),
-        behavior: 'smooth',
-      });
+    if (!visible) container.scrollTo?.({ top: Math.max(0, top - container.clientHeight / 4) });
   };
   const entryProps = (target: string, card: Card) => ({
     active: active === target,
@@ -261,50 +275,67 @@ export function CodeSourceView({
             label={presentation === 'formatted' ? 'Copy as saved' : 'Copy'}
           />
         </div>
-        {/* A Tab stop of its own, so the keyboard can scroll long source. */}
-        <div
-          ref={codeRef}
-          role="region"
-          aria-label="Source lines"
-          tabIndex={0}
-          className="focus-visible:ring-ring/45 relative min-h-0 flex-1 overflow-auto py-2 font-mono text-[12.5px] leading-6 outline-none [tab-size:2] focus-visible:ring-2 focus-visible:ring-inset"
-          data-testid="code-lines"
-        >
-          {lines.map((line, index) => {
-            const matched = matches?.has(index);
-            return (
-              <div
-                key={index}
-                data-line={index}
-                {...(matched ? { 'data-highlighted': '' } : {})}
-                className={cn(
-                  'flex transition-opacity',
-                  matches && !matched && 'opacity-35',
-                  matched && activeTone.row,
-                )}
-              >
-                <span className="text-muted-foreground/60 w-12 shrink-0 pr-3 text-right select-none">
-                  {index + 1}
-                </span>
-                <span
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* A Tab stop of its own, so the keyboard can scroll long source. */}
+          <div
+            ref={codeRef}
+            role="region"
+            aria-label="Source lines"
+            tabIndex={0}
+            className="focus-visible:ring-ring/45 relative min-h-0 flex-1 overflow-auto py-2 font-mono motion-safe:scroll-smooth text-[12.5px] leading-6 outline-none [tab-size:2] focus-visible:ring-2 focus-visible:ring-inset"
+            data-testid="code-lines"
+          >
+            {lines.map((line, index) => {
+              const matched = matches?.has(index);
+              return (
+                <div
+                  key={index}
+                  data-line={index}
+                  {...(matched ? { 'data-highlighted': '' } : {})}
                   className={cn(
-                    'min-w-0 pr-4',
-                    presentation === 'saved' ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
+                    'flex',
+                    lines.length <= maxFadingLines && 'motion-safe:transition-opacity',
+                    matches?.size && !matched && 'opacity-35',
+                    matched && activeTone.row,
                   )}
                 >
-                  <IndentGuides count={line.indent} />
-                  <LineTokens
-                    line={line}
-                    saved={presentation === 'saved'}
-                    toneFor={toneFor}
-                    onSelect={togglePin}
-                    snippetFiles={snippetFiles}
-                    onOpenInclude={openInclude}
-                  />
-                </span>
-              </div>
-            );
-          })}
+                  <span className="text-muted-foreground/60 w-12 shrink-0 pr-3 text-right select-none">
+                    {index + 1}
+                  </span>
+                  <span
+                    className={cn(
+                      'min-w-0 pr-4',
+                      presentation === 'saved' ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
+                    )}
+                  >
+                    <IndentGuides count={line.indent} />
+                    <LineTokens
+                      line={line}
+                      saved={presentation === 'saved'}
+                      toneFor={toneFor}
+                      onSelect={togglePin}
+                      snippetFiles={snippetFiles}
+                      onOpenInclude={openInclude}
+                    />
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          {offscreen ? (
+            <OffscreenLineHint
+              {...offscreen}
+              // Only a pinned highlight stays while the pointer moves here.
+              onGo={
+                active === pinned
+                  ? () => {
+                      codeRef.current?.focus({ preventScroll: true });
+                      revealLine(offscreen.line);
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
         </div>
       </section>
 
@@ -537,6 +568,49 @@ export function CodeSourceView({
 }
 
 type Card = 'usage' | 'steps';
+
+// Says where the closest highlighted line is while none is in view.
+function OffscreenLineHint({
+  line,
+  above,
+  onGo,
+}: OffscreenLine & { readonly onGo: (() => void) | undefined }) {
+  const className = cn(
+    'absolute right-5 h-7 rounded-full shadow-md shadow-black/40',
+    above ? 'top-3' : 'bottom-3',
+  );
+  const Arrow = above ? ArrowUp : ArrowDown;
+  const label = (
+    <>
+      Line {line + 1} <Arrow size={13} aria-hidden="true" />
+    </>
+  );
+  if (onGo) {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        className={className}
+        aria-label={`Go to line ${line + 1}`}
+        onClick={onGo}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <span
+      className={cn(
+        buttonVariants({ variant: 'outline', size: 'sm' }),
+        className,
+        'pointer-events-none',
+      )}
+      aria-hidden="true"
+    >
+      {label}
+    </span>
+  );
+}
 
 // Arrow keys, Home and End move focus between a card's entries.
 function moveBetweenEntries(event: ReactKeyboardEvent<HTMLElement>) {
