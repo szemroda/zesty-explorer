@@ -703,7 +703,8 @@ function ExplainedFile({
       {...(returnTo ? { returnTo } : {})}
       {...(find ? { find } : {})}
       fieldsLoading={isLoading || missing.length > 0}
-      {...(failed ? { onRetryFields: retryFailed } : {})}
+      // A schema this version of the file no longer needs may have failed too.
+      {...(failed && analysis.wantedModels.length > 0 ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}
       onOpenSnippet={onOpenSnippet}
       onViewLatest={onViewLatest}

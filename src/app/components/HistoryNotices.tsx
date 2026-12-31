@@ -84,11 +84,15 @@ function HistoryNotice({
   const missing = sources.filter(({ resource }) => !resource.isLoaded);
   const [onlyMissing] = missing;
   const retry = async () => {
-    const aside = button.current?.closest('aside');
-    const focused = document.activeElement === button.current;
-    if ((await onRetry()) && focused) {
-      aside?.querySelector<HTMLElement>('input, [role="combobox"]')?.focus();
-    }
+    const pressed = button.current;
+    const aside = pressed?.closest('aside');
+    const focused = document.activeElement === pressed;
+    const recovered = await onRetry();
+    // The button leaves with its notice. Someone who moved on meanwhile keeps their place.
+    const { activeElement } = document;
+    if (!recovered || !focused) return;
+    if (activeElement !== pressed && activeElement !== document.body) return;
+    aside?.querySelector<HTMLElement>('input, [role="combobox"]')?.focus();
   };
   return (
     <div
