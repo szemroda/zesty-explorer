@@ -15,7 +15,7 @@ import {
   unreadLineText,
 } from '../../import-check';
 import { listKeys } from '../lib/list-keys';
-import { cn } from '../lib/utils';
+import { cn, formatCount, plural } from '../lib/utils';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { TooltipTrigger } from './ui/tooltip';
@@ -239,7 +239,7 @@ export function ImportCheckGrid({
             Previous
           </Button>
           <span className="text-foreground/80">
-            Page {pageIndex + 1} of {pageCount}
+            Page {formatCount(pageIndex + 1)} of {formatCount(pageCount)}
           </span>
           <Button
             variant="outline"
@@ -263,7 +263,7 @@ function columnTooltip(column: ColumnCheck, check: ImportCheck): string {
   if (!field && !pathPart) {
     return 'No field is chosen for this column, so Zesty drops it without a warning.';
   }
-  const filled = `${column.filled} of ${check.rows.length} rows filled`;
+  const filled = `${formatCount(column.filled)} of ${plural(check.rows.length, 'row', 'rows')} filled`;
   if (!field) {
     return `Becomes each page’s URL: lowercased, “&” becomes “and”, every other character becomes “-”. ${filled}.`;
   }

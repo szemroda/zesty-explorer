@@ -1,8 +1,9 @@
-import { Columns3, Info } from 'lucide-react';
-import type { Ref } from 'react';
+import { Info } from 'lucide-react';
+import { Fragment, type Ref } from 'react';
 import type { FindingGroup, ImportCheck as Check } from '../../import-check';
 import { toneDot } from '../import-check-tones';
-import { cn, plural } from '../lib/utils';
+import { cn, formatCount, plural } from '../lib/utils';
+import { TooltipTrigger } from './ui/tooltip';
 
 /** How many items to expect, and what the prediction leaves out. */
 export function Headline({
@@ -13,6 +14,7 @@ export function Headline({
   readonly titleRef: Ref<HTMLHeadingElement>;
 }) {
   const { funnel } = check;
+  const notRows = funnel.skippedBlankLines + funnel.continuationLines;
   return (
     <div className="border-border border-b px-4 py-4">
       <h2
@@ -29,33 +31,54 @@ export function Headline({
               'text-destructive',
           )}
         >
-          {funnel.created}
+          {formatCount(funnel.created)}
         </span>{' '}
         <span className="text-muted-foreground text-sm">
           {funnel.created === 1 ? 'item' : 'items'} expected
         </span>
       </h2>
       <p id="import-check-subtraction" className="text-muted-foreground mt-1 text-xs">
-        from {plural(funnel.dataLines, 'line', 'lines')} after the header
+        {plural(funnel.dataLines, 'line', 'lines')} after the header
+        {check.fileRejected
+          ? null
+          : [
+              { count: funnel.rejected, what: 'won’t import' },
+              { count: notRows, what: notRows === 1 ? 'not a row' : 'not rows' },
+            ]
+              .filter(({ count }) => count > 0)
+              .map(({ count, what }) => (
+                <Fragment key={what}>
+                  {' '}
+                  <span className="whitespace-nowrap">
+                    − {formatCount(count)} {what}
+                  </span>
+                </Fragment>
+              ))}
       </p>
       <PredictionNote className="mt-3" />
-      {/* The check suggests column mappings, while Zesty's Import CSV starts every column at None. */}
-      <p className="text-muted-foreground mt-2 flex items-start gap-2 text-xs">
-        <Columns3 size={14} className="mt-px shrink-0" aria-hidden="true" />
-        Mappings are suggested. Zesty’s Import CSV starts every column at None, so choose the same
-        there.
-      </p>
     </div>
   );
 }
 
+const predictionLimits =
+  'Zesty may apply rules this check doesn’t know, so some problems can go unnoticed.';
+
 /** The check re-implements only the Zesty rules it knows, so it can miss problems. */
 export function PredictionNote({ className }: { readonly className?: string }) {
   return (
-    <p className={cn('text-muted-foreground flex items-start gap-2 text-xs', className)}>
-      <Info size={14} className="mt-px shrink-0" aria-hidden="true" />A prediction, not a guarantee.
-      Zesty may apply rules this check doesn’t know, so some problems can go unnoticed.
-    </p>
+    <TooltipTrigger
+      text={predictionLimits}
+      aria-description={predictionLimits}
+      className={cn(
+        'text-muted-foreground hover:text-foreground focus-visible:ring-ring/45 flex w-fit items-center gap-2 rounded-sm text-xs outline-none focus-visible:ring-2',
+        className,
+      )}
+    >
+      <Info size={14} className="shrink-0" aria-hidden="true" />
+      <span className="decoration-muted-foreground/60 underline decoration-dotted underline-offset-4">
+        A prediction, not a guarantee
+      </span>
+    </TooltipTrigger>
   );
 }
 
@@ -77,7 +100,9 @@ export function GroupList({
         className="text-muted-foreground flex justify-between px-2 pb-1 text-xs font-medium"
       >
         {group.title}
-        {group.deducted ? <span className="tabular-nums">−{group.deducted}</span> : null}
+        {group.deducted ? (
+          <span className="tabular-nums">−{formatCount(group.deducted)}</span>
+        ) : null}
       </h3>
       <ul>
         {group.findings.map((item) => (
@@ -105,7 +130,9 @@ export function GroupList({
                 {item.label}
               </span>
               {item.count !== undefined ? (
-                <span className="text-muted-foreground tabular-nums">{item.count}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  {formatCount(item.count)}
+                </span>
               ) : null}
             </button>
           </li>

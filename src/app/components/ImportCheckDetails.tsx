@@ -9,7 +9,7 @@ import {
   type FileLine,
   type ImportCheck as Check,
 } from '../../import-check';
-import { cn } from '../lib/utils';
+import { cn, formatCount } from '../lib/utils';
 import { toneDot } from '../import-check-tones';
 import { Button } from './ui/button';
 
@@ -77,7 +77,7 @@ export function ImportCheckDetails({
           {heading}
         </h3>
         <span className="text-muted-foreground shrink-0 px-1 text-xs tabular-nums">
-          {(index + 1).toLocaleString()} of {lines.length.toLocaleString()}
+          {formatCount(index + 1)} of {formatCount(lines.length)}
         </span>
         <span className="sr-only" role="status">
           {steppedTo === entry.line ? describeLine(entry) : ''}

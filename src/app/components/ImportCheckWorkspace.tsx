@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, FileSpreadsheet, Search, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Columns3, FileSpreadsheet, Search, X } from 'lucide-react';
 import {
   useDeferredValue,
   useEffect,
@@ -26,7 +26,7 @@ import {
   type ImportCheck as Check,
   type ImportMapping,
 } from '../../import-check';
-import { cn, listText } from '../lib/utils';
+import { cn, formatCount, listText, plural } from '../lib/utils';
 import { FileName } from './FileName';
 import { ImportCheckDetails } from './ImportCheckDetails';
 import { ImportCheckExport } from './ImportCheckExport';
@@ -460,7 +460,7 @@ function NothingNeedsAttention({
         </>
       )}
       <Button variant="outline" size="sm" className="mt-2" onClick={onShowAll}>
-        {totalLines === 1 ? 'Show the line' : `Show all ${totalLines} lines`}
+        {totalLines === 1 ? 'Show the line' : `Show all ${formatCount(totalLines)} lines`}
       </Button>
     </div>
   );
@@ -490,7 +490,7 @@ function GridHeading({
     return (
       <div className={base} role="status">
         <span className="text-muted-foreground truncate">
-          {shown === 1 ? '1 match' : `${shown} matches`} for “{search}”
+          {plural(shown, 'match', 'matches')} for “{search}”
         </span>
       </div>
     );
@@ -502,7 +502,7 @@ function GridHeading({
           <span className="font-medium">{finding.label}</span>
           <span className="text-muted-foreground">
             {finding.countedElsewhere
-              ? ` · ${finding.countedElsewhere + (finding.count ?? 0)} rows, ${finding.countedElsewhere} counted under another finding`
+              ? ` · ${formatCount(finding.countedElsewhere + (finding.count ?? 0))} rows, ${formatCount(finding.countedElsewhere)} counted under another finding`
               : ''}{' '}
             · {finding.fix}
           </span>
@@ -533,10 +533,15 @@ function GridHeading({
             )}
           >
             {option.label}{' '}
-            <span className="text-muted-foreground tabular-nums">{option.count}</span>
+            <span className="text-muted-foreground tabular-nums">{formatCount(option.count)}</span>
           </button>
         ))}
       </div>
+      {/* The check suggests the fields; Zesty doesn't. */}
+      <p className="text-muted-foreground ml-auto flex min-w-0 items-center gap-2 text-xs">
+        <Columns3 size={14} className="shrink-0" aria-hidden="true" />
+        Zesty starts every column at None. Match these mappings there.
+      </p>
     </div>
   );
 }

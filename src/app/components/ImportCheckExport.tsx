@@ -1,4 +1,5 @@
-import { MoreHorizontal } from 'lucide-react';
+import { Download } from 'lucide-react';
+import { useId } from 'react';
 import { toast } from 'sonner';
 import {
   importableRowsCsv,
@@ -9,6 +10,7 @@ import {
   type ImportCheck as Check,
 } from '../../import-check';
 import { copyText } from '../copy-text';
+import { formatCount, plural } from '../lib/utils';
 import { Button } from './ui/button';
 import {
   DropdownMenu,
@@ -26,7 +28,7 @@ function download(file: CsvExport) {
   link.click();
   URL.revokeObjectURL(url);
   toast.success(`Downloaded ${file.fileName}`, {
-    description: file.rows === 1 ? '1 row' : `${file.rows} rows`,
+    description: plural(file.rows, 'row', 'rows'),
   });
 }
 
@@ -40,27 +42,40 @@ export function ImportCheckExport({
   readonly groups: readonly FindingGroup[];
   readonly collectionLabel: string;
 }) {
-  const { funnel } = check;
+  const note = useId();
+  const { rejected, atRisk, created } = check.funnel;
+  const files = [
+    { label: 'Rows with problems', rows: rejected + atRisk, csv: problemRowsCsv },
+    { label: 'Importable rows', rows: created, csv: importableRowsCsv },
+  ];
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        render={<Button variant="ghost" size="icon" aria-label="More actions" />}
-      >
-        <MoreHorizontal size={17} />
+      <DropdownMenuTrigger render={<Button variant="outline" />}>
+        <Download size={15} /> Export
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem
-          disabled={check.fileRejected || funnel.rejected + funnel.atRisk === 0}
-          onClick={() => download(problemRowsCsv(check))}
-        >
-          Download rows with problems
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={check.fileRejected}
-          onClick={() => download(importableRowsCsv(check))}
-        >
-          Download importable rows
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" className="w-64">
+        {/* Whatever the table shows now. */}
+        <p className="text-muted-foreground px-2 py-1.5 text-xs">From the entire file, as CSV</p>
+        {files.map(({ label, rows, csv }) => (
+          <DropdownMenuItem
+            key={label}
+            disabled={rows === 0}
+            aria-describedby={atRisk > 0 ? note : undefined}
+            onClick={() => download(csv(check))}
+          >
+            {label}{' '}
+            <span className="text-muted-foreground ml-auto tabular-nums">
+              {check.fileRejected ? 'Fix the file first' : rows === 0 ? 'None' : formatCount(rows)}
+            </span>
+          </DropdownMenuItem>
+        ))}
+        {atRisk > 0 ? (
+          <p id={note} className="text-muted-foreground px-2 pt-1 pb-1.5 text-xs">
+            {atRisk === 1
+              ? 'Both include 1 row that may fail.'
+              : `Both include ${formatCount(atRisk)} rows that may fail.`}
+          </p>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() =>
