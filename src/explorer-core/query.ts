@@ -488,6 +488,32 @@ function namesIn(
   return names;
 }
 
+/**
+ * Reads ahead the texts a search of a node's items looks in, one item at a time. The search itself
+ * reads whatever is left, and reading everything then holds up the page.
+ */
+export function* readSearchableTexts(
+  graph: ExplorerGraph,
+  nodeId: CollectionNodeId,
+  itemIds: readonly ItemZuid[],
+): Generator<undefined> {
+  // A collection that couldn't load has no items, and no snapshot.
+  if (itemIds.length === 0) return;
+  const { itemsById } = graph.snapshot(nodeId);
+  for (const itemId of itemIds) {
+    const item = itemsById.get(itemId);
+    if (!item) continue;
+    storedTexts(item);
+    namesIn(graph, nodeId, item);
+    yield;
+  }
+  for (const childNodeId of graph.childNodeIds(nodeId)) {
+    const related = relatedItemsAlong(graph, itemIds, [childNodeId]);
+    yield;
+    yield* readSearchableTexts(graph, childNodeId, related);
+  }
+}
+
 // A quote opens a phrase only before a word, so `20"` stays a word. Without a closing quote the
 // phrase runs to the end. Word processors and other languages write quotes in several ways.
 const phrasePattern = /(?<!\S)["“”„«»]([^"“”„«»]*)(?:["“”„«»]|$)|\S+/g;
@@ -560,23 +586,40 @@ function compareScalars(left: Scalar, right: Scalar): number {
   return textCollator.compare(String(left), String(right));
 }
 
+const timestampPattern = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$/;
+
+/** A timestamp with every digit as 0, or undefined for other values. */
+function timestampFormat(value: Scalar): string | undefined {
+  if (typeof value !== 'string' || !timestampPattern.test(value)) return undefined;
+  return value.replace(/\d/g, '0');
+}
+
+// Timestamps in one format sort as plain text, many times faster than with a collator.
+function comparisonFor(values: readonly (Scalar | undefined)[]): typeof compareScalars {
+  const present = values.filter((value) => value !== undefined);
+  const format = present[0] === undefined ? undefined : timestampFormat(present[0]);
+  const alike = format !== undefined && present.every((value) => timestampFormat(value) === format);
+  return alike ? (left, right) => (left < right ? -1 : left > right ? 1 : 0) : compareScalars;
+}
+
 export function sortItemIds(
   snapshot: CollectionSnapshot,
   itemIds: readonly ItemZuid[],
   sort: SortState,
   valueOf: SortValue = sortableValue,
 ): readonly ItemZuid[] {
-  return itemIds
-    .map((id, index) => ({
-      id,
-      index,
-      value: valueOf(snapshot.itemsById.get(id), sort.fieldPath),
-    }))
+  const entries = itemIds.map((id, index) => ({
+    id,
+    index,
+    value: valueOf(snapshot.itemsById.get(id), sort.fieldPath),
+  }));
+  const compare = comparisonFor(entries.map(({ value }) => value));
+  return entries
     .sort((left, right) => {
       if (left.value === undefined && right.value === undefined) return left.index - right.index;
       if (left.value === undefined) return 1;
       if (right.value === undefined) return -1;
-      const comparison = compareScalars(left.value, right.value);
+      const comparison = compare(left.value, right.value);
       return comparison === 0
         ? left.index - right.index
         : sort.direction === 'asc'

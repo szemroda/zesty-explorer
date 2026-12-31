@@ -210,18 +210,23 @@ export function visibleColumnIds(
   return columns.filter((column) => visibility[column.id] !== false).map((column) => column.id);
 }
 
+// Relationship cells, searches, and sorts name the same items over and over.
+const labelsByItem = new WeakMap<ContentItem, string>();
+
 // Human-readable item name for buttons and titles; falls back to the ZUID when untitled.
 export function itemDisplayLabel(item: ContentItem): string {
-  const label = [
+  const known = labelsByItem.get(item);
+  if (known !== undefined) return known;
+  const names = [
     ...labelFieldNames,
     ...Object.keys(item.fields).filter(
       (name) => !labelFieldNames.includes(name) && labelFieldPattern.test(name),
     ),
-  ]
-    .map((name) => item.fields[name])
-    .map(formatContentValue)
-    .find((text) => text !== noValue);
-  return label ?? item.id;
+  ];
+  const name = names.find((candidate) => !isBlankValue(item.fields[candidate]));
+  const label = name === undefined ? item.id : formatContentValue(item.fields[name]);
+  labelsByItem.set(item, label);
+  return label;
 }
 
 /** The ZUIDs in a relationship value, which Zesty stores as one ZUID or comma-separated ZUIDs. */
