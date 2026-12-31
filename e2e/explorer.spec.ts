@@ -612,7 +612,7 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   await restored.getByRole('button', { name: 'Continue' }).click();
   await expect(restored.getByText('1 of 105 items')).toBeVisible();
   await expect(
-    restored.getByRole('button', { name: 'Edit filter Children: Active is true' }),
+    restored.getByRole('button', { name: 'Edit filter Children: Active is Yes' }),
   ).toBeVisible();
   await restored.close();
 });
