@@ -63,7 +63,8 @@ export interface CodeFilesQueryResult {
   readonly list: CodeFileList | undefined;
   readonly error: ExplorerError | undefined;
   readonly isLoading: boolean;
-  readonly refresh: () => Promise<void>;
+  /** Loads the list again and returns whether that worked. */
+  readonly refresh: () => Promise<boolean>;
 }
 
 /** Every `/web/views` file of the instance in one code state. */
@@ -90,7 +91,8 @@ export function useCodeFiles({
   });
 
   const refresh = useCallback(async () => {
-    await query.refetch();
+    const { isError } = await query.refetch();
+    return !isError;
   }, [query]);
 
   return {
@@ -255,6 +257,7 @@ interface CodeFileHistoryOptions {
   readonly api: CodeFileApi & Pick<ItemVersionApi, 'loadInstanceUsers'>;
   readonly instance: InstanceReference;
   readonly fileId: CodeFileZuid;
+  /** Undefined while it isn't known, too. */
   readonly publishedVersion: number | undefined;
   readonly credentials: CodeCredentials;
 }

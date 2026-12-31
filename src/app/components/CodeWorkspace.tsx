@@ -54,6 +54,7 @@ import {
   type CodeCredentials,
   type WebEngineBaseUrlsResult,
 } from '../hooks/useCodeFiles';
+import type { VersionNumberPair } from '../item-version-comparison';
 import { useCutFileName } from '../hooks/useCutFileName';
 import { listKeys } from '../lib/list-keys';
 import { cn, plural } from '../lib/utils';
@@ -115,7 +116,8 @@ export function CodeWorkspace({
   const [returnTo, setReturnTo] = useState<CallSite>();
   // The filter text to mark in a file opened from its code matches; a new object marks it again.
   const [find, setFind] = useState<FoundText>();
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // Code history opens on the shown version, or on a comparison.
+  const [history, setHistory] = useState<{ readonly compare?: VersionNumberPair }>();
   const { state, fileId } = selection;
   const queryClient = useQueryClient();
   // A call site belongs to the version the user came from, so switching code states drops it.
@@ -134,21 +136,22 @@ export function CodeWorkspace({
 
   // The file list always comes from the latest saved files, which include unpublished ones.
   const latest = useCodeFiles({ api, instance, state: 'latest', credentials, enabled: true });
-  const selectedInLatest = latest.list?.files.find((file) => file.id === fileId);
   const published = useCodeFiles({
     api,
     instance,
     state: 'published',
     credentials,
-    // Code history marks the published version.
-    enabled:
-      state === 'published' || historyOpen || Boolean(latest.list && fileId && !selectedInLatest),
+    // The file header says which version is published.
+    enabled: state === 'published' || Boolean(latest.list && fileId),
   });
   const stateQuery = state === 'latest' ? latest : published;
   const otherQuery = state === 'latest' ? published : latest;
   const selected = stateQuery.list?.files.find((file) => file.id === fileId);
   const otherState: CodeState = state === 'latest' ? 'published' : 'latest';
   const inOtherState = otherQuery.list?.files.find((file) => file.id === fileId);
+  // After a failed refresh another version may be published by now.
+  const publishedFiles = published.error ? undefined : published.list?.files;
+  const publishedFile = publishedFiles?.find((file) => file.id === fileId);
   // Names the file even when the selected code state has no version of it.
   const named = selected ?? inOtherState;
   const format = named && fileFormatLabel(named.fileName);
@@ -373,10 +376,17 @@ export function CodeWorkspace({
               {selected ? (
                 <span className="text-muted-foreground text-xs">
                   {codeStateLabels[state]} · version {selected.version}
+                  {state === 'latest' && publishedFiles ? (
+                    <PublishedNote
+                      latest={selected.version}
+                      published={publishedFile?.version}
+                      onCompare={(compare) => setHistory({ compare })}
+                    />
+                  ) : null}
                 </span>
               ) : null}
             </div>
-            <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => setHistory({})}>
               <History size={14} aria-hidden="true" />
               History
             </Button>
@@ -398,7 +408,7 @@ export function CodeWorkspace({
             </TooltipTrigger>
           </div>
         ) : null}
-        {historyOpen && named ? (
+        {history && named ? (
           <CodeFileHistory
             key={named.id}
             api={api}
@@ -412,9 +422,16 @@ export function CodeWorkspace({
             }}
             toneFor={toneFor}
             shownVersion={selected?.version}
-            publishedVersion={published.list?.files.find((file) => file.id === named.id)?.version}
+            publishedVersion={publishedFile?.version}
+            publicationStatus={{
+              isLoading: published.isLoading,
+              isLoaded: publishedFiles !== undefined,
+              error: published.error,
+              retry: published.refresh,
+            }}
             initialPresentation={presentation}
-            onClose={() => setHistoryOpen(false)}
+            initialPair={history.compare}
+            onClose={() => setHistory(undefined)}
             onAuthenticationFailure={onAuthenticationFailure}
           />
         ) : null}
@@ -679,6 +696,33 @@ function FileButton({
       </span>
       <span className="text-muted-foreground text-[11px]">{note}</span>
     </TooltipTrigger>
+  );
+}
+
+// Says after the latest version what is published, which is what a site serves.
+function PublishedNote({
+  latest,
+  published,
+  onCompare,
+}: {
+  readonly latest: number;
+  readonly published: number | undefined;
+  readonly onCompare: (pair: VersionNumberPair) => void;
+}) {
+  if (published === undefined) return ' · not published';
+  if (published === latest) return ' · published';
+  return (
+    <>
+      {' · '}
+      <TooltipTrigger
+        text={`Compare published version ${published} with latest version ${latest}`}
+        render={<button type="button" />}
+        className="text-foreground/80 hover:text-foreground focus-visible:ring-ring/45 rounded-sm underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-2"
+        onClick={() => onCompare({ before: published, after: latest })}
+      >
+        published version {published}
+      </TooltipTrigger>
+    </>
   );
 }
 

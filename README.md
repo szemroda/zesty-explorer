@@ -112,7 +112,7 @@ A view supports at most 20 collection nodes and five levels.
 
 Item history remains usable when publishing status or author information fails to load. `Retry` loads whatever failed again, and versions loaded before a failed refresh stay on screen.
 
-Code history, opened with `History` beside a Code tab file, previews and compares the file's saved versions. Zesty returns at most the newest 1,000 versions of a file; when older ones exist, code history says so.
+Code history, opened with `History` beside a Code tab file, previews and compares the file's saved versions. The file's header says which version is published, and selecting it compares that one with the latest. Zesty returns at most the newest 1,000 versions of a file; when older ones exist, code history says so.
 
 Endpoint requests are anonymous `GET` requests. When an instance's preview is locked, `Send` adds the preview lock password from the instance settings as `?zpw`, shown as a lock beside the parameters. The password never appears in the address bar, the request URL shown with the response, or a shared link, but an endpoint that prints its query string shows it in the response body. A `zpw` parameter you add is sent instead. If the settings cannot be read, add `zpw` yourself.
 

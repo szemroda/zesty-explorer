@@ -11,6 +11,7 @@ import {
   type VersionSource,
 } from '../code-file-history';
 import { managerCodeFileUrl, type ToneLookup } from '../code-presentation';
+import type { VersionPreviewResource } from '../hooks/useItemVersionPreview';
 import { useCodeFileHistory, type CodeCredentials } from '../hooks/useCodeFiles';
 import {
   countChangedLines,
@@ -51,7 +52,10 @@ interface CodeFileHistoryProps {
   /** The version open in the Code tab, previewed first. */
   readonly shownVersion: number | undefined;
   readonly publishedVersion: number | undefined;
+  readonly publicationStatus: VersionPreviewResource;
   readonly initialPresentation: SourcePresentation;
+  /** Versions to open on, compared. */
+  readonly initialPair: VersionNumberPair | undefined;
   readonly onClose: () => void;
   readonly onAuthenticationFailure: () => void;
 }
@@ -75,7 +79,9 @@ export function CodeFileHistory({
   toneFor,
   shownVersion,
   publishedVersion,
+  publicationStatus,
   initialPresentation,
+  initialPair,
   onClose,
   onAuthenticationFailure,
 }: CodeFileHistoryProps) {
@@ -83,9 +89,9 @@ export function CodeFileHistory({
   const [search, setSearch] = useState('');
   // Focus starts in the version search, as in item details.
   const searchInput = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<HistoryMode>('view');
+  const [mode, setMode] = useState<HistoryMode>(initialPair ? 'compare' : 'view');
   const [selectedNumber, setSelectedNumber] = useState(shownVersion);
-  const [chosenPair, setChosenPair] = useState<VersionNumberPair>();
+  const [chosenPair, setChosenPair] = useState(initialPair);
   const history = useCodeFileHistory({
     api,
     instance,
@@ -142,6 +148,12 @@ export function CodeFileHistory({
         }
       />
     ) : null;
+  const missingVersion =
+    historyLoaded && chosenPair
+      ? [chosenPair.before, chosenPair.after].find(
+          (number) => !options.some((option) => option.number === number),
+        )
+      : undefined;
   const comparisonUnavailable = history.versions.isLoading
     ? 'Saved versions are loading…'
     : !historyLoaded
@@ -229,6 +241,11 @@ export function CodeFileHistory({
                       ? 'Refresh the Code tab to update its file list.'
                       : undefined,
                 },
+                {
+                  name: 'Publication status',
+                  resource: publicationStatus,
+                  failure: 'Couldn’t check which version is published.',
+                },
                 { name: 'Authors', resource: history.authors },
               ]}
             />
@@ -236,6 +253,11 @@ export function CodeFileHistory({
               <p className="px-2 text-xs text-muted-foreground" role="status">
                 Zesty returned only the newest {options.length} of {history.total} saved versions.
                 Older versions are not listed.
+              </p>
+            ) : null}
+            {mode === 'compare' && missingVersion !== undefined ? (
+              <p className="px-2 text-xs text-muted-foreground" role="status">
+                Zesty did not return version {missingVersion}, so other versions are compared.
               </p>
             ) : null}
             {mode === 'compare' ? (
@@ -250,7 +272,13 @@ export function CodeFileHistory({
                   onSelect={previewVersion}
                 />
                 {options.length > 0 && visibleOptions.length === 0 ? (
-                  <NoVersionsFound historyLoaded sources={[['authors', history.authors]]} />
+                  <NoVersionsFound
+                    historyLoaded
+                    sources={[
+                      ['publication status', publicationStatus],
+                      ['authors', history.authors],
+                    ]}
+                  />
                 ) : null}
               </>
             )}
@@ -312,7 +340,7 @@ export function CodeFileHistory({
                         size="sm"
                         text={shownText(selected)}
                         name={`Source of version ${selected.number}`}
-                        label="Copy source"
+                        label={presentation === 'formatted' ? 'Copy formatted' : 'Copy as saved'}
                       />
                     ) : undefined
                   }
