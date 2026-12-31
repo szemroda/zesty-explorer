@@ -43,7 +43,7 @@ import {
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
 import { CodeFileHistory } from './CodeFileHistory';
-import { CodeSourceView, type SourcePresentation } from './CodeSourceView';
+import { CodeSourceView, type CallSite, type SourcePresentation } from './CodeSourceView';
 import { EndpointRequest } from './EndpointRequest';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { RetryButton } from './IncompleteViewNotice';
@@ -54,12 +54,6 @@ import { TooltipTrigger } from './ui/tooltip';
 import { Card, CardContent, CardFooter, CardHeader } from './ui/card';
 import { Input } from './ui/input';
 import { Skeleton } from './ui/skeleton';
-
-interface CallSite {
-  readonly fileId: CodeFileZuid;
-  readonly fileName: string;
-  readonly target: string;
-}
 
 interface CodeWorkspaceProps {
   readonly api: CodeFileApi &
@@ -90,8 +84,10 @@ export function CodeWorkspace({
 }: CodeWorkspaceProps) {
   const [presentation, setPresentation] = useState<SourcePresentation>('formatted');
   // Include navigation history; the top entry is where "Back" returns to.
-  const [callSites, setCallSites] = useState<readonly CallSite[]>([]);
-  const [returnPin, setReturnPin] = useState<string>();
+  const [callSites, setCallSites] = useState<
+    readonly (CallSite & { readonly fileId: CodeFileZuid; readonly fileName: string })[]
+  >([]);
+  const [returnTo, setReturnTo] = useState<CallSite>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const { state, fileId } = selection;
   const queryClient = useQueryClient();
@@ -100,7 +96,7 @@ export function CodeWorkspace({
   if (state !== shownState) {
     setShownState(state);
     setCallSites([]);
-    setReturnPin(undefined);
+    setReturnTo(undefined);
   }
 
   useEffect(
@@ -146,19 +142,16 @@ export function CodeWorkspace({
   }, [authenticationFailed, onAuthenticationFailure]);
 
   const select = (next: CodeSelection) => {
-    setReturnPin(undefined);
+    setReturnTo(undefined);
     onSelectionChange(next);
   };
   const openFromList = (id: CodeFileZuid) => {
     setCallSites([]);
     select({ state, fileId: id });
   };
-  const openSnippet = (snippetId: CodeFileZuid, callSite: string) => {
+  const openSnippet = (snippetId: CodeFileZuid, callSite: CallSite) => {
     if (!fileId || !selected) return;
-    setCallSites((current) => [
-      ...current,
-      { fileId, fileName: selected.fileName, target: callSite },
-    ]);
+    setCallSites((current) => [...current, { ...callSite, fileId, fileName: selected.fileName }]);
     select({ state, fileId: snippetId });
   };
   const returnToCallSite = () => {
@@ -166,7 +159,7 @@ export function CodeWorkspace({
     if (!callSite) return;
     setCallSites((current) => current.slice(0, -1));
     onSelectionChange({ state, fileId: callSite.fileId });
-    setReturnPin(callSite.target);
+    setReturnTo(callSite);
   };
 
   const files = useMemo(
@@ -377,7 +370,15 @@ export function CodeWorkspace({
               <code className="text-foreground">{callSites.at(-1)!.fileName}</code>. Its analysis
               does not include this snippet.
             </span>
-            <Button variant="ghost" size="sm" className="ml-auto h-7" onClick={returnToCallSite}>
+            {/* Remounts for a snippet opened from a snippet, to take focus again. */}
+            <Button
+              key={callSites.length}
+              variant="ghost"
+              size="sm"
+              className="ml-auto h-7"
+              autoFocus={!returnTo}
+              onClick={returnToCallSite}
+            >
               <ArrowLeft size={14} aria-hidden="true" /> Back to call site
             </Button>
           </div>
@@ -418,7 +419,8 @@ export function CodeWorkspace({
             )
           ) : selected ? (
             <ExplainedFile
-              key={`${selected.id}:${state}`}
+              // The depth sets a snippet that includes itself apart from the file it opened from.
+              key={`${selected.id}:${state}:${callSites.length}`}
               api={api}
               instance={instance}
               credentials={credentials}
@@ -431,7 +433,7 @@ export function CodeWorkspace({
               toneFor={toneFor}
               presentation={presentation}
               onPresentationChange={setPresentation}
-              {...(returnPin ? { initialPinned: returnPin } : {})}
+              {...(returnTo ? { returnTo } : {})}
               onOpenSnippet={openSnippet}
               onOpenCollection={onOpenCollection}
             />
@@ -475,8 +477,8 @@ interface ExplainedFileProps {
   readonly toneFor: ToneLookup;
   readonly presentation: SourcePresentation;
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
-  readonly initialPinned?: string;
-  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: string) => void;
+  readonly returnTo?: CallSite;
+  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
@@ -566,7 +568,7 @@ function ExplainedFile({
   toneFor,
   presentation,
   onPresentationChange,
-  initialPinned,
+  returnTo,
   onOpenSnippet,
   onOpenCollection,
 }: ExplainedFileProps) {
@@ -609,7 +611,7 @@ function ExplainedFile({
       formatted={formatted}
       presentation={presentation}
       onPresentationChange={onPresentationChange}
-      {...(initialPinned ? { initialPinned } : {})}
+      {...(returnTo ? { returnTo } : {})}
       fieldsLoading={isLoading || missing.length > 0}
       {...(failed ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}

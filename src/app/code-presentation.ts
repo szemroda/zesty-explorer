@@ -89,7 +89,7 @@ export const tokenClasses: Readonly<Record<TokenKind, string>> = {
   number: 'text-orange-200',
   operator: 'text-zinc-400',
   comment: 'text-zinc-500 italic',
-  snippet: 'text-teal-300 underline underline-offset-4',
+  snippet: 'text-teal-300',
   remote: 'text-emerald-300',
   literal: 'text-emerald-200/80',
   // Unmatched references and unknown syntax are neutral: they are not evidence of a code error.

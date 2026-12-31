@@ -27,6 +27,7 @@ import {
 import type { CodeFileZuid, ModelZuid } from '../../domain';
 import {
   matchingLines,
+  nodeTarget,
   refCollection,
   type CodeAnalysis,
   type CollectionAccess,
@@ -52,6 +53,12 @@ import { TooltipTrigger } from './ui/tooltip';
 
 export type SourcePresentation = 'formatted' | 'saved';
 
+/** An include in this file, and where on the page the user opened its snippet from. */
+export interface CallSite {
+  readonly target: string;
+  readonly openedFrom: Card | 'source';
+}
+
 interface CodeSourceViewProps {
   readonly analysis: CodeAnalysis;
   /** The source as saved, for Copy. */
@@ -60,14 +67,14 @@ interface CodeSourceViewProps {
   readonly formatted: readonly DisplayLine[];
   readonly presentation: SourcePresentation;
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
-  /** Pinned when the view opens, e.g. the include a user returns to. */
-  readonly initialPinned?: string;
+  /** The include a user returns to: pinned and focused when the view opens. */
+  readonly returnTo?: CallSite;
   readonly fieldsLoading: boolean;
   /** Set when fields failed to load, so the explanation may lack collections they relate to. */
   readonly onRetryFields?: () => Promise<void>;
   /** Collection colors, shared by every file of the instance. */
   readonly toneFor: ToneLookup;
-  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: string) => void;
+  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
@@ -95,7 +102,7 @@ export function CodeSourceView({
   formatted,
   presentation,
   onPresentationChange,
-  initialPinned,
+  returnTo,
   fieldsLoading,
   onRetryFields,
   toneFor,
@@ -103,7 +110,7 @@ export function CodeSourceView({
   onOpenCollection,
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
-  const [pinned, setPinned] = useState(initialPinned);
+  const [pinned, setPinned] = useState(returnTo?.target);
   const active = hovered ?? pinned;
   const lines = presentation === 'formatted' ? formatted : saved;
   const matches = useMemo(
@@ -116,6 +123,12 @@ export function CodeSourceView({
   const { usage, steps } = analysis;
   const togglePin = (target: string) =>
     setPinned((current) => (current === target ? undefined : target));
+  const snippetFiles = useMemo(
+    () => new Map(usage.snippets.map(({ target, fileId }) => [target, fileId])),
+    [usage.snippets],
+  );
+  const openInclude = (fileId: CodeFileZuid, include: string) =>
+    onOpenSnippet(fileId, { target: include, openedFrom: 'source' });
   // Each card is one Tab stop: the last focused entry, else the pinned one, else the first.
   // Arrow keys move between its entries, and an entry's own action follows it in Tab order.
   const [focusedTarget, setFocusedTarget] = useState<string>();
@@ -173,6 +186,11 @@ export function CodeSourceView({
   useEffect(() => {
     if (pinned) revealPinned(pinned);
   }, [pinned, lines]);
+
+  const returnsToSource = useEffectEvent(() => returnTo?.openedFrom === 'source');
+  useEffect(() => {
+    if (returnsToSource()) codeRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // A click in the source pins without moving focus here, so Escape also clears a pin from
   // anywhere on the page; menus and dialogs handle their own Escape first.
@@ -280,6 +298,8 @@ export function CodeSourceView({
                     saved={presentation === 'saved'}
                     toneFor={toneFor}
                     onSelect={togglePin}
+                    snippetFiles={snippetFiles}
+                    onOpenInclude={openInclude}
                   />
                 </span>
               </div>
@@ -411,7 +431,8 @@ export function CodeSourceView({
                   actions={
                     <OpenSnippetButton
                       snippet={snippet}
-                      callSite={snippet.target}
+                      callSite={{ target: snippet.target, openedFrom: 'usage' }}
+                      returnTo={returnTo}
                       onOpen={onOpenSnippet}
                     />
                   }
@@ -491,7 +512,8 @@ export function CodeSourceView({
                       step.snippet ? (
                         <OpenSnippetButton
                           snippet={step.snippet}
-                          callSite={step.target}
+                          callSite={{ target: step.target, openedFrom: 'steps' }}
+                          returnTo={returnTo}
                           onOpen={onOpenSnippet}
                           className="ml-5"
                         />
@@ -549,17 +571,22 @@ function SavedIndent({ text }: { readonly text: string }) {
   ));
 }
 
+interface TokenActions {
+  readonly toneFor: ToneLookup;
+  /** The actions are unset where tokens only explain themselves, e.g. in code history. */
+  readonly onSelect?: (target: string) => void;
+  /** The file each include reference resolves to, when it does. */
+  readonly snippetFiles?: ReadonlyMap<string, CodeFileZuid | undefined>;
+  readonly onOpenInclude?: (fileId: CodeFileZuid, include: string) => void;
+}
+
 export function LineTokens({
   line,
   saved,
-  toneFor,
-  onSelect,
-}: {
+  ...actions
+}: TokenActions & {
   readonly line: DisplayLine;
   readonly saved: boolean;
-  readonly toneFor: ToneLookup;
-  /** Unset where tokens only explain themselves, e.g. in code history. */
-  readonly onSelect?: (target: string) => void;
 }) {
   return line.tokens.map((token, index) => {
     if (saved && index === 0 && token.kind === 'text') {
@@ -568,16 +595,12 @@ export function LineTokens({
         return (
           <span key={index}>
             <SavedIndent text={indent} />
-            <TokenSpan
-              token={{ ...token, text: token.text.slice(indent.length) }}
-              toneFor={toneFor}
-              onSelect={onSelect}
-            />
+            <TokenSpan token={{ ...token, text: token.text.slice(indent.length) }} {...actions} />
           </span>
         );
       }
     }
-    return <TokenSpan key={index} token={token} toneFor={toneFor} onSelect={onSelect} />;
+    return <TokenSpan key={index} token={token} {...actions} />;
   });
 }
 
@@ -585,11 +608,9 @@ function TokenSpan({
   token,
   toneFor,
   onSelect,
-}: {
-  readonly token: DisplayToken;
-  readonly toneFor: ToneLookup;
-  readonly onSelect: ((target: string) => void) | undefined;
-}) {
+  snippetFiles,
+  onOpenInclude,
+}: TokenActions & { readonly token: DisplayToken }) {
   const collection = refCollection(token.ref);
   const tone = collection ? toneFor(collection) : undefined;
   const className = cn(
@@ -598,13 +619,25 @@ function TokenSpan({
     tone && (token.kind === 'alias' || token.kind === 'field') && tone.text,
   );
   if (!token.hint) return <span className={className}>{token.text}</span>;
-  const ref = onSelect ? token.ref : undefined;
+  const { ref } = token;
+  const fileId = ref ? snippetFiles?.get(ref) : undefined;
+  const include = token.owners[0];
+  let act: (() => void) | undefined;
+  if (ref && onSelect) act = () => onSelect(ref);
+  if (fileId && include && onOpenInclude) act = () => onOpenInclude(fileId, nodeTarget(include));
   return (
     <TooltipTrigger
-      text={token.hint}
+      text={fileId ? `Open snippet ${token.text}` : token.hint}
       render={<span />}
-      className={cn(className, ref ? 'cursor-pointer hover:brightness-125' : 'cursor-help')}
-      {...(ref && onSelect ? { onClick: () => onSelect(ref) } : {})}
+      className={cn(
+        className,
+        act ? 'cursor-pointer hover:brightness-125' : 'cursor-help',
+        fileId && 'underline underline-offset-4',
+      )}
+      // A click that ends a text selection is not meant for the token.
+      onClick={() => {
+        if (window.getSelection()?.isCollapsed ?? true) act?.();
+      }}
     >
       {token.text}
     </TooltipTrigger>
@@ -646,12 +679,14 @@ function PlainEntries({
 function OpenSnippetButton({
   snippet,
   callSite,
+  returnTo,
   onOpen,
   className,
 }: {
   readonly snippet: SnippetUsage;
-  readonly callSite: string;
-  readonly onOpen: (fileId: CodeFileZuid, callSite: string) => void;
+  readonly callSite: CallSite;
+  readonly returnTo: CallSite | undefined;
+  readonly onOpen: (fileId: CodeFileZuid, callSite: CallSite) => void;
   readonly className?: string;
 }) {
   const fileId = snippet.fileId;
@@ -661,6 +696,9 @@ function OpenSnippetButton({
       variant="outline"
       size="sm"
       className={cn('h-6 px-2 text-[11px]', className)}
+      autoFocus={
+        returnTo?.target === callSite.target && returnTo.openedFrom === callSite.openedFrom
+      }
       onClick={() => onOpen(fileId, callSite)}
     >
       Open snippet

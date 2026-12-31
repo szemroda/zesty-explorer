@@ -170,6 +170,17 @@ test('opens an included snippet and returns to the call site', async ({ page }) 
   await expect(steps(page).getByRole('button', { pressed: true })).toContainText(
     'Insert the “json_helpers” snippet',
   );
+  await expect(
+    steps(page).getByRole('button', { name: 'Open snippet', exact: true }),
+  ).toBeFocused();
+
+  // The include in the source opens it too, and Back returns to that include.
+  await page.getByTestId('code-lines').getByText('json_helpers', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'json_helpers' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to call site' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('code-lines')).toBeFocused();
+  expect(await firstHighlightVisible(page)).toBe(true);
 });
 
 test('asks before a referenced collection replaces the Explorer view', async ({ page }) => {
