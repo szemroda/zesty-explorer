@@ -50,7 +50,8 @@ export function IncompleteViewNotice({
   );
 }
 
-function RetryButton({
+/** Retries a load, then hands focus on if the button leaves with it. */
+export function RetryButton({
   onRetry,
   finalFocus,
 }: Pick<IncompleteViewNoticeProps, 'onRetry' | 'finalFocus'>) {

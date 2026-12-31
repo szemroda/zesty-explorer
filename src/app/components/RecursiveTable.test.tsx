@@ -100,6 +100,7 @@ function rootTable(props: Partial<ComponentProps<typeof RootTable>> = {}) {
       treeRoot={root}
       loadedView={loadedView}
       contentScope={latestScope}
+      findingRelated={false}
       onOpenDetails={vi.fn()}
       onRetry={vi.fn()}
       onPresentationChange={vi.fn()}
@@ -307,6 +308,27 @@ describe('recursive collection tables', () => {
       expect.objectContaining({ freeText: '' }),
     );
     expect(onViewFiltersChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it('says it cannot tell what matches while a collection the filter reads is missing', async () => {
+    const failure: ExplorerError = { kind: 'network', message: 'No answer.' };
+    const onRetry = vi.fn(() => Promise.resolve());
+    const failedView = viewOf([root, rootSchema, generated.parents], [child, failure, failure]);
+    const childFilter = { ...titleIs('Child 1'), nodePath: [child.id] };
+    const table = { loadedView: failedView, onRetry };
+    const { rerender } = render(rootTable({ ...table, viewFilters: [childFilter] }));
+
+    expect(within(rootRegion()).getByText('Can’t tell which items match')).toBeVisible();
+    expect(within(rootRegion()).queryByText(/No items match/)).toBeNull();
+    fireEvent.click(within(rootRegion()).getAllByRole('button', { name: 'Retry' }).at(-1)!);
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    // Rows that the search did find may not be all of them, in a file either.
+    const search = { ...root, presentation: { ...root.presentation, freeText: 'Parent' } };
+    rerender(rootTable({ ...table, treeRoot: search }));
+    expect(within(rootRegion()).getByText(/results may be inaccurate/)).toBeVisible();
+    fireEvent.click(within(rootRegion()).getByRole('button', { name: /^Export/ }));
+    expect(await screen.findByText(/^Children couldn’t load\. The file may miss/)).toBeVisible();
   });
 
   it('moves between cells with arrow keys, as one tab stop per table', async () => {

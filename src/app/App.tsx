@@ -101,7 +101,7 @@ import {
   clearSavedVersionsOutsideScope,
   refreshActiveSavedVersions,
 } from './hooks/publication-status-query';
-import { readsRelatedCollections } from './filter-fields';
+import { collectionsRead } from './collections-read';
 import { flattenCollectionNodes, loadedItemsById } from './load-view';
 import { RefreshButton } from './components/RefreshButton';
 import { Button } from './components/ui/button';
@@ -458,8 +458,15 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
     ),
     requiresCompleteView: (rootSchema) =>
       treeRoot !== undefined &&
-      ((treeRoot.presentation.freeText !== '' && treeRoot.children.length > 0) ||
-        readsRelatedCollections(treeRoot, rootSchema, viewFilters)),
+      collectionsRead(
+        {
+          node: treeRoot,
+          root: treeRoot,
+          schemas: new Map(rootSchema ? [[treeRoot.id, rootSchema]] : []),
+        },
+        viewFilters,
+        treeRoot.presentation.freeText,
+      ).length > 0,
   });
   const {
     contentScope,
@@ -1543,6 +1550,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                         ? 'publication status'
                         : undefined
                   }
+                  findingRelated={relatedBuild.pending}
                   publishedVersion={
                     viewPublications.kind === 'ready'
                       ? viewPublications.publishedVersion

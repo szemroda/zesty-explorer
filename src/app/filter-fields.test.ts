@@ -11,6 +11,7 @@ import {
 } from '../domain';
 import { matchesFilter } from '../explorer-core';
 import { collectionNode } from '../test/fixtures';
+import { collectionsRead } from './collections-read';
 import {
   conditionsFor,
   describeFilter,
@@ -20,7 +21,6 @@ import {
   filterFromDraft,
   optionCounts,
   parseScalar,
-  readsRelatedCollections,
   withPublicationField,
   type FilterDraft,
   type FilterField,
@@ -235,12 +235,15 @@ it('reads related collections only for filters that test or name their items', (
     label: 'Articles',
     fields: [relation('section', '6-sections'), relation('author', '6-authors')],
   };
-  const reads = (target: ViewFilter) => readsRelatedCollections(root, schema, [target]);
+  const schemas = new Map([[root.id, schema]]);
+  const reads = (target: ViewFilter) =>
+    collectionsRead({ node: root, root, schemas }, [target], '').length > 0;
 
   expect(reads(filter(['section'], 'contains', 'a'))).toBe(true);
   expect(reads({ ...filter(['type'], 'is-empty'), nodePath: [sections.id] })).toBe(true);
   // The view holds no authors, so the filter can only read their ZUIDs.
   expect(reads(filter(['author'], 'contains', 'a'))).toBe(false);
+  expect(reads(filter(['section'], 'is-empty'))).toBe(false);
   expect(reads(filter(['score'], 'equals', 1))).toBe(false);
 });
 

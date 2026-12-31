@@ -24,6 +24,7 @@ import {
   sortItemIds,
   type ExplorerGraph,
 } from '../../explorer-core';
+import { collectionsRead, uncertainCountNote } from '../collections-read';
 import { contentItemVersionNumber } from '../item-version-preview';
 import type { CollectionLoadProgress } from '../../zesty-api';
 import {
@@ -59,6 +60,7 @@ import { RootTableExport } from './TableExport';
 import { PublicationStatusCell } from './PublicationStatusCell';
 import { ScrollDockProvider } from './ScrollDock';
 import { TableSkeleton } from './TableSkeleton';
+import { UncertainResults } from './UncertainResults';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
 
@@ -145,6 +147,8 @@ interface RootTableProps {
    * wrong. The toolbar and chips stay usable while the results wait.
    */
   readonly waitingFor?: 'related collections' | 'publication status' | undefined;
+  /** The related collections are still being found, before they join the tree. */
+  readonly findingRelated: boolean;
   /** The version of an item live now; undefined until publication state is loaded or needed. */
   readonly publishedVersion?: ((itemId: ItemZuid) => number | undefined) | undefined;
   readonly viewFilters?: readonly ViewFilter[];
@@ -168,6 +172,7 @@ export function RootTable({
   loadedView,
   contentScope,
   waitingFor,
+  findingRelated,
   publishedVersion,
   viewFilters = [],
   onViewFiltersChange,
@@ -287,6 +292,7 @@ export function RootTable({
     loadedView,
     contentScope,
     graph,
+    findingRelated,
     itemIds: allItemIds,
     freeText,
     filters: viewFilters,
@@ -295,6 +301,12 @@ export function RootTable({
       applyViewFilters(filters);
     },
   });
+  const { missingData } = filterContext;
+  const filterReads = collectionsRead(
+    { node: treeRoot, root: treeRoot, schemas: loadedView.schemas },
+    viewFilters,
+    freeText,
+  );
   const hasManagerLink = reference.area !== 'other';
   const canExpand = treeRoot.children.length > 0;
   const actionColumnWidth = contentActionColumnWidth(canExpand, hasManagerLink);
@@ -396,6 +408,7 @@ export function RootTable({
                 {resultsPending
                   ? plural(snapshot.items.length, 'item', 'items')
                   : shownCount(filteredItems.length, snapshot.items.length, 'item', 'items')}
+                {missingData && !resultsPending ? ` · ${uncertainCountNote(missingData)}` : null}
               </span>
               {resultsPending ? (
                 <span aria-hidden="true"> · loading {waitingFor}…</span>
@@ -422,6 +435,7 @@ export function RootTable({
                 view={{ graph, loadedView, scope: contentScope }}
                 node={treeRoot}
                 filteredItems={filteredItems}
+                filterReads={filterReads}
                 allItemIds={sortedIds}
                 columns={itemColumnDefinitions}
                 columnVisibility={columnVisibility}
@@ -459,16 +473,27 @@ export function RootTable({
                 itemCount={filteredItems.length}
                 stickyPagination
                 emptyContent={
-                  <div className="flex flex-col items-center gap-2 p-7 text-center text-sm text-muted-foreground">
-                    <p className="m-0 font-medium text-foreground">
-                      No items match your search or filters.
-                    </p>
-                    {viewFilters.length > 0 || freeText !== '' ? (
-                      <Button variant="outline" size="sm" onClick={clearSearchAndFilters}>
-                        Clear search and filters
-                      </Button>
-                    ) : null}
-                  </div>
+                  missingData ? (
+                    <UncertainResults
+                      missing={missingData}
+                      clearLabel="Clear search and filters"
+                      onClear={clearSearchAndFilters}
+                      onRetry={onRetry}
+                      finalFocus={filterButton}
+                      className="items-center p-7 text-center text-sm"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 p-7 text-center text-sm text-muted-foreground">
+                      <p className="m-0 font-medium text-foreground">
+                        No items match your search or filters.
+                      </p>
+                      {viewFilters.length > 0 || freeText !== '' ? (
+                        <Button variant="outline" size="sm" onClick={clearSearchAndFilters}>
+                          Clear search and filters
+                        </Button>
+                      ) : null}
+                    </div>
+                  )
                 }
                 renderExpandedRow={(item) => (
                   <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">
@@ -488,6 +513,7 @@ export function RootTable({
                         onRetry={onRetry}
                         root={treeRoot}
                         rootItems={filteredItems}
+                        rootFilterReads={filterReads}
                       />
                     ))}
                   </div>

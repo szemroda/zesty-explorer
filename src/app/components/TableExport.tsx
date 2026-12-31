@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { CollectionNode, ContentItem, ItemZuid } from '../../domain';
 import { nodePath } from '../../explorer-core';
 import type { ContentItemColumn, ContentValueColumn } from '../content-item-presentation';
+import { collectionsRead } from '../collections-read';
 import {
   excelCellLimit,
   exportBaseName,
@@ -45,6 +46,8 @@ interface RootTableExportProps extends ColumnsShown {
   readonly node: CollectionNode;
   /** Root items that match the view's search and filters, in table order. */
   readonly filteredItems: readonly ContentItem[];
+  /** The collections the view's search and filters read to choose `filteredItems`. */
+  readonly filterReads: readonly CollectionNode[];
   /** Every root item, in table order. */
   readonly allItemIds: readonly ItemZuid[];
 }
@@ -69,6 +72,8 @@ interface NestedTableExportProps extends ColumnsShown {
   readonly items: readonly ContentItem[];
   /** Root items that match the view's search and filters, in table order. */
   readonly rootItems: readonly ContentItem[];
+  /** The collections the view's search and filters read to choose `rootItems`. */
+  readonly rootFilterReads: readonly CollectionNode[];
 }
 
 /**
@@ -117,6 +122,7 @@ function RootExportPanel({
   view,
   node,
   filteredItems,
+  filterReads,
   allItemIds,
   columns,
   columnVisibility,
@@ -206,12 +212,19 @@ function RootExportPanel({
             })}
           </fieldset>
         ) : null}
-        <IncompleteNote view={view} nodes={[node, ...related.map((column) => column.node)]} />
         <UnnamedColumnsNote view={view} root={node} node={node} columns={request.columns} />
         <StatusNote columnVisibility={columnVisibility} />
       </div>
       <ExportFooter
         subject={title}
+        warning={
+          <IncompleteNote
+            view={view}
+            root={node}
+            nodes={[node, ...related.map((column) => column.node)]}
+            filterReads={filtered ? filterReads : []}
+          />
+        }
         view={view}
         format={format}
         request={request}
@@ -229,6 +242,7 @@ function NestedExportPanel({
   parentItem,
   items,
   rootItems,
+  rootFilterReads,
   columns,
   columnVisibility,
   pinnedColumns,
@@ -268,12 +282,19 @@ function NestedExportPanel({
             {plural(rootItems.length, 'filtered item', 'filtered items')} of {root.name}.
           </Note>
         ) : null}
-        <IncompleteNote view={view} nodes={scope === 'item' ? [node] : path} />
         <UnnamedColumnsNote view={view} root={root} node={node} columns={request.columns} />
         <StatusNote columnVisibility={columnVisibility} />
       </div>
       <ExportFooter
         subject={node.name}
+        warning={
+          <IncompleteNote
+            view={view}
+            root={root}
+            nodes={scope === 'item' ? [node] : path}
+            filterReads={scope === 'item' ? [] : rootFilterReads}
+          />
+        }
         view={view}
         format={format}
         request={request}
@@ -373,21 +394,47 @@ function StatusNote({ columnVisibility }: Pick<ColumnsShown, 'columnVisibility'>
   return <Note>Publication status is not exported.</Note>;
 }
 
+/** Says that the file may lack rows, or hold wrong ones, because collections it needs are missing. */
 function IncompleteNote({
   view,
+  root,
   nodes,
+  filterReads,
 }: {
   readonly view: ExportView;
+  readonly root: CollectionNode;
+  /** The collections whose items the file holds. */
   readonly nodes: readonly CollectionNode[];
+  /** The collections read by the view's filters, if they choose the file's rows. */
+  readonly filterReads: readonly CollectionNode[];
 }) {
-  const { loading, failed, partial } = nodesByLoadState(nodes, view.loadedView, view.scope);
+  const { schemas } = view.loadedView;
+  // Tables below the root have a search and filters of their own.
+  const tableReads = nodes
+    .filter((node) => node !== root)
+    .flatMap((node) =>
+      collectionsRead(
+        { node, root, schemas },
+        node.presentation.filters,
+        node.presentation.freeText,
+      ),
+    );
+  const needed = [...new Set([...nodes, ...filterReads, ...tableReads])];
+  const { loading, failed, partial } = nodesByLoadState(needed, view.loadedView, view.scope);
   const problems = [
     ...(loading.length > 0 ? [`${listNames(loading)} still loading.`] : []),
     ...(failed.length > 0 ? [`${listNames(failed)} couldn’t load.`] : []),
     ...(partial.length > 0 ? [`${listNames(partial)} loaded only in part.`] : []),
   ];
   if (problems.length === 0) return null;
-  return <Note>{problems.join(' ')} The file may miss related items or rows.</Note>;
+  return (
+    <p
+      className="m-0 rounded-md border border-warning-border bg-warning px-2.5 py-1.5 text-xs leading-relaxed text-warning-foreground"
+      role="status"
+    >
+      {problems.join(' ')} The file may miss items or include ones that don’t match.
+    </p>
+  );
 }
 
 function UnnamedColumnsNote({
@@ -439,12 +486,15 @@ function cutCellsNote(count: number): readonly string[] {
 
 function ExportFooter({
   subject,
+  warning,
   view,
   format,
   request,
   onExported,
 }: {
   readonly subject: string;
+  /** Stays beside the download button while the options scroll. */
+  readonly warning: ReactNode;
   readonly view: ExportView;
   readonly format: ExportFormat;
   readonly request: ExportRequest;
@@ -481,6 +531,7 @@ function ExportFooter({
 
   return (
     <div className="grid shrink-0 gap-2 border-t border-border bg-surface-subtle p-3.5">
+      {warning}
       <p className="m-0 text-xs text-muted-foreground tabular-nums">
         {rowCount === 0
           ? 'No rows to export.'

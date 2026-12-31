@@ -31,6 +31,7 @@ import {
   createContentTableColumns,
   useContentTable,
 } from '../content-table-model';
+import { uncertainCountNote } from '../collections-read';
 import { loadedItemsById, loadedSnapshot, namedSortValue, type LoadedView } from '../load-view';
 import { describeExplorerError } from '../error-message';
 import {
@@ -51,6 +52,7 @@ import { AddFilterButton, FilterChipRow, SearchButton } from './FilterEditor';
 import { PublicationStatusCell } from './PublicationStatusCell';
 import { NestedTableExport } from './TableExport';
 import { TableSkeleton } from './TableSkeleton';
+import { UncertainResults } from './UncertainResults';
 import { Button } from './ui/button';
 
 export interface SharedNodeTableState {
@@ -78,6 +80,8 @@ interface NestedTableProps {
   readonly root: CollectionNode;
   /** Root items that match the view's search and filters, in table order. */
   readonly rootItems: readonly ContentItem[];
+  /** The collections the view's search and filters read to choose `rootItems`. */
+  readonly rootFilterReads: readonly CollectionNode[];
 }
 
 type ContentItemColumns = ReturnType<typeof contentItemColumns>;
@@ -260,6 +264,7 @@ function NestedTableContent(props: NestedTableProps) {
     onRetry,
     root,
     rootItems,
+    rootFilterReads,
   } = props;
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 25 });
   const [deriveSortedIds] = useState(createSortedIdsMemo);
@@ -404,7 +409,6 @@ function NestedTableContent(props: NestedTableProps) {
     );
   }
 
-  const resultCount = shownCount(items.length, relatedCount, 'related item', 'related items');
   const noun = contentScope.state === 'published' ? 'published related' : 'related';
   // Nothing to browse and nothing hidden, so the table is a single line.
   const nothingRelated =
@@ -432,6 +436,17 @@ function NestedTableContent(props: NestedTableProps) {
       setPagination((current) => ({ ...current, pageIndex: 0 }));
     },
   });
+
+  const { missingData } = filterContext;
+  const resultCount = [
+    shownCount(items.length, relatedCount, 'related item', 'related items'),
+    ...(missingData ? [uncertainCountNote(missingData)] : []),
+  ].join(' · ');
+
+  function clearFilters() {
+    filterButton.current?.focus();
+    filterContext.onChange([]);
+  }
 
   function updateSharedState(next: SharedNodeTableState) {
     updateNodeState(node.id, next);
@@ -498,6 +513,7 @@ function NestedTableContent(props: NestedTableProps) {
             parentItem={parentSnapshot?.itemsById.get(parentItemId)}
             items={items}
             rootItems={rootItems}
+            rootFilterReads={rootFilterReads}
             columns={columns}
             columnVisibility={columnVisibility}
             pinnedColumns={sharedState.pinnedColumns}
@@ -532,25 +548,29 @@ function NestedTableContent(props: NestedTableProps) {
           onOpenDetails={onOpenDetails}
           itemCount={items.length}
           emptyContent={
-            <div className="flex flex-col items-start gap-2 p-4.5 text-xs text-muted-foreground">
-              <p className="m-0">
-                {relatedCount > 0
-                  ? 'No related items match these filters.'
-                  : `This item has no ${noun} ${node.name}.`}
-              </p>
-              {relatedCount > 0 ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    filterButton.current?.focus();
-                    filterContext.onChange([]);
-                  }}
-                >
-                  Clear filters
-                </Button>
-              ) : null}
-            </div>
+            missingData && relatedCount > 0 ? (
+              <UncertainResults
+                missing={missingData}
+                clearLabel="Clear filters"
+                onClear={clearFilters}
+                onRetry={onRetry}
+                finalFocus={filterButton}
+                className="items-start p-4.5 text-xs"
+              />
+            ) : (
+              <div className="flex flex-col items-start gap-2 p-4.5 text-xs text-muted-foreground">
+                <p className="m-0">
+                  {relatedCount > 0
+                    ? 'No related items match these filters.'
+                    : `This item has no ${noun} ${node.name}.`}
+                </p>
+                {relatedCount > 0 ? (
+                  <Button variant="outline" size="sm" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : null}
+              </div>
+            )
           }
           renderExpandedRow={(item) => (
             <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">

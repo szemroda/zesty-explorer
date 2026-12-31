@@ -236,20 +236,6 @@ function holdsModel(node: CollectionNode, modelZuid: ModelZuid): boolean {
   );
 }
 
-/** Whether filters on the root's items need its related collections, to test or to name them. */
-export function readsRelatedCollections(
-  root: CollectionNode,
-  schema: CollectionSchema | undefined,
-  filters: readonly ViewFilter[],
-): boolean {
-  if (root.children.length === 0) return false;
-  return filters.some(({ nodePath, fieldPath, operator }) => {
-    if (nodePath.length > 0 || operator === 'one-of-or-below') return true;
-    const field = schema?.fields.find(({ name }) => name === fieldPath[0]);
-    return field?.kind === 'relationship' && !lacksRelatedNames(field, root);
-  });
-}
-
 /** Booleans use the "is" (`one-of`) condition; a single true or false choice saves as that operator. */
 export type ConditionId = Exclude<FilterOperator, 'true' | 'false'>;
 

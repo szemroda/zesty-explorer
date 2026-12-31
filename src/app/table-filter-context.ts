@@ -1,4 +1,5 @@
 import type {
+  CollectionField,
   CollectionNode,
   CollectionNodeId,
   CollectionSchema,
@@ -8,17 +9,24 @@ import type {
   ViewFilter,
 } from '../domain';
 import { filterNodeItemIds, relatedItemsAlong, type ExplorerGraph } from '../explorer-core';
+import { collectionsRead, missingData, type MissingData } from './collections-read';
 import {
   filterFields,
   isSearchFilter,
+  lacksRelatedNames,
   optionCounts,
   searchFilter,
   withPublicationField,
   withSearchField,
   type FilterFields,
 } from './filter-fields';
-import { loadedSnapshot, type LoadedView } from './load-view';
-import type { FilterListContext } from './components/FilterEditor';
+import {
+  flattenCollectionNodes,
+  loadedSnapshot,
+  nodesByLoadState,
+  type LoadedView,
+} from './load-view';
+import type { FilterListContext, RelatedNames } from './components/FilterEditor';
 
 type Schemas = ReadonlyMap<CollectionNodeId, CollectionSchema>;
 
@@ -57,6 +65,8 @@ export interface TableFilterOptions {
   readonly loadedView: LoadedView;
   readonly contentScope: ContentScope;
   readonly graph: ExplorerGraph;
+  /** The view is still finding related collections to add to its tree. */
+  readonly findingRelated?: boolean;
   /** The table's rows before its search and filters, which option counts start from. */
   readonly itemIds: readonly ItemZuid[];
   /** The table's free-text search, which the controls edit as the field "Any field". */
@@ -66,21 +76,49 @@ export interface TableFilterOptions {
   readonly onChange: (freeText: string, filters: readonly ViewFilter[]) => void;
 }
 
+/** A table's filter list, and what its results miss. */
+export interface TableFilters extends FilterListContext {
+  /** Set while the search or filters read data that isn't there, so the results may be wrong. */
+  readonly missingData: MissingData | undefined;
+}
+
 /** The search and filters of one table, as its Filter button and chips read and edit them. */
-export function tableFilterContext(options: TableFilterOptions): FilterListContext {
-  const { node, loadedView, contentScope, graph, itemIds, filters, freeText, onChange } = options;
+export function tableFilterContext(options: TableFilterOptions): TableFilters {
+  const { node, root, loadedView, contentScope, graph, itemIds, onChange } = options;
+  const { filters, freeText, findingRelated = false } = options;
+  const table = { node, root, schemas: loadedView.schemas };
+  const failedAmong = (nodes: readonly CollectionNode[]) =>
+    nodesByLoadState(nodes, loadedView, contentScope).failed;
+
+  function relatedNames(field: CollectionField): RelatedNames {
+    if (field.kind !== 'relationship') return { kind: 'known' };
+    if (lacksRelatedNames(field, root)) return { kind: findingRelated ? 'finding' : 'not-in-view' };
+    const naming = flattenCollectionNodes(root).filter(
+      ({ reference }) => reference.modelZuid === field.relatedModelZuid,
+    );
+    const failed = failedAmong(naming)[0];
+    return failed ? { kind: 'failed', collection: failed.name } : { kind: 'known' };
+  }
   // The editor and the chips see the search as the first filter; writes split it back out.
   const currentSearch = freeText.trim() ? searchFilter(freeText) : undefined;
   return {
     label: options.label,
     subject: options.subject,
-    root: options.root,
+    relatedNames,
+    failedFor: (filter) =>
+      failedAmong(
+        isSearchFilter(filter)
+          ? collectionsRead(table, [], freeText)
+          : collectionsRead(table, [filter], ''),
+      ),
+    missingData: missingData(table, loadedView, contentScope, findingRelated, filters, freeText),
     hint: options.hint,
     fields: cachedFilterFields(node, loadedView, contentScope.state),
     countOptions: (field, edited) => {
       const snapshot = loadedSnapshot(field.node, loadedView, contentScope);
       if (!snapshot) return undefined;
       const others = filters.filter(({ id }) => id !== edited?.id);
+      if (missingData(table, loadedView, contentScope, false, others, freeText)) return undefined;
       const rowIds = filterNodeItemIds(graph, node.id, itemIds, others, freeText);
       const rows = rowIds.map((rowId) =>
         relatedItemsAlong(graph, [rowId], field.nodePath).flatMap(

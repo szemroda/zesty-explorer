@@ -16,7 +16,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { CollectionNode, ViewFilter } from '../../domain';
+import type { CollectionField, CollectionNode, ViewFilter } from '../../domain';
 import { isDateOnly } from '../../explorer-core';
 import {
   describeFilter,
@@ -24,7 +24,6 @@ import {
   isPublicationField,
   isSearchField,
   isSearchFilter,
-  lacksRelatedNames,
   withFilter,
   type Condition,
   type FilterField,
@@ -43,19 +42,26 @@ import { Input } from './ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 
+/**
+ * Whether the view can tell a relationship field's items by name: their collection may be missing
+ * from the tree, still being found for it, or have failed to load.
+ */
+export type RelatedNames =
+  | { readonly kind: 'known' | 'not-in-view' | 'finding' }
+  | { readonly kind: 'failed'; readonly collection: string };
+
 interface FilterContext {
   /** Names the editor for assistive technology, e.g. `View filter`. */
   readonly label: string;
   /** The collection whose rows the filter keeps, e.g. `Articles`, used in the related-items hint. */
   readonly subject: string;
-  /** The view's root collection, whose tree holds the items that relationship fields name. */
-  readonly root: CollectionNode;
+  readonly relatedNames: (field: CollectionField) => RelatedNames;
   /** Says at the top of the editor what the filter affects, e.g. in a nested table. */
   readonly hint?: string | undefined;
   readonly fields: FilterFields;
   /**
    * How many rows each option would match beside the table's search and other filters, those but
-   * the `edited` one; undefined while the field's collection loads.
+   * the `edited` one; undefined while they need a collection that isn't fully loaded.
    */
   readonly countOptions: (
     field: FilterField,
@@ -76,6 +82,8 @@ export interface OptionCounts {
 export interface FilterListContext extends FilterContext {
   readonly filters: readonly ViewFilter[];
   readonly onChange: (filters: readonly ViewFilter[]) => void;
+  /** The collections a filter reads that couldn't load, so it may match the wrong items. */
+  readonly failedFor: (filter: ViewFilter) => readonly CollectionNode[];
 }
 
 type FilterButtonRef = RefObject<HTMLButtonElement | null>;
@@ -270,6 +278,7 @@ function FilterChip({
 }: FilterListContext & { filter: ViewFilter; filterButton: FilterButtonRef }) {
   const chip = useRef<HTMLSpanElement>(null);
   const description = describeFilter(filter, context.fields);
+  const failed = context.failedFor(filter);
   const { state } = description;
 
   function remove() {
@@ -294,7 +303,7 @@ function FilterChip({
       ref={chip}
       className={cn(
         'inline-flex h-7 max-w-full items-center rounded-full border text-xs font-medium transition-colors',
-        chipClassNames[state],
+        chipClassNames[failed.length > 0 ? 'failed' : state],
       )}
     >
       <FilterPopover
@@ -313,7 +322,11 @@ function FilterChip({
             onKeyDown={removeOnKey}
             className="flex min-w-0 cursor-pointer items-center gap-1 rounded-l-full py-1 pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-default"
             aria-label={
-              state === 'editable' ? `Edit filter ${summary}` : `${summary} (${chipNotes[state]})`
+              state !== 'editable'
+                ? `${summary} (${chipNotes[state]})`
+                : failed.length > 0
+                  ? `Edit filter ${summary} (${listNames(failed)} couldn’t load)`
+                  : `Edit filter ${summary}`
             }
           >
             {state === 'loading' ? (
@@ -407,7 +420,7 @@ interface FilterEditorProps extends FilterContext {
 function FilterEditor({
   label,
   subject,
-  root,
+  relatedNames,
   hint,
   fields,
   countOptions,
@@ -445,7 +458,8 @@ function FilterEditor({
       : draft.value.trim()
         ? 'Update search'
         : 'Clear search';
-  const zuidsOnly = field !== undefined && lacksRelatedNames(field.field, root);
+  const names = field ? relatedNames(field.field) : undefined;
+  const zuidsOnly = names !== undefined && names.kind !== 'known';
   // "is, or a related item is" needs a wider condition menu than the other conditions.
   const offersOrBelow = conditions.some((candidate) => candidate.id === 'one-of-or-below');
 
@@ -489,10 +503,13 @@ function FilterEditor({
           <span className="text-foreground/80">{field.scope}</span>.
         </p>
       ) : null}
-      {zuidsOnly && condition?.input === 'text' ? (
+      {names && names.kind !== 'known' && condition?.input === 'text' ? (
         <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
-          This view doesn’t include the collection that names these items, so this matches ZUIDs
-          only. Add that collection to the tree to match names.
+          {names.kind === 'failed'
+            ? `${names.collection} couldn’t load, so this matches ZUIDs only.`
+            : names.kind === 'finding'
+              ? 'Matches ZUIDs only until the view has found its related collections.'
+              : 'This view doesn’t include the collection that names these items, so this matches ZUIDs only. Add that collection to the tree to match names.'}
         </p>
       ) : null}
       {condition?.id === 'one-of-or-below' ? (
