@@ -334,3 +334,17 @@ test('previews and compares saved versions of an endpoint', async ({ page }) => 
   await expect(page.getByText('Latest · version 28')).toBeVisible();
   await expect(page.getByRole('button', { name: 'History' })).toBeFocused();
 });
+
+test('finds a file by its code and keeps that text out of the link', async ({ page }) => {
+  await openCodeInstance(page);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  const link = page.url();
+  await page.getByRole('searchbox', { name: 'Filter code files' }).fill('escapeForJs');
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('heading', { name: '/data/articles.json' })).toBeVisible();
+  await expect.poll(() => firstHighlightVisible(page)).toBe(true);
+  const state = ViewCodec.decode(new URL(page.url()).hash);
+  expect(page.url()).not.toBe(link);
+  expect(JSON.stringify(state)).not.toContain('escapeForJs');
+});

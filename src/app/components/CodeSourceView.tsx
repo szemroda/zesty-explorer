@@ -33,6 +33,7 @@ import {
   nodeTarget,
   refCollection,
   targetNodeId,
+  textTarget,
   type CodeAnalysis,
   type CollectionAccess,
   type DisplayLine,
@@ -75,6 +76,8 @@ interface CodeSourceViewProps {
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
   /** The include a user returns to: pinned and focused when the view opens. */
   readonly returnTo?: CallSite;
+  /** Text whose lines are pinned when the view opens. */
+  readonly find?: string;
   readonly fieldsLoading: boolean;
   /** Set when fields failed to load, so the explanation may lack collections they relate to. */
   readonly onRetryFields?: () => Promise<void>;
@@ -112,6 +115,7 @@ export function CodeSourceView({
   presentation,
   onPresentationChange,
   returnTo,
+  find,
   fieldsLoading,
   onRetryFields,
   toneFor,
@@ -119,7 +123,9 @@ export function CodeSourceView({
   onOpenCollection,
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
-  const [pinned, setPinned] = useState(returnTo?.target);
+  const [pinned, setPinned] = useState(
+    returnTo?.target ?? (find === undefined ? undefined : textTarget(find)),
+  );
   const lines = presentation === 'formatted' ? formatted : saved;
   // A refresh can bring other source, where a tag's id may belong to another tag.
   const [shownCode, setShownCode] = useState(code);

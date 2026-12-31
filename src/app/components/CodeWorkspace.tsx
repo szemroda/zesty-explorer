@@ -2,6 +2,7 @@
 import { ArrowLeft, ExternalLink, FileCode2, FileQuestion, History, Search } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  useDeferredValue,
   useEffect,
   useId,
   useMemo,
@@ -23,20 +24,24 @@ import type {
 import {
   analyzeParsley,
   formattedLines,
+  matchingLines,
   parseParsley,
   savedLines,
   sourceModeFor,
+  textTarget,
   type CodeCollection,
   type CodeFileSummary,
 } from '../../parsley';
 import type { CodeFileApi, CollectionApi, ItemVersionApi } from '../../zesty-api';
 import {
   catalogTones,
+  codeHits,
   codeFileMatches,
   codeStateLabels,
   fileFormatLabel,
   fileTypeLabel,
   managerCodeFileUrl,
+  type CodeHit,
   type ToneLookup,
 } from '../code-presentation';
 import type { CodeSelection } from '../../domain';
@@ -66,6 +71,10 @@ import { Card, CardContent, CardFooter, CardHeader } from './ui/card';
 import { Input } from './ui/input';
 import { Skeleton } from './ui/skeleton';
 
+function byFileName(left: CodeFile, right: CodeFile): number {
+  return left.fileName.localeCompare(right.fileName, 'en', { numeric: true, sensitivity: 'base' });
+}
+
 interface CodeWorkspaceProps {
   readonly api: CodeFileApi &
     Pick<CollectionApi, 'loadCollectionSchema'> &
@@ -76,7 +85,7 @@ interface CodeWorkspaceProps {
   readonly selection: CodeSelection;
   readonly onSelectionChange: (selection: CodeSelection) => void;
   readonly fileFilter: string;
-  readonly onFileFilterChange: (fileFilter: string) => void;
+  readonly onFileFilterChange: (fileFilter: string, inLink: boolean) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
   readonly onAuthenticationFailure: () => void;
 }
@@ -99,6 +108,8 @@ export function CodeWorkspace({
     readonly (CallSite & { readonly fileId: CodeFileZuid; readonly fileName: string })[]
   >([]);
   const [returnTo, setReturnTo] = useState<CallSite>();
+  // The filter text whose lines are marked in a file opened from its code matches.
+  const [find, setFind] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const { state, fileId } = selection;
   const queryClient = useQueryClient();
@@ -108,6 +119,7 @@ export function CodeWorkspace({
     setShownState(state);
     setCallSites([]);
     setReturnTo(undefined);
+    setFind(undefined);
   }
 
   useEffect(
@@ -155,11 +167,21 @@ export function CodeWorkspace({
 
   const select = (next: CodeSelection) => {
     setReturnTo(undefined);
+    setFind(undefined);
     onSelectionChange(next);
   };
   const openFromList = (id: CodeFileZuid) => {
     setCallSites([]);
     select({ state, fileId: id });
+  };
+  const openCodeHit = (file: CodeFile) => {
+    const text = fileFilter.trim();
+    openFromList(file.id);
+    setFind(text);
+    // Formatting may split the text over lines; the saved source always has it on one.
+    const document = parseParsley(file.code);
+    const formatted = formattedLines(document, [], sourceModeFor(file.fileName, document));
+    if (!matchingLines(formatted, textTarget(text)).size) setPresentation('saved');
   };
   const openSnippet = (snippetId: CodeFileZuid, callSite: CallSite) => {
     if (!fileId || !selected) return;
@@ -174,13 +196,7 @@ export function CodeWorkspace({
     setReturnTo(callSite);
   };
 
-  const files = useMemo(
-    () =>
-      [...(latest.list?.files ?? [])].sort((left, right) =>
-        left.fileName.localeCompare(right.fileName, 'en', { numeric: true, sensitivity: 'base' }),
-      ),
-    [latest.list],
-  );
+  const files = useMemo(() => [...(latest.list?.files ?? [])].sort(byFileName), [latest.list]);
   const collections = useMemo(
     () =>
       (catalog?.collections ?? []).map((entry): CodeCollection => ({
@@ -198,7 +214,18 @@ export function CodeWorkspace({
     () => files.filter((file) => codeFileMatches(file, fileFilter)),
     [fileFilter, files],
   );
-  const fileList = useRef<HTMLUListElement>(null);
+  const searchedText = useDeferredValue(fileFilter);
+  const listedCodeHits = useMemo(() => {
+    const listed = new Set(listedFiles.map((file) => file.id));
+    return codeHits(stateQuery.list?.files ?? [], searchedText)
+      .filter(({ file }) => !listed.has(file.id))
+      .sort((left, right) => byFileName(left.file, right.file));
+  }, [listedFiles, searchedText, stateQuery.list]);
+  const listedCount = listedFiles.length + listedCodeHits.length;
+  // A link keeps only text that names a file; anything else may be code.
+  const changeFileFilter = (text: string) =>
+    onFileFilterChange(text, !text || files.some((file) => codeFileMatches(file, text)));
+  const fileList = useRef<HTMLDivElement>(null);
   const fileFilterInput = useRef<HTMLInputElement>(null);
   const fileArea = useRef<HTMLElement>(null);
   // A failed refresh leaves the files loaded before it; only a first load has nothing to show.
@@ -215,9 +242,7 @@ export function CodeWorkspace({
             <FileCode2 size={15} aria-hidden="true" /> Files
             {latest.list ? (
               <span className="text-muted-foreground/70">
-                {listedFiles.length === files.length
-                  ? files.length
-                  : `${listedFiles.length} of ${files.length}`}
+                {listedCount >= files.length ? files.length : `${listedCount} of ${files.length}`}
               </span>
             ) : null}
           </p>
@@ -232,15 +257,17 @@ export function CodeWorkspace({
               className="h-8 pl-8 text-xs"
               type="search"
               aria-label="Filter code files"
-              placeholder="Filter by name or URL"
+              placeholder="Filter by name, URL, or code"
               value={fileFilter}
-              onChange={(event) => onFileFilterChange(event.target.value)}
+              onChange={(event) => changeFileFilter(event.target.value)}
               // ArrowDown moves from the filter into the files it left; Enter opens the first.
               onKeyDown={(event) => {
-                const first = listedFiles[0];
-                if (event.key === 'Enter' && first) {
+                const [first] = listedFiles;
+                const [firstHit] = listedCodeHits;
+                if (event.key === 'Enter' && (first || firstHit)) {
                   event.preventDefault();
-                  openFromList(first.id);
+                  if (first) openFromList(first.id);
+                  else if (firstHit) openCodeHit(firstHit.file);
                   return;
                 }
                 if (event.key !== 'ArrowDown') return;
@@ -281,9 +308,9 @@ export function CodeWorkspace({
               This instance returned no code files.
             </p>
           ) : null}
-          {files.length > 0 && listedFiles.length === 0 ? (
+          {files.length > 0 && listedCount === 0 ? (
             <p className="text-muted-foreground px-2 text-xs" role="status">
-              No files match this filter.
+              No file name or code matches.
             </p>
           ) : null}
           <CodeFileList
@@ -291,7 +318,10 @@ export function CodeWorkspace({
             files={listedFiles}
             openId={fileId}
             filtered={listedFiles.length < files.length}
+            codeHits={listedCodeHits}
+            codeHitsLabel={state === 'latest' ? 'In code' : 'In published code'}
             onOpen={openFromList}
+            onOpenCodeHit={openCodeHit}
             onLeaveTop={() => fileFilterInput.current?.focus()}
           />
         </div>
@@ -405,7 +435,7 @@ export function CodeWorkspace({
                 title="No code files"
                 description="Zesty returned no templates, snippets, or endpoints for this instance."
               />
-            ) : listedFiles.length === 0 ? (
+            ) : listedCount === 0 ? (
               <Empty
                 title="No files match"
                 description={`None of the ${files.length} files matches “${fileFilter.trim()}”.`}
@@ -413,7 +443,7 @@ export function CodeWorkspace({
                   <Button
                     variant="outline"
                     onClick={() => {
-                      onFileFilterChange('');
+                      changeFileFilter('');
                       fileFilterInput.current?.focus();
                     }}
                   >
@@ -430,7 +460,7 @@ export function CodeWorkspace({
           ) : selected ? (
             <ExplainedFile
               // The depth sets a snippet that includes itself apart from the file it opened from.
-              key={`${selected.id}:${state}:${callSites.length}`}
+              key={`${selected.id}:${state}:${callSites.length}:${find ?? ''}`}
               api={api}
               instance={instance}
               credentials={credentials}
@@ -444,6 +474,7 @@ export function CodeWorkspace({
               presentation={presentation}
               onPresentationChange={setPresentation}
               {...(returnTo ? { returnTo } : {})}
+              {...(find ? { find } : {})}
               onOpenSnippet={openSnippet}
               onOpenCollection={onOpenCollection}
             />
@@ -488,12 +519,13 @@ interface ExplainedFileProps {
   readonly presentation: SourcePresentation;
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
   readonly returnTo?: CallSite;
+  readonly find?: string;
   readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
 /**
- * The listed files as one Tab stop: the last focused file, else the open one, else the first.
+ * The listed files, then the ones whose code matches, as one Tab stop: the last focused file, else the open one, else the first.
  * Arrow keys, Home and End move between files; a real instance lists hundreds.
  */
 function CodeFileList({
@@ -501,17 +533,23 @@ function CodeFileList({
   files,
   openId,
   filtered,
+  codeHits,
+  codeHitsLabel,
   onOpen,
+  onOpenCodeHit,
   onLeaveTop,
 }: {
-  readonly ref: RefObject<HTMLUListElement | null>;
+  readonly ref: RefObject<HTMLDivElement | null>;
   /** Whether a filter leaves out files, which keeps the list at its first matches. */
   readonly filtered: boolean;
   /** ArrowUp on the first file, e.g. back to the filter above. */
   readonly onLeaveTop: () => void;
   readonly files: readonly Pick<CodeFile, 'id' | 'type' | 'fileName'>[];
   readonly openId: CodeFileZuid | undefined;
+  readonly codeHits: readonly CodeHit[];
+  readonly codeHitsLabel: string;
   readonly onOpen: (id: CodeFileZuid) => void;
+  readonly onOpenCodeHit: (file: CodeFile) => void;
 }) {
   // A focused file is the Tab stop only until another file opens; then the open one is.
   const [focus, setFocus] = useState<{
@@ -526,17 +564,22 @@ function CodeFileList({
     if (filtered || !showsFiles) return;
     ref.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }, [ref, openId, filtered, showsFiles]);
-  const listed = (id: CodeFileZuid | undefined) =>
-    id !== undefined && files.some((file) => file.id === id);
-  const tabStop = listed(focusedId) ? focusedId : listed(openId) ? openId : files[0]?.id;
+  const ids = [...files.map((file) => file.id), ...codeHits.map(({ file }) => file.id)];
+  const tabStop = [focusedId, openId].find((id) => id && ids.includes(id)) ?? ids[0];
+  const buttonProps = (file: Pick<CodeFile, 'id' | 'type' | 'fileName'>) => ({
+    file,
+    open: file.id === openId,
+    tabIndex: file.id === tabStop ? 0 : -1,
+    onFocus: () => setFocus({ id: file.id, openId }),
+    'aria-describedby': keysHint,
+  });
   return (
     <>
       <span id={keysHint} hidden>
         Arrow keys move between files.
       </span>
-      <ul
+      <div
         ref={ref}
-        className="grid grid-cols-1 gap-0.5"
         onKeyDown={(event) => {
           const move = listKeys[event.key];
           if (!move) return;
@@ -548,19 +591,32 @@ function CodeFileList({
           else buttons[move(index, buttons.length)]?.focus();
         }}
       >
-        {files.map((file) => (
-          <li key={file.id}>
-            <FileButton
-              file={file}
-              open={file.id === openId}
-              tabIndex={file.id === tabStop ? 0 : -1}
-              onFocus={() => setFocus({ id: file.id, openId })}
-              aria-describedby={keysHint}
-              onClick={() => onOpen(file.id)}
-            />
-          </li>
-        ))}
-      </ul>
+        <ul className="grid grid-cols-1 gap-0.5">
+          {files.map((file) => (
+            <li key={file.id}>
+              <FileButton {...buttonProps(file)} onClick={() => onOpen(file.id)} />
+            </li>
+          ))}
+        </ul>
+        {codeHits.length ? (
+          <section aria-label={codeHitsLabel}>
+            <h3 className="text-muted-foreground px-2 pt-3 pb-1 text-[11px] font-semibold">
+              {codeHitsLabel} · {codeHits.length}
+            </h3>
+            <ul className="grid grid-cols-1 gap-0.5">
+              {codeHits.map(({ file, count }) => (
+                <li key={file.id}>
+                  <FileButton
+                    {...buttonProps(file)}
+                    note={count === 1 ? '1 match' : `${count} matches`}
+                    onClick={() => onOpenCodeHit(file)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </div>
     </>
   );
 }
@@ -568,11 +624,14 @@ function CodeFileList({
 function FileButton({
   file,
   open,
+  note = fileTypeLabel(file),
   onFocus,
   ...props
 }: Omit<ComponentProps<'button'>, 'ref'> & {
   readonly file: Pick<CodeFile, 'type' | 'fileName'>;
   readonly open: boolean;
+  /** The second line: the file's type unless set. */
+  readonly note?: string;
 }) {
   const { cut, measure } = useCutFileName();
   return (
@@ -593,7 +652,7 @@ function FileButton({
       <span className="font-mono text-xs">
         <FileName name={file.fileName} />
       </span>
-      <span className="text-muted-foreground text-[11px]">{fileTypeLabel(file)}</span>
+      <span className="text-muted-foreground text-[11px]">{note}</span>
     </TooltipTrigger>
   );
 }
@@ -628,6 +687,7 @@ function ExplainedFile({
   presentation,
   onPresentationChange,
   returnTo,
+  find,
   onOpenSnippet,
   onOpenCollection,
 }: ExplainedFileProps) {
@@ -673,6 +733,7 @@ function ExplainedFile({
       presentation={presentation}
       onPresentationChange={onPresentationChange}
       {...(returnTo ? { returnTo } : {})}
+      {...(find ? { find } : {})}
       fieldsLoading={isLoading || missing.length > 0}
       {...(failed ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}
@@ -682,7 +743,14 @@ function ExplainedFile({
   );
   if (!isEndpoint(file)) return source;
   return (
-    <EndpointRequest instance={instance} state={state} file={file} files={stateFiles} hosts={hosts}>
+    <EndpointRequest
+      instance={instance}
+      state={state}
+      file={file}
+      files={stateFiles}
+      hosts={hosts}
+      showSource={Boolean(find ?? returnTo)}
+    >
       {source}
     </EndpointRequest>
   );
