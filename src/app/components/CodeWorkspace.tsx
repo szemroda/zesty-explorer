@@ -81,6 +81,14 @@ function byFileName(left: CodeFile, right: CodeFile): number {
   return left.fileName.localeCompare(right.fileName, 'en', { numeric: true, sensitivity: 'base' });
 }
 
+/** The code matches in files the list doesn't already show by name, in its order. */
+function hitsBeyond(listed: readonly CodeFile[], hits: readonly CodeHit[]): readonly CodeHit[] {
+  const ids = new Set(listed.map(({ id }) => id));
+  return hits
+    .filter(({ file }) => !ids.has(file.id))
+    .sort((left, right) => byFileName(left.file, right.file));
+}
+
 interface CodeWorkspaceProps {
   readonly api: CodeFileApi &
     Pick<CollectionApi, 'loadCollectionSchema'> &
@@ -249,12 +257,10 @@ export function CodeWorkspace({
     () => codeHits(stateFiles ?? [], searchedText),
     [searchedText, stateFiles],
   );
-  const listedCodeHits = useMemo(() => {
-    const listed = new Set(listedFiles.map((file) => file.id));
-    return allCodeHits
-      .filter(({ file }) => !listed.has(file.id))
-      .sort((left, right) => byFileName(left.file, right.file));
-  }, [allCodeHits, listedFiles]);
+  const listedCodeHits = useMemo(
+    () => hitsBeyond(listedFiles, allCodeHits),
+    [allCodeHits, listedFiles],
+  );
   const listedCount = listedFiles.length + listedCodeHits.length;
   // A link keeps only text that names a file; anything else may be code.
   const changeFileFilter = (text: string) => {
@@ -308,10 +314,11 @@ export function CodeWorkspace({
               onChange={(event) => changeFileFilter(event.target.value)}
               // ArrowDown moves from the filter into the files it left; Enter opens the first.
               onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  // The listed matches may still be those of the text before.
-                  const upToDate = searchedText === fileFilter;
-                  const first = listedFiles[0] ?? (upToDate ? listedCodeHits[0]?.file : undefined);
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  // Right after typing, the listed matches may still be those of the text before.
+                  const first =
+                    listedFiles[0] ??
+                    hitsBeyond(listedFiles, codeHits(stateFiles ?? [], fileFilter))[0]?.file;
                   if (!first) return;
                   event.preventDefault();
                   openListed(first.id);
