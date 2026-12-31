@@ -75,17 +75,16 @@ export function useReadingPlace(scroller: RefObject<HTMLElement | null>, dock: S
   });
 
   /**
-   * Other rows replace these: shows them from the first, below the stuck header. A table `sorted`
-   * from its header menu keeps focus on that header.
+   * Other rows replace these: shows them from the first, below the stuck header. A change made in
+   * a column's header menu keeps focus on that header; `fromHeader` is its index.
    */
-  const startAtTop = useCallback((sorted: boolean) => {
+  const startAtTop = useCallback((fromHeader?: number) => {
     afterRender.current = (table, line) => {
       scrollToStart(table, line);
-      // The header menu is closing; its button stays put, ready to reverse the sort.
-      const sortedHeader = sorted
-        ? table.querySelector<HTMLElement>(':scope > thead [aria-sort] button')
-        : null;
-      if (sortedHeader) sortedHeader.focus({ preventScroll: true });
+      // The header menu is closing; its button stays put, ready to change the sort or filter.
+      const header = fromHeader === undefined ? undefined : table.tHead?.rows[0]?.cells[fromHeader];
+      const button = header?.querySelector('button');
+      if (button) button.focus({ preventScroll: true });
       else if (!isOnScreen(document.activeElement)) table.focus({ preventScroll: true });
     };
   }, []);

@@ -293,16 +293,24 @@ export function ContentTableGrid({
   const hintId = useId();
   // Set once the user pages or sorts, so only the table they used announces its rows.
   const [announced, setAnnounced] = useState<'page' | 'sort'>();
-  const showRowsAfter = (kind: 'page' | 'sort', change: () => void) => {
-    startAtTop(kind === 'sort');
+  const showRowsAfter = (kind: 'page' | 'sort', change: () => void, fromHeader?: number) => {
+    startAtTop(fromHeader);
     setAnnounced(kind);
     change();
   };
-  const columnFilterEditor = (columnId: string) => {
+  const columnFilterEditor = (columnId: string, headerIndex: number) => {
     const field = columnFilterField(filterContext.fields, columnId);
     if (!field) return undefined;
     return (onDone: () => void) => (
-      <FilterListEditor {...filterContext} field={field} onDone={onDone} />
+      <FilterListEditor
+        {...filterContext}
+        field={field}
+        onChange={(filters) => {
+          startAtTop(headerIndex);
+          filterContext.onChange(filters);
+        }}
+        onDone={onDone}
+      />
     );
   };
   const [expanded, setExpanded] = useState<ReadonlySet<ContentItem['id']>>(new Set());
@@ -432,10 +440,12 @@ export function ContentTableGrid({
                               canSort: header.column.getCanSort(),
                               sorted: header.column.getIsSorted(),
                               sort: (direction) =>
-                                showRowsAfter('sort', () =>
-                                  header.column.toggleSorting(direction === 'desc'),
+                                showRowsAfter(
+                                  'sort',
+                                  () => header.column.toggleSorting(direction === 'desc'),
+                                  index,
                                 ),
-                              filterEditor: columnFilterEditor(header.column.id),
+                              filterEditor: columnFilterEditor(header.column.id, index),
                               namesOffer: namesOffer(header.column.id),
                               fitToContent: (cell) => fitToContent(cell, header.column.id),
                               hide: () => header.column.toggleVisibility(false),
