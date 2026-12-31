@@ -266,7 +266,7 @@ export function EndpointRequest({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <form
-        className="border-border bg-surface-recessed focus-within:border-ring flex items-center gap-2 rounded-full border p-1"
+        className="border-border bg-surface-recessed focus-within:border-ring flex items-start gap-1.5 rounded-[1.3rem] border p-1"
         aria-label="Request"
         onSubmit={(event) => {
           event.preventDefault();
@@ -295,146 +295,154 @@ export function EndpointRequest({
             ) : null}
           </ToggleGroupItem>
         </ToggleGroup>
-        <span className="text-muted-foreground text-[11px] font-bold">GET</span>
+        <span className="text-muted-foreground px-0.5 text-[11px] leading-8 font-bold">GET</span>
 
-        {/* The scrollbar is hidden, so the last 1.5rem fades to show that more may follow. */}
-        <div className="flex min-w-0 flex-1 items-center overflow-x-auto pr-6 font-mono text-[13px] whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none]">
-          {baseUrls && baseUrls.length > 1 ? (
-            <select
-              className="text-muted-foreground hover:text-foreground cursor-pointer bg-transparent outline-none"
-              aria-label="Live domain"
-              value={baseUrl}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, baseUrl: event.target.value }))
-              }
-            >
-              {baseUrls.map((origin) => (
-                <option key={origin} value={origin}>
-                  {origin}
-                </option>
-              ))}
-            </select>
-          ) : (
-            // Below xl the origin folds to "…", so the path and its parameters keep the room.
-            // It is a Tab stop so a keyboard can show the host in the tooltip before Send.
-            <TooltipTrigger
-              text={baseUrl ?? 'No live domain'}
-              render={
-                <span
-                  className={cn(
-                    'text-muted-foreground focus-visible:ring-ring/45 rounded-sm outline-none focus-visible:ring-2',
-                    baseUrls && !baseUrl && 'text-amber-300',
-                  )}
-                  tabIndex={0}
-                />
-              }
-            >
-              <span className="max-xl:hidden">
-                {baseUrl ?? (baseUrls ? 'no live domain' : 'https://…')}
-              </span>
-              <span className="xl:hidden" aria-hidden="true">
-                …
-              </span>
-              <span className="sr-only xl:hidden">{baseUrl ?? 'No live domain'}</span>
-            </TooltipTrigger>
-          )}
-          {pathParts.map(({ text, wildcard }, index) => (
-            <Fragment key={index}>
-              {index > 0 ? '/' : null}
-              {wildcard === undefined ? (
-                text
-              ) : (
-                <AutoWidthInput
-                  className="rounded bg-sky-400/15 px-0.5 text-sky-100"
-                  aria-label={`Path segment ${wildcard + 1}`}
-                  placeholder="*"
-                  value={form.segments[wildcard] ?? ''}
-                  onChange={(value) => setSegment(wildcard, value)}
-                />
-              )}
-            </Fragment>
-          ))}
-          {form.parameters.map((parameter, index) => (
-            <span key={parameter.id} className="group inline-flex items-center">
-              <span className="text-muted-foreground">{index === 0 ? '?' : '&'}</span>
-              <AutoWidthInput
-                className="px-0.5 text-orange-300"
-                aria-label="Parameter name"
-                placeholder="name"
-                value={parameter.name}
-                autoFocus={focusedRow?.id === parameter.id && focusedRow.part === 'name'}
-                onChange={(name) => updateParameter(parameter.id, { name })}
-              />
-              <span className="text-orange-300">=</span>
-              <AutoWidthInput
-                className="rounded bg-orange-400/15 px-0.5 text-orange-100"
-                aria-label={`Value of ?${parameter.name}`}
-                placeholder=""
-                value={parameter.value}
-                autoFocus={focusedRow?.id === parameter.id && focusedRow.part === 'value'}
-                onChange={(value) => updateParameter(parameter.id, { value })}
-              />
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground ml-0.5 hidden group-focus-within:inline-flex group-hover:inline-flex"
-                aria-label={`Remove ?${parameter.name}`}
-                onClick={(event) => {
-                  // The chip leaves; focus moves to the next parameter, the previous one, or Add.
-                  const chip = event.currentTarget.parentElement;
-                  const next =
-                    [chip?.nextElementSibling, chip?.previousElementSibling]
-                      .map((sibling) => sibling?.querySelector('input'))
-                      .find((input) => input) ??
-                    chip
-                      ?.closest('form')
-                      ?.querySelector<HTMLElement>('[aria-label="Add a query parameter"]');
-                  removeParameter(parameter.id);
-                  requestAnimationFrame(() => next?.focus());
-                }}
+        {/* Parameters that do not fit beside the path take rows of their own below it. */}
+        <div className="flex min-w-0 flex-1 flex-wrap font-mono text-[13px] whitespace-nowrap">
+          {/* The scrollbar is hidden, so the last 1.5rem fades to show that more may follow. The
+              margin takes back the room for the fade, which stays empty while the path fits. */}
+          <div className="-mr-6 flex h-8 max-w-full min-w-0 items-center overflow-x-auto pr-6 [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none]">
+            {baseUrls && baseUrls.length > 1 ? (
+              <select
+                className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/45 cursor-pointer rounded-sm bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-inset"
+                aria-label="Live domain"
+                value={baseUrl}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, baseUrl: event.target.value }))
+                }
               >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
-          {addsPassword ? (
-            <TooltipTrigger
-              text={passwordHint}
-              render={
-                <span
-                  className="text-muted-foreground ml-1.5 inline-flex items-center gap-0.5 text-xs"
-                  tabIndex={0}
-                  aria-description={passwordHint}
+                {baseUrls.map((origin) => (
+                  <option key={origin} value={origin}>
+                    {origin}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              // Below xl the origin folds to "…", so the path and its parameters keep the room.
+              // It is a Tab stop so a keyboard can show the host in the tooltip before Send.
+              <TooltipTrigger
+                text={baseUrl ?? 'No live domain'}
+                render={
+                  <span
+                    className={cn(
+                      'text-muted-foreground focus-visible:ring-ring/45 rounded-sm outline-none focus-visible:ring-2',
+                      baseUrls && !baseUrl && 'text-amber-300',
+                    )}
+                    tabIndex={0}
+                  />
+                }
+              >
+                <span className="max-xl:hidden">
+                  {baseUrl ?? (baseUrls ? 'no live domain' : 'https://…')}
+                </span>
+                <span className="xl:hidden" aria-hidden="true">
+                  …
+                </span>
+                <span className="sr-only xl:hidden">{baseUrl ?? 'No live domain'}</span>
+              </TooltipTrigger>
+            )}
+            {pathParts.map(({ text, wildcard }, index) => (
+              <Fragment key={index}>
+                {index > 0 ? '/' : null}
+                {wildcard === undefined ? (
+                  text
+                ) : (
+                  <AutoWidthInput
+                    className="rounded bg-sky-400/15 px-0.5 text-sky-100"
+                    aria-label={`Path segment ${wildcard + 1}`}
+                    placeholder="*"
+                    value={form.segments[wildcard] ?? ''}
+                    onChange={(value) => setSegment(wildcard, value)}
+                  />
+                )}
+              </Fragment>
+            ))}
+          </div>
+          <div className="relative flex max-h-16 max-w-full min-w-0 flex-wrap items-center overflow-y-auto [scrollbar-width:thin]">
+            {form.parameters.map((parameter, index) => (
+              <span
+                key={parameter.id}
+                className="group inline-flex h-8 max-w-full min-w-0 items-center"
+              >
+                <span className="text-muted-foreground">{index === 0 ? '?' : '&'}</span>
+                <AutoWidthInput
+                  className="px-0.5 text-orange-300"
+                  aria-label="Parameter name"
+                  placeholder="name"
+                  value={parameter.name}
+                  autoFocus={focusedRow?.id === parameter.id && focusedRow.part === 'name'}
+                  onChange={(name) => updateParameter(parameter.id, { name })}
                 />
-              }
-            >
-              <LockKeyhole size={12} aria-hidden="true" />
-              zpw
-            </TooltipTrigger>
-          ) : null}
-          {suggested.map((name) => (
-            <TooltipTrigger
-              key={name}
-              text={`Found in the code. Add ?${name} to the request.`}
-              type="button"
-              className="text-muted-foreground hover:text-foreground ml-1.5 rounded border border-dashed border-orange-400/40 px-1 text-xs hover:border-orange-400/70"
-              aria-label={`Add ?${name}`}
-              aria-description="Found in the code"
-              onClick={() => addParameter(name)}
-            >
-              +{name}
-            </TooltipTrigger>
-          ))}
-          <TooltipTrigger
-            text="Add a query parameter"
-            type="button"
-            className="text-muted-foreground hover:text-foreground ml-1.5 inline-flex rounded p-0.5"
-            aria-label="Add a query parameter"
-            onClick={() => addParameter('')}
-          >
-            <Plus size={13} aria-hidden="true" />
-          </TooltipTrigger>
+                <span className="text-orange-300">=</span>
+                <AutoWidthInput
+                  className="rounded bg-orange-400/15 px-0.5 text-orange-100"
+                  aria-label={`Value of ?${parameter.name}`}
+                  placeholder=""
+                  value={parameter.value}
+                  autoFocus={focusedRow?.id === parameter.id && focusedRow.part === 'value'}
+                  onChange={(value) => updateParameter(parameter.id, { value })}
+                />
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:text-foreground invisible inline-flex shrink-0 px-0.5 group-focus-within:visible group-hover:visible"
+                  aria-label={`Remove ?${parameter.name}`}
+                  onClick={(event) => {
+                    // The chip leaves; focus moves to the next parameter, the previous one, or Add.
+                    const chip = event.currentTarget.parentElement;
+                    const next =
+                      [chip?.nextElementSibling, chip?.previousElementSibling]
+                        .map((sibling) => sibling?.querySelector('input'))
+                        .find((input) => input) ??
+                      chip
+                        ?.closest('form')
+                        ?.querySelector<HTMLElement>('[aria-label="Add a query parameter"]');
+                    removeParameter(parameter.id);
+                    requestAnimationFrame(() => next?.focus());
+                  }}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+            {addsPassword ? (
+              <TooltipTrigger
+                text={passwordHint}
+                render={
+                  <span
+                    className="text-muted-foreground mr-0.5 ml-1.5 inline-flex h-8 items-center gap-0.5 text-xs"
+                    tabIndex={0}
+                    aria-description={passwordHint}
+                  />
+                }
+              >
+                <LockKeyhole size={12} aria-hidden="true" />
+                zpw
+              </TooltipTrigger>
+            ) : null}
+            {suggested.map((name) => (
+              <TooltipTrigger
+                key={name}
+                text={`Found in the code. Add ?${name} to the request.`}
+                type="button"
+                className="text-muted-foreground hover:text-foreground ml-1.5 rounded border border-dashed border-orange-400/40 px-1 text-xs hover:border-orange-400/70"
+                aria-label={`Add ?${name}`}
+                aria-description="Found in the code"
+                onClick={() => addParameter(name)}
+              >
+                +{name}
+              </TooltipTrigger>
+            ))}
+          </div>
         </div>
 
+        <TooltipTrigger
+          text="Add a query parameter"
+          render={<Button type="button" variant="ghost" size="icon-xs" className="my-0.5" />}
+          aria-label="Add a query parameter"
+          onClick={() => addParameter('')}
+        >
+          <Plus aria-hidden="true" />
+        </TooltipTrigger>
         <TooltipTrigger
           text={
             addsPassword
@@ -445,6 +453,7 @@ export function EndpointRequest({
             <a
               className={cn(
                 buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
+                'my-0.5',
                 !url && 'pointer-events-none opacity-40',
               )}
               {...(url ? { href: url } : { 'aria-disabled': true })}
@@ -464,7 +473,7 @@ export function EndpointRequest({
             type="button"
             variant="outline"
             size="sm"
-            className="h-7 rounded-full"
+            className="my-0.5 h-7 rounded-full"
             onClick={cancel}
           >
             <LoaderCircle className="animate-spin" aria-hidden="true" />
@@ -476,7 +485,7 @@ export function EndpointRequest({
             ref={sendButton}
             type="submit"
             size="sm"
-            className="h-7 rounded-full"
+            className="my-0.5 h-7 rounded-full"
             disabled={Boolean(blocked)}
           >
             <ArrowRight aria-hidden="true" />
