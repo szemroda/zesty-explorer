@@ -368,14 +368,17 @@ describe('summarize', () => {
     ]);
   });
 
-  it('lists the first unreadable lines and sums up the rest', () => {
-    const [group] = summarize(check(`title,path\n${'Berlin\n'.repeat(120)}`));
-    expect(group?.findings).toHaveLength(51);
-    expect(group?.findings.at(-1)).toMatchObject({
-      label: 'More lines with problems',
-      count: 70,
-    });
-    expect(group?.findings.at(-1)?.lines?.has(121)).toBe(true);
+  it('sums up many unreadable lines of a kind, after the quotes that may have caused them', () => {
+    const [group] = summarize(check(`title,path\n${'Berlin\n'.repeat(120)}Par"is,paris\n`));
+    expect(group?.findings).toMatchObject([
+      { label: expect.stringContaining('Line 122 has a quote'), lines: new Set([122]) },
+      { label: 'Wrong number of columns', count: 120 },
+    ]);
+  });
+
+  it('asks about the file and collection when no column fills a field', () => {
+    const [file] = summarize(check('sku,price\nA1,20\n', { ...schema, label: 'Cities' }));
+    expect(file?.findings[0]?.label).toBe('No column fills a field of Cities');
   });
 
   it('names a semicolon delimiter as the cause when it breaks the line structure', () => {

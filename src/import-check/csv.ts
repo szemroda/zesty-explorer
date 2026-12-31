@@ -63,6 +63,11 @@ export function parseCsv(input: string): ParsedCsv {
   let recordStart = 1;
   let quoteOpenedAt = 0;
 
+  // One per line: a cell with a quote in the wrong place often has several.
+  const strayQuote = () => {
+    if (fileProblems.at(-1)?.line !== line) fileProblems.push({ kind: 'stray-quote', line });
+  };
+
   const endRecord = () => {
     cells.push(cell);
     const rawEmpty = cells.length === 1 && cell === '' && !cellWasQuoted;
@@ -71,7 +76,12 @@ export function parseCsv(input: string): ParsedCsv {
     if (rawEmpty) {
       skippedBlankLines.push(recordStart);
     } else if (expected !== undefined && cells.length !== expected) {
-      fileProblems.push({ kind: 'column-count', line: recordStart, expected, found: cells.length });
+      // A misplaced or unclosed quote joins and splits cells, so it explains their number.
+      const lastProblem = fileProblems.at(-1)?.line ?? 0;
+      if (!quoted && lastProblem < recordStart) {
+        const found = cells.length;
+        fileProblems.push({ kind: 'column-count', line: recordStart, expected, found });
+      }
     } else if (allBlank && rows.length > 0) {
       for (let skipped = recordStart; skipped <= line; skipped += 1)
         skippedBlankLines.push(skipped);
@@ -92,9 +102,7 @@ export function parseCsv(input: string): ParsedCsv {
       } else if (char === '"') {
         quoted = false;
         const next = body[index + 1];
-        if (next !== undefined && next !== ',' && next !== '\n') {
-          fileProblems.push({ kind: 'stray-quote', line });
-        }
+        if (next !== undefined && next !== ',' && next !== '\n') strayQuote();
       } else {
         if (char === '\n') line += 1;
         cell += char;
@@ -107,7 +115,7 @@ export function parseCsv(input: string): ParsedCsv {
         cellWasQuoted = true;
         quoteOpenedAt = line;
       } else {
-        fileProblems.push({ kind: 'stray-quote', line });
+        strayQuote();
         cell += char;
       }
     } else if (char === ',') {

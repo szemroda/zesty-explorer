@@ -2,6 +2,7 @@
 // expected (lines − won't import − lines that aren't rows = items).
 import { collectionItemLimit } from '../domain';
 import { describeFileProblem, isDropped, type ImportCheck, type ReasonGroup } from './analysis';
+import type { FileProblem } from './csv';
 
 export type FindingTone = 'rejected' | 'at-risk' | 'quiet';
 
@@ -53,6 +54,14 @@ function delimiterFindings(check: ImportCheck): Finding[] {
 
 function fileFindings(check: ImportCheck): Finding[] {
   const findings = delimiterFindings(check);
+  if (findings.length === 0 && check.parsed.header.length > 0 && check.columns.every(isDropped)) {
+    findings.push({
+      id: 'no-field',
+      label: `No column fills a field of ${check.schema.label}`,
+      fix: 'Check that this is the right file and collection, or choose fields in the column headers.',
+      tone: 'rejected',
+    });
+  }
   if (!check.zestyDataComplete) {
     findings.push({
       id: 'incomplete',
@@ -74,31 +83,42 @@ function fileFindings(check: ImportCheck): Finding[] {
   return findings;
 }
 
-// A file broken on every line would otherwise list thousands of findings.
-const listedFileProblems = 50;
+// More lines of one kind than this are one finding.
+const listedFileProblems = 5;
+
+/** The kinds of file problems, likely causes before their effects. */
+const fileProblemKinds: readonly {
+  readonly kind: FileProblem['kind'];
+  readonly title: string;
+}[] = [
+  { kind: 'unclosed-quote', title: 'Unclosed quotes' },
+  { kind: 'stray-quote', title: 'Quotes in the wrong place' },
+  { kind: 'column-count', title: 'Wrong number of columns' },
+];
 
 function fileProblemFindings(problems: ImportCheck['fileProblems']): Finding[] {
-  const fix = 'Fix this line; Zesty imports nothing until every line can be read.';
-  const findings: Finding[] = problems.slice(0, listedFileProblems).map((problem, index) => ({
-    id: `file-problem-${index}`,
-    label: describeFileProblem(problem),
-    fix,
-    tone: 'rejected',
-    lines: new Set([problem.line]),
-  }));
-  const rest = problems.slice(listedFileProblems);
-  if (rest.length === 0) return findings;
-  return [
-    ...findings,
-    {
-      id: 'file-problems-rest',
-      label: 'More lines with problems',
-      count: rest.length,
-      fix: 'Zesty imports nothing until every line can be read.',
+  return fileProblemKinds.flatMap(({ kind, title }): Finding[] => {
+    const ofKind = problems.filter((problem) => problem.kind === kind);
+    if (ofKind.length > listedFileProblems) {
+      return [
+        {
+          id: `file-${kind}`,
+          label: title,
+          count: ofKind.length,
+          fix: 'Fix these lines; Zesty imports nothing until every line can be read.',
+          tone: 'rejected',
+          lines: new Set(ofKind.map((problem) => problem.line)),
+        },
+      ];
+    }
+    return ofKind.map((problem) => ({
+      id: `file-${kind}-${problem.line}`,
+      label: describeFileProblem(problem),
+      fix: 'Fix this line; Zesty imports nothing until every line can be read.',
       tone: 'rejected',
-      lines: new Set(rest.map((problem) => problem.line)),
-    },
-  ];
+      lines: new Set([problem.line]),
+    }));
+  });
 }
 
 export function summarize(check: ImportCheck): FindingGroup[] {

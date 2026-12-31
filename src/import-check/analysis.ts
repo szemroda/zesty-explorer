@@ -550,7 +550,8 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
 
 export function describeFileProblem(problem: FileProblem): string {
   if (problem.kind === 'column-count') {
-    return `Line ${problem.line} has ${problem.found} columns; the header has ${problem.expected}.`;
+    const columns = problem.found === 1 ? '1 column' : `${problem.found} columns`;
+    return `Line ${problem.line} has ${columns}; the header has ${problem.expected}.`;
   }
   if (problem.kind === 'stray-quote') {
     return `Line ${problem.line} has a quote inside an unquoted cell or after a closing quote.`;
