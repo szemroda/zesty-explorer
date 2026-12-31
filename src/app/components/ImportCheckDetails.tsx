@@ -54,10 +54,10 @@ export function ImportCheckDetails({
     setSteppedTo(next.line);
     onStep(next.line);
   }
-  // Below `xl` the panel slides over the bottom of the page instead of taking a column.
+  // Below `xl` the panel takes a row under the summary and the lines instead of a column.
   return (
     <aside
-      className="border-border bg-card max-xl:shadow-panel flex min-h-0 flex-col border-t max-xl:fixed max-xl:inset-x-0 max-xl:bottom-0 max-xl:z-40 max-xl:max-h-[50vh] xl:border-t-0 xl:border-l"
+      className="border-border bg-card flex min-h-0 flex-col border-t max-xl:col-span-2 max-xl:max-h-[40vh] xl:border-t-0 xl:border-l"
       aria-label="Line details"
     >
       <div

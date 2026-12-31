@@ -36,6 +36,7 @@ import { MissingDataNotice, RetryButton } from './IncompleteViewNotice';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
+import { TooltipTrigger } from './ui/tooltip';
 
 /** The results of a check: a summary, the lines of the file, and the details of one line. */
 export function ImportCheckWorkspace({
@@ -242,7 +243,7 @@ export function ImportCheckWorkspace({
           <PathPartSelect check={check} onMappingChange={onMappingChange} />
         ) : null}
         <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
-          <label className="relative flex flex-1 items-center sm:w-80 sm:flex-none">
+          <label className="relative flex flex-1 items-center sm:w-56 sm:flex-none xl:w-80">
             <Search
               className="text-muted-foreground absolute left-3"
               size={15}
@@ -253,7 +254,7 @@ export function ImportCheckWorkspace({
               type="search"
               className="pr-9 pl-9 [&::-webkit-search-cancel-button]:hidden"
               aria-label="Search the file"
-              placeholder="Find a value, “line 12” or “row 12”"
+              placeholder="Find a value or “line 12”"
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
@@ -304,7 +305,7 @@ export function ImportCheckWorkspace({
       <div
         className={cn(
           // The summary keeps a column at every width, so the lines stay in view at 960px.
-          'grid min-h-0 flex-1 grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]',
+          'grid min-h-0 flex-1 grid-cols-[15rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] xl:grid-cols-[20rem_minmax(0,1fr)]',
           selected && 'xl:grid-cols-[20rem_minmax(0,1fr)_19rem]',
         )}
       >
@@ -338,12 +339,7 @@ export function ImportCheckWorkspace({
         </nav>
         <section
           ref={contents}
-          className={cn(
-            'flex min-h-0 min-w-0 flex-col',
-            // Below xl the details cover the bottom half, so the chosen line stays above them.
-            selected &&
-              'max-xl:[&_table]:mb-[50vh] max-xl:[&_tr]:scroll-mb-[52vh] max-xl:[&_tr_button]:scroll-mb-[52vh]',
-          )}
+          className="flex min-h-0 min-w-0 flex-col"
           aria-label="File contents"
         >
           <GridHeading
@@ -425,9 +421,19 @@ function PathPartSelect({
         value={check.mapping.pathPart ?? null}
         onValueChange={(next) => onMappingChange({ ...check.mapping, pathPart: next ?? undefined })}
       >
-        <SelectTrigger size="sm" className="h-7 min-w-28 font-mono" aria-label="Path part column">
+        {/* A long name is cut off, so the tooltip shows it whole. */}
+        <TooltipTrigger
+          text={check.mapping.pathPart}
+          render={
+            <SelectTrigger
+              size="sm"
+              className="h-7 max-w-48 min-w-28 font-mono"
+              aria-label="Path part column"
+            />
+          }
+        >
           <SelectValue />
-        </SelectTrigger>
+        </TooltipTrigger>
         <SelectContent align="start" alignItemWithTrigger={false}>
           <SelectItem value={null}>None</SelectItem>
           {headers.map((header) => (
@@ -476,6 +482,8 @@ function NothingNeedsAttention({
   );
 }
 
+const mappingNote = 'Zesty starts every column at None. Match these mappings there.';
+
 function GridHeading({
   finding,
   search,
@@ -508,7 +516,7 @@ function GridHeading({
   if (finding) {
     return (
       <div className={base} role="status">
-        <p className="min-w-0 flex-1">
+        <p className="min-w-0 flex-1 wrap-anywhere">
           <span className="font-medium">{finding.label}</span>
           <span className="text-muted-foreground">
             {finding.countedElsewhere
@@ -525,7 +533,11 @@ function GridHeading({
   }
   return (
     <div className={base}>
-      <div className="bg-muted inline-flex rounded-md p-0.5" role="group" aria-label="Lines shown">
+      <div
+        className="bg-muted inline-flex shrink-0 rounded-md p-0.5 whitespace-nowrap"
+        role="group"
+        aria-label="Lines shown"
+      >
         {[
           { all: false, label: 'Needs attention', count: attentionCount },
           { all: true, label: 'All lines', count: totalLines },
@@ -550,7 +562,9 @@ function GridHeading({
       {/* The check suggests the fields; Zesty doesn't. */}
       <p className="text-muted-foreground ml-auto flex min-w-0 items-center gap-2 text-xs">
         <Columns3 size={14} className="shrink-0" aria-hidden="true" />
-        Zesty starts every column at None. Match these mappings there.
+        <TooltipTrigger text={mappingNote} render={<span className="truncate" />}>
+          {mappingNote}
+        </TooltipTrigger>
       </p>
     </div>
   );
