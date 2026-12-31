@@ -286,6 +286,22 @@ export function loadedSnapshot(
     : undefined;
 }
 
+/** The parent fields whose ZUIDs get names once these related collections have loaded. */
+export function fieldsAwaitingNames(
+  children: readonly CollectionNode[],
+  loaded: LoadedView,
+  scope: ContentScope,
+): ReadonlySet<string> {
+  const { loading } = nodesByLoadState(children, loaded, scope);
+  return new Set(
+    loading.flatMap(({ relationship }) =>
+      relationship?.kind === 'native' && relationship.fieldSide === 'parent'
+        ? [relationship.field.at(-1) ?? '']
+        : [],
+    ),
+  );
+}
+
 /** The nodes among some whose items are not all there, by what became of their load. */
 export interface NodesByLoadState {
   readonly loading: readonly CollectionNode[];

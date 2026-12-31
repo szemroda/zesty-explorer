@@ -9,10 +9,12 @@ interface CellValueProps {
   readonly richText: boolean;
   /** Text to show instead of the stored value, from cellText. */
   readonly text?: string | undefined;
+  /** The value holds ZUIDs whose names are still loading. */
+  readonly awaitsNames?: boolean;
 }
 
 /** A field's value on one line. <ClippedTextPreview /> previews what the cell cuts off. */
-export function CellValue({ value, richText, text: shown }: CellValueProps) {
+export function CellValue({ value, richText, text: shown, awaitsNames = false }: CellValueProps) {
   if (richText && typeof value === 'string') {
     const body = parseRichText(value);
     if (body) return <RichTextCell html={value} body={body} />;
@@ -25,6 +27,7 @@ export function CellValue({ value, richText, text: shown }: CellValueProps) {
       className={cn(
         'block truncate text-xs data-clipped:cursor-pointer data-clipped:hover:text-content-hover',
         text.length >= 56 && 'max-w-[440px]',
+        awaitsNames && shown === undefined && 'text-muted-foreground/70',
       )}
     >
       {text}

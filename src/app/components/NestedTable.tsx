@@ -33,7 +33,13 @@ import {
   useContentTable,
 } from '../content-table-model';
 import { uncertainCountNote, type FilterReads } from '../collections-read';
-import { loadedItemsById, loadedSnapshot, namedSortValue, type LoadedView } from '../load-view';
+import {
+  fieldsAwaitingNames,
+  loadedItemsById,
+  loadedSnapshot,
+  namedSortValue,
+  type LoadedView,
+} from '../load-view';
 import { describeExplorerError } from '../error-message';
 import {
   columnIdForSort,
@@ -320,6 +326,7 @@ function NestedTableContent(props: NestedTableProps) {
   const hasManagerLink = node.reference.area !== 'other';
   const canExpand = node.children.length > 0;
   const actionColumnWidth = contentActionColumnWidth(canExpand, hasManagerLink);
+  const awaitingNames = fieldsAwaitingNames(node.children, loadedView, contentScope);
   const tableColumns = createContentTableColumns({
     definitions: columns,
     actionColumnWidth,
@@ -328,6 +335,7 @@ function NestedTableContent(props: NestedTableProps) {
         value={value}
         richText={column.richText}
         text={cellText(column, value, () => loadedItemsById(loadedView))}
+        awaitsNames={awaitingNames.has(column.id)}
       />
     ),
     renderStatus: (item) => (

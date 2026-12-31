@@ -45,6 +45,7 @@ import {
 } from '../content-item-presentation';
 import {
   buildLoadedViewGraph,
+  fieldsAwaitingNames,
   flattenCollectionNodes,
   loadedItemsById,
   namedSortValue,
@@ -324,6 +325,10 @@ export function RootTable({
   const canExpand = treeRoot.children.length > 0;
   const actionColumnWidth = contentActionColumnWidth(canExpand, hasManagerLink);
 
+  const awaitingNames = useMemo(
+    () => fieldsAwaitingNames(treeRoot.children, loadedView, contentScope),
+    [contentScope, loadedView, treeRoot.children],
+  );
   const columns = useMemo(
     () =>
       createContentTableColumns({
@@ -334,13 +339,14 @@ export function RootTable({
             value={value}
             richText={column.richText}
             text={cellText(column, value, () => loadedItemsById(loadedView))}
+            awaitsNames={awaitingNames.has(column.id)}
           />
         ),
         renderStatus: (item) => (
           <PublicationStatusCell item={item} reference={{ ...reference, itemZuid: item.id }} />
         ),
       }),
-    [actionColumnWidth, itemColumnDefinitions, loadedView, reference],
+    [actionColumnWidth, awaitingNames, itemColumnDefinitions, loadedView, reference],
   );
 
   const table = useContentTable({
