@@ -26,9 +26,9 @@ describe('content item presentation', () => {
     const read = (id: string) => columns.find((column) => column.id === id);
 
     expect(columns.map(({ id, label, technical }) => [id, label, technical])).toEqual([
-      ['$id', 'ZUID', true],
-      ['$status', 'Status', true],
       ['title', 'Title', false],
+      ['$id', 'ZUID', true],
+      ['$status', 'Status', false],
       ['score', 'Score', false],
       ['$created', 'Created', true],
       ['$modified', 'Modified', true],
@@ -52,11 +52,23 @@ describe('content item presentation', () => {
     expect(columnIdForSort({ fieldPath, direction: 'asc' })).toBe(columnId);
   });
 
+  it.each([
+    [['product_name', 'name'], 'name'],
+    [['sku', 'product_name', 'headline'], 'product_name'],
+    [['sku', 'price'], '$id'],
+  ])('leads the columns of fields %j with %s', (names, first) => {
+    const ids = contentItemColumns({ fields: names.map((name) => field(name)) }, []).map(
+      ({ id }) => id,
+    );
+    expect(ids[0]).toBe(first);
+    expect(ids.filter((id) => id === first)).toHaveLength(1);
+  });
+
   it('applies default and explicit column visibility consistently', () => {
     const visible = (saved: string[], statusHidden?: boolean) =>
       visibleColumnIds(columns, initialColumnVisibility(columns, saved, statusHidden));
 
-    expect(visible(['*'])).toEqual(['$id', '$status', 'title', 'score']);
+    expect(visible(['*'])).toEqual(['title', '$id', '$status', 'score']);
     expect([...hiddenColumnIds(columns, ['*'])]).toEqual([
       '$created',
       '$modified',
@@ -64,7 +76,7 @@ describe('content item presentation', () => {
       '$meta.workflowStatus',
       '$raw',
     ]);
-    expect(visible(['title', '$id'])).toEqual(['$id', '$status', 'title']);
+    expect(visible(['title', '$id'])).toEqual(['title', '$id', '$status']);
     expect(visible(['title'], true)).toEqual(['title']);
   });
 

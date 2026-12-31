@@ -1,7 +1,7 @@
 // The file as the checker shows it: one entry per record, blank line or unreadable line, and the
 // searches that narrow it.
-import type { ImportCheck, RowCheck } from './analysis';
-import type { FileProblem } from './csv';
+import { describeFileProblem, type ImportCheck, type RowCheck, type RowOutcome } from './analysis';
+import type { FileProblem, ParsedCsv } from './csv';
 
 /** One entry per physical line a record starts on, blank line, or line Zesty could not read. */
 export type FileLine =
@@ -16,10 +16,8 @@ export type FileLine =
 
 /** Lays out every physical line but the header's. */
 export function fileLines(check: ImportCheck): FileLine[] {
-  const { headerLine, headerLineSpan, physicalLines } = check.parsed;
-  const covered = new Set(
-    Array.from({ length: headerLineSpan }, (_, offset) => headerLine + offset),
-  );
+  const { parsed } = check;
+  const covered = new Set<number>();
   const problemOn = new Map(check.fileProblems.map((problem) => [problem.line, problem]));
   const lines: FileLine[] = check.rows.map((row) => {
     const { line, lineSpan } = row.record;
@@ -30,12 +28,13 @@ export function fileLines(check: ImportCheck): FileLine[] {
     }
     return { kind: 'record', line, row, problem };
   });
-  for (const line of check.parsed.skippedBlankLines) {
+  for (const line of parsed.skippedBlankLines) {
     covered.add(line);
     lines.push({ kind: 'blank', line });
   }
-  for (let line = 1; line <= physicalLines; line += 1) {
-    if (!covered.has(line)) lines.push({ kind: 'unread', line, problem: problemOn.get(line) });
+  for (let line = 1; line <= parsed.physicalLines; line += 1) {
+    if (!covered.has(line) && !isHeaderLine(parsed, line))
+      lines.push({ kind: 'unread', line, problem: problemOn.get(line) });
   }
   return lines.toSorted((a, b) => a.line - b.line);
 }
@@ -50,15 +49,40 @@ export function takesAnyLine(entry: FileLine, lines: ReadonlySet<number>): boole
   return false;
 }
 
-/** Whether the line explains a difference between the line count and the items created. */
-export function needsAttention(entry: FileLine): boolean {
-  if (entry.kind !== 'record') return true;
-  return entry.row.outcome !== 'created' || entry.row.record.lineSpan > 1 || Boolean(entry.problem);
+/** Whether there is something to fix on the line. In a rejected file, only lines at fault count. */
+export function needsAttention(entry: FileLine, fileRejected: boolean): boolean {
+  if (entry.kind !== 'record') return entry.kind === 'unread';
+  return Boolean(entry.problem) || (!fileRejected && entry.row.outcome !== 'created');
+}
+
+/** Whether the physical line belongs to the header, which may span several. */
+export function isHeaderLine({ headerLine, headerLineSpan }: ParsedCsv, line: number): boolean {
+  return line >= headerLine && line < headerLine + headerLineSpan;
 }
 
 export function lineRange(row: RowCheck): string {
   const { line, lineSpan } = row.record;
   return lineSpan > 1 ? `Lines ${line}–${line + lineSpan - 1}` : `Line ${line}`;
+}
+
+export const blankLineText = 'Blank line · skipped by Zesty without a message';
+
+export const unreadLineText = (problem: FileProblem | undefined): string =>
+  problem ? describeFileProblem(problem) : 'Not read as a record.';
+
+const outcomeWord: Readonly<Record<RowOutcome, string>> = {
+  created: 'will be created',
+  'at-risk': 'may fail',
+  rejected: 'won’t import',
+};
+
+/** The line, what happens to it, and why, as one text for screen readers. */
+export function describeLine(entry: FileLine): string {
+  if (entry.kind === 'blank') return `Line ${entry.line}: ${blankLineText}`;
+  if (entry.kind === 'unread') return `Line ${entry.line}: ${unreadLineText(entry.problem)}`;
+  const { row } = entry;
+  const why = row.primary ? `. ${row.primary.message}` : '';
+  return `${lineRange(row)}, row ${row.row}: ${outcomeWord[row.outcome]}${why}`;
 }
 
 export type LineQuery =
@@ -78,6 +102,16 @@ export function parseLineQuery(input: string): LineQuery {
   return { kind: 'text', text: trimmed.toLowerCase() };
 }
 
+const searchTexts = new WeakMap<RowCheck, string>();
+/** A row's cells in lower case, kept so that each letter typed into a search is quick. */
+function searchText(row: RowCheck): string {
+  const cached = searchTexts.get(row);
+  if (cached !== undefined) return cached;
+  const text = row.record.cells.join('\0').toLowerCase();
+  searchTexts.set(row, text);
+  return text;
+}
+
 export function matchesLineQuery(entry: FileLine, query: LineQuery): boolean {
   if (query.kind === 'none') return true;
   if (query.kind === 'line') {
@@ -85,5 +119,5 @@ export function matchesLineQuery(entry: FileLine, query: LineQuery): boolean {
   }
   if (entry.kind !== 'record') return false;
   if (query.kind === 'row') return entry.row.row === query.row;
-  return entry.row.record.cells.some((cell) => cell.toLowerCase().includes(query.text));
+  return searchText(entry.row).includes(query.text);
 }

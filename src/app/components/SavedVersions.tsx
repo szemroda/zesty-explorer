@@ -1,17 +1,16 @@
 // The saved versions list and version pickers shared by item history and code history.
 import { Check, Clock3, History, LoaderCircle, Search } from 'lucide-react';
-import { useRef, type ReactNode, type Ref } from 'react';
-import type { ExplorerError } from '../../domain';
-import { describeExplorerError } from '../error-message';
+import { useId, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import type { VersionNumberPair, VersionPair } from '../item-version-comparison';
 import { authorLabel, formattedDate, type SavedVersionOption } from '../item-version-preview';
-import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
+import { listKeys } from '../lib/list-keys';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Field, FieldDescription, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
+import { TooltipTrigger } from './ui/tooltip';
 
 export type HistoryMode = 'view' | 'compare';
 
@@ -34,13 +33,10 @@ export function VersionBadges({ option }: { readonly option: SavedVersionOption 
   );
 }
 
-const versionKeys: Readonly<Record<string, (index: number, count: number) => number>> = {
-  ArrowDown: (index, count) => Math.min(index + 1, count - 1),
+const versionKeys: typeof listKeys = {
+  ...listKeys,
   ArrowRight: (index, count) => Math.min(index + 1, count - 1),
-  ArrowUp: (index) => Math.max(index - 1, 0),
   ArrowLeft: (index) => Math.max(index - 1, 0),
-  Home: () => 0,
-  End: (_, count) => count - 1,
 };
 
 /**
@@ -122,80 +118,55 @@ function VersionCard({
         <strong className="text-sm">Version {option.number}</strong>
         {selected ? <Check className="text-primary" size={16} aria-hidden="true" /> : null}
       </span>
-      <span className="mt-1 block text-[11px] leading-4 text-muted-foreground">
-        {formattedDate(option.savedAt)} ·{' '}
-        <span className="whitespace-nowrap">{authorLabel(option)}</span>
+      <span className="mt-1 block text-[11px] leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+        {formattedDate(option.savedAt)} · {authorLabel(option)}
       </span>
       <span className="mt-2 block">
         <VersionBadges option={option} />
       </span>
-      {option.scheduledAt ? (
-        <span className="mt-2 flex items-start gap-1.5 text-[11px] leading-4 text-amber-300">
-          <Clock3 className="mt-0.5 shrink-0" size={12} aria-hidden="true" />
-          Publishes {formattedDate(option.scheduledAt)}
-          {option.additionalSchedules ? ` · +${option.additionalSchedules} more` : ''}
-        </span>
-      ) : null}
+      <span className="mt-2 block empty:hidden">
+        <PublishSchedule option={option} />
+      </span>
     </button>
   );
 }
 
-/** A failed history source with its recovery advice and a retry. `recovery` replaces the advice. */
-export function ResourceNotice({
-  label,
-  recovery,
-  error,
-  retry,
-}: {
-  readonly label: string;
-  readonly recovery?: string;
-  readonly error: ExplorerError;
-  readonly retry: () => Promise<void>;
-}) {
-  const advice = recovery ?? describeExplorerError(error, window.location.origin).recovery;
+function PublishSchedule({ option }: { readonly option: SavedVersionOption }) {
+  if (!option.scheduledAt) return null;
   return (
-    <div
-      className="rounded-md border border-destructive/35 bg-destructive/10 p-2 text-xs"
-      role="alert"
-    >
-      <p>{label}</p>
-      <p className="mt-1 text-muted-foreground">{advice}</p>
-      <ErrorTechnicalDetails error={error} />
-      <Button className="mt-2 h-7" size="sm" variant="outline" onClick={() => void retry()}>
-        Retry
-      </Button>
-    </div>
+    <span className="flex items-start gap-1.5 text-[11px] leading-4 text-amber-300">
+      <Clock3 className="mt-0.5 shrink-0" size={12} aria-hidden="true" />
+      Publishes {formattedDate(option.scheduledAt)}
+      {option.additionalSchedules ? ` · +${option.additionalSchedules} more` : ''}
+    </span>
   );
-}
-
-function versionLabel(option: SavedVersionOption): string {
-  return `Version ${option.number}${option.latestSaved ? ' · latest saved' : ''}${option.currentlyPublished ? ' · published' : ''}`;
 }
 
 function VersionSelect({
   label,
   options,
   selected,
-  isDisabled,
   onChange,
+  triggerRef,
 }: {
   readonly label: string;
   readonly options: readonly SavedVersionOption[];
   readonly selected: SavedVersionOption;
-  readonly isDisabled: (number: number) => boolean;
   readonly onChange: (number: number) => void;
+  readonly triggerRef?: Ref<HTMLButtonElement> | undefined;
 }) {
   return (
     <Field className="gap-1.5">
       <FieldLabel className="text-muted-foreground">{label}</FieldLabel>
       <Select
-        items={options.map((option) => ({ label: versionLabel(option), value: option.number }))}
+        items={options.map(({ number }) => ({ label: `Version ${number}`, value: number }))}
         value={selected.number}
+        disabled={options.length < 2}
         onValueChange={(number) => {
           if (number !== null) onChange(number);
         }}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger ref={triggerRef} className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent align="start" alignItemWithTrigger={false}>
@@ -203,8 +174,8 @@ function VersionSelect({
             <SelectItem
               key={option.number}
               value={option.number}
-              label={`Version ${option.number}`}
-              disabled={isDisabled(option.number)}
+              // Matched while typing, so digits alone jump to a version.
+              label={String(option.number)}
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium">Version {option.number}</span>
@@ -217,39 +188,150 @@ function VersionSelect({
           ))}
         </SelectContent>
       </Select>
-      <FieldDescription className="px-1 text-[11px] leading-4">
+      <FieldDescription className="px-1 text-[11px] leading-4 [overflow-wrap:anywhere]">
         {formattedDate(selected.savedAt)} · {authorLabel(selected)}
       </FieldDescription>
+      <div className="grid gap-1.5 px-1 empty:hidden">
+        <VersionBadges option={selected} />
+        <PublishSchedule option={selected} />
+      </div>
     </Field>
   );
 }
 
-// Before must stay older than After, so each select disables versions that would invert them.
+/**
+ * Picks the versions to compare. Each select offers every version that can take its side; one that
+ * would not keep Before older than After moves the other side to the version next to it.
+ */
 export function VersionPairSelect<Option extends SavedVersionOption>({
   options,
   pair,
   onChange,
+  beforeRef,
 }: {
   readonly options: readonly Option[];
   readonly pair: VersionPair<Option>;
   readonly onChange: (pair: VersionNumberPair) => void;
+  readonly beforeRef?: Ref<HTMLButtonElement>;
 }) {
+  const published = options.find((option) => option.currentlyPublished);
+  const latest = options.find((option) => option.latestSaved);
+  // Options are newest first, so the newer neighbour is the one before.
+  const neighbour = (number: number, step: 1 | -1) =>
+    options[options.findIndex((option) => option.number === number) + step]?.number ?? number;
   return (
     <div className="space-y-4">
       <VersionSelect
         label="Before"
-        options={options}
+        triggerRef={beforeRef}
+        options={options.slice(1)}
         selected={pair.before}
-        isDisabled={(number) => number >= pair.after.number}
-        onChange={(before) => onChange({ before, after: pair.after.number })}
+        onChange={(before) =>
+          onChange({
+            before,
+            after: before < pair.after.number ? pair.after.number : neighbour(before, -1),
+          })
+        }
       />
       <VersionSelect
         label="After"
-        options={options}
+        options={options.slice(0, -1)}
         selected={pair.after}
-        isDisabled={(number) => number <= pair.before.number}
-        onChange={(after) => onChange({ before: pair.before.number, after })}
+        onChange={(after) =>
+          onChange({
+            before: after > pair.before.number ? pair.before.number : neighbour(after, 1),
+            after,
+          })
+        }
       />
+      {published && latest && published.number < latest.number ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full"
+          disabled={pair.before === published && pair.after === latest}
+          focusableWhenDisabled
+          onClick={() => onChange({ before: published.number, after: latest.number })}
+        >
+          Compare published with latest
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * What a history pane shows and how, above its scrolling body, so it stays in reach: the version
+ * with its badges, `description`, and the pane's `tabs` with an `action` on what they show.
+ */
+export function HistoryPaneHeader({
+  title,
+  badges,
+  description,
+  toggle,
+  tabs,
+  action,
+}: {
+  readonly title: string;
+  readonly badges?: ReactNode;
+  readonly description: ReactNode;
+  readonly toggle: ReactNode;
+  readonly tabs: ReactNode;
+  readonly action?: ReactNode;
+}) {
+  return (
+    <div className="border-b border-border px-5 pt-3.5 pb-3 md:px-6">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-lg leading-7 font-bold">{title}</h2>
+            {badges}
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {description}
+          </p>
+        </div>
+        <div className="shrink-0">{toggle}</div>
+      </div>
+      <div className="mt-3 flex min-h-9 items-center justify-between gap-3">
+        {tabs}
+        {action}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The scrolling body of a history pane. It keeps its place between versions, to follow one field,
+ * and on return from comparing; another presentation or pair starts at the top.
+ */
+export function HistoryPaneBody({
+  mode,
+  presentation,
+  pair,
+  children,
+}: {
+  readonly mode: HistoryMode;
+  readonly presentation: string;
+  readonly pair: VersionPair<SavedVersionOption> | undefined;
+  readonly children: ReactNode;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  const read = useRef({ presentation, top: 0 });
+  useLayoutEffect(() => {
+    if (!body.current) return;
+    const returning = mode === 'view' && read.current.presentation === presentation;
+    body.current.scrollTop = returning ? read.current.top : 0;
+  }, [mode, presentation, pair?.before.number, pair?.after.number]);
+  return (
+    <div
+      ref={body}
+      className="min-h-0 overflow-y-auto px-5 pt-2 pb-5 md:px-6 md:pb-6"
+      onScroll={(event) => {
+        if (mode === 'view') read.current = { presentation, top: event.currentTarget.scrollTop };
+      }}
+    >
+      {children}
     </div>
   );
 }
@@ -263,34 +345,52 @@ export function ModeToggle({
   label,
   mode,
   onChange,
-  compareDisabled = false,
+  compareUnavailable,
 }: {
   readonly label: string;
   readonly mode: HistoryMode;
   readonly onChange: (mode: HistoryMode) => void;
-  /** Set once the history is known to hold fewer than two versions. */
-  readonly compareDisabled?: boolean;
+  /** Why there is nothing to compare; the toggle then only explains it. */
+  readonly compareUnavailable: string | undefined;
 }) {
+  const reasonId = useId();
   return (
-    <ToggleGroup
-      className="h-9 rounded-lg p-1"
-      aria-label={label}
-      value={[mode]}
-      onValueChange={([next]) => {
-        if (next) onChange(next);
-      }}
-    >
-      {HISTORY_MODES.map(({ value, label }) => (
-        <ToggleGroupItem
-          key={value}
-          value={value}
-          className="px-3"
-          disabled={value === 'compare' && compareDisabled}
-        >
-          {label}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+    <>
+      <ToggleGroup
+        className="h-9 rounded-lg p-1"
+        aria-label={label}
+        value={[mode]}
+        onValueChange={([next]) => {
+          if (next && !(next === 'compare' && compareUnavailable)) onChange(next);
+        }}
+      >
+        {HISTORY_MODES.map(({ value, label }) =>
+          value === 'compare' && compareUnavailable ? (
+            <TooltipTrigger
+              key={value}
+              text={compareUnavailable}
+              render={
+                <ToggleGroupItem
+                  value={value}
+                  className="cursor-default px-3 opacity-40 hover:bg-transparent hover:text-muted-foreground"
+                  aria-disabled
+                  aria-describedby={reasonId}
+                />
+              }
+            >
+              {label}
+            </TooltipTrigger>
+          ) : (
+            <ToggleGroupItem key={value} value={value} className="px-3">
+              {label}
+            </ToggleGroupItem>
+          ),
+        )}
+      </ToggleGroup>
+      <span id={reasonId} hidden>
+        {compareUnavailable}
+      </span>
+    </>
   );
 }
 
@@ -298,21 +398,38 @@ export function ModeToggle({
 export function SavedVersionsSidebar({
   isLoading,
   total,
+  found,
   search,
   onSearchChange,
   searchRef,
+  checking,
   children,
 }: {
   readonly isLoading: boolean;
   /** Undefined when the versions could not load, so no count is claimed. */
   readonly total: number | undefined;
+  /** How many versions the search finds. */
+  readonly found: number;
   /** Undefined hides the search, e.g. while the column holds the compared versions. */
   readonly search: string | undefined;
   readonly onSearchChange: (search: string) => void;
   /** The search field, which the dialog focuses when it opens. */
   readonly searchRef?: Ref<HTMLInputElement>;
+  /** What still loads about the listed versions, e.g. "Checking publication status…". */
+  readonly checking?: string | undefined;
   readonly children: ReactNode;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const firstVersion = () => list.current?.querySelector<HTMLElement>('[data-version]');
+  // The one version Tab reaches: the selected one, unless the search hides it.
+  const tabbableVersion = () =>
+    list.current?.querySelector<HTMLElement>('[data-version][tabindex="0"]');
+  // A search shows its first results; otherwise the version on the right is in sight.
+  useLayoutEffect(() => {
+    if (isLoading || !list.current) return;
+    if (search) list.current.scrollTop = 0;
+    else list.current.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [isLoading, search]);
   return (
     <aside
       className="flex min-h-0 flex-col border-r border-border bg-background/70"
@@ -320,16 +437,20 @@ export function SavedVersionsSidebar({
       role="region"
     >
       <div className="border-b border-border p-3">
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-2 text-xs font-bold tracking-wide uppercase">
             <History className="text-primary" size={14} aria-hidden="true" /> Saved versions
           </span>
-          <span className="text-xs text-muted-foreground">
-            {isLoading ? '…' : (total ?? '—')} total
+          <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+            {isLoading || total === undefined
+              ? ''
+              : search
+                ? `${found} of ${total}`
+                : `${total} total`}
           </span>
         </div>
         {search === undefined ? null : (
-          <label className="relative block">
+          <label className="relative mt-3 block">
             <Search
               className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
               size={14}
@@ -344,6 +465,12 @@ export function SavedVersionsSidebar({
               value={search}
               onChange={(event) => onSearchChange(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  tabbableVersion()?.focus();
+                }
+                if (event.key === 'Enter') firstVersion()?.click();
                 // Escape clears a search first; only an empty search lets it close the dialog.
                 if (event.key !== 'Escape' || search === '') return;
                 event.preventDefault();
@@ -354,7 +481,7 @@ export function SavedVersionsSidebar({
           </label>
         )}
       </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+      <div ref={list} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {isLoading ? (
           <p
             className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
@@ -366,6 +493,16 @@ export function SavedVersionsSidebar({
         ) : null}
         {children}
       </div>
+      {/* Below the list, so it never moves the versions when it goes. */}
+      {checking ? (
+        <p
+          className="m-0 flex items-center gap-2 border-t border-border px-5 py-2 text-[11px] text-muted-foreground"
+          role="status"
+        >
+          <LoaderCircle className="motion-safe:animate-spin" size={12} aria-hidden="true" />
+          {checking}
+        </p>
+      ) : null}
     </aside>
   );
 }

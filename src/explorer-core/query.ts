@@ -4,6 +4,7 @@ import type {
   ContentItem,
   FieldPath,
   ItemZuid,
+  ModelZuid,
   PublicationState,
   Scalar,
   SortState,
@@ -35,6 +36,16 @@ export function isPublicationFilter(filter: Pick<ViewFilter, 'fieldPath'>): bool
   return filter.fieldPath.length === 1 && filter.fieldPath[0] === publicationFieldPath[0];
 }
 
+/**
+ * Every text a relationship field reads as: the ZUIDs it stores and the names of those items, each
+ * alone and as the whole list. Undefined for any other field, which reads as its stored value.
+ */
+export type RelatedTexts = (
+  nodeId: CollectionNodeId,
+  item: ContentItem,
+  fieldName: string,
+) => readonly string[] | undefined;
+
 export interface ExplorerGraphInput {
   readonly rootNodeId: CollectionNodeId;
   readonly snapshots: ReadonlyMap<CollectionNodeId, CollectionSnapshot>;
@@ -43,6 +54,7 @@ export interface ExplorerGraphInput {
     CollectionNodeId,
     ReadonlyMap<ItemZuid, readonly ItemZuid[]>
   >;
+  readonly relatedTexts?: RelatedTexts;
 }
 
 export interface ExplorerGraph {
@@ -50,8 +62,11 @@ export interface ExplorerGraph {
   snapshot(nodeId: CollectionNodeId): CollectionSnapshot;
   childNodeIds(nodeId: CollectionNodeId): readonly CollectionNodeId[];
   relatedItemIds(childNodeId: CollectionNodeId, parentItemId: ItemZuid): readonly ItemZuid[];
-  /** Undefined until the publication state of the view's items has loaded. */
-  publicationState(item: ContentItem): PublicationState | undefined;
+  /** Undefined while the publication state of the node's items is not known. */
+  publicationState(item: ContentItem, nodeId: CollectionNodeId): PublicationState | undefined;
+  /** Models whose publication state couldn't load. */
+  readonly failedPublications: ReadonlySet<ModelZuid>;
+  readonly relatedTexts: RelatedTexts;
 }
 
 /** The item's state from its latest saved version and the version live now, if any. */
@@ -109,7 +124,20 @@ export function stripHtml(value: string): string {
     .trim();
 }
 
-function normalizedText(value: string): string {
+// Content that rich text can hold without any words.
+const wordlessContent = /<(?:img|iframe|video|audio|embed|object)\b/i;
+
+/** Whether text has nothing in it, like an editor's `<p>&nbsp;</p>`. */
+export function isBlankText(value: string): boolean {
+  // Editors pad empty lines with zero-width spaces.
+  const text = value.replaceAll('\u200b', '').trim();
+  if (text === '') return true;
+  // Blank markup starts with a tag or a character reference, so other text needs no parsing.
+  if (!/^[<&]/.test(text)) return false;
+  return stripHtml(text) === '' && !wordlessContent.test(text);
+}
+
+export function normalizedText(value: string): string {
   return stripHtml(value).toLowerCase();
 }
 
@@ -117,7 +145,7 @@ function isEmpty(value: ResolvedFieldValue): boolean {
   return (
     value.kind === 'missing' ||
     value.kind === 'null' ||
-    (value.kind === 'scalar' && typeof value.value === 'string' && value.value.trim() === '')
+    (value.kind === 'scalar' && typeof value.value === 'string' && isBlankText(value.value))
   );
 }
 
@@ -127,6 +155,13 @@ function isEmpty(value: ResolvedFieldValue): boolean {
  */
 export function optionKey(value: Scalar): string {
   return String(value);
+}
+
+/** What a yes/no field says: Zesty stores 1 and 0, as numbers or text, and some APIs booleans. */
+export function yesNoValue(value: unknown): boolean | undefined {
+  if (value === true || value === 1 || value === '1' || value === 'true') return true;
+  if (value === false || value === 0 || value === '0' || value === 'false') return false;
+  return undefined;
 }
 
 const dateOnlyPattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -139,7 +174,12 @@ export function isDateOnly(value: unknown): value is string {
 
 // Zesty dates and datetimes are strings like `2026-01-31 12:00:00`. A date-only operand compares
 // with the day of a date value, so "on D" matches any time that day and "after D" skips day D.
+// A number operand compares with the number in a text value, as Zesty stores a currency.
 function atOperandPrecision(value: Scalar, operand: unknown): Scalar {
+  if (typeof operand === 'number' && typeof value === 'string' && value.trim() !== '') {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : value;
+  }
   return typeof value === 'string' && isDateOnly(operand) && datePrefixPattern.test(value)
     ? value.slice(0, 10)
     : value;
@@ -165,23 +205,53 @@ function comparablePair(
   return undefined;
 }
 
-export function matchesFilter(item: ContentItem, filter: FilterCondition): boolean {
+type TextTest = (text: string, operand: string) => boolean;
+
+const textTests: Partial<Record<FilterCondition['operator'], TextTest>> = {
+  contains: (text, operand) => text.includes(operand),
+  'starts-with': (text, operand) => text.startsWith(operand),
+  equals: (text, operand) => text === operand,
+};
+
+// A relationship matches by any of its texts, and "is not" only when none of them is the operand.
+function matchesRelatedTexts(texts: readonly string[], filter: FilterCondition): boolean {
+  const excludes = filter.operator === 'not-equal';
+  const test = textTests[excludes ? 'equals' : filter.operator];
+  if (!test || typeof filter.value !== 'string') return false;
+  const operand = normalizedText(filter.value);
+  return excludes !== texts.some((text) => test(normalizedText(text), operand));
+}
+
+/** Whether an item passes a filter; `relatedTexts` holds what a relationship field reads as. */
+export function matchesFilter(
+  item: ContentItem,
+  filter: FilterCondition,
+  relatedTexts?: readonly string[],
+): boolean {
   const resolved = resolveFieldPath(item, filter.fieldPath);
   if (filter.operator === 'is-empty') return isEmpty(resolved);
   if (filter.operator === 'is-not-empty') return !isEmpty(resolved);
-  // Missing and structured values match neither "is" nor "is not"; "is empty" finds them.
-  if (resolved.kind !== 'scalar') return false;
+  // No value is not the operand either.
+  if (filter.operator === 'not-equal' && isEmpty(resolved)) return true;
+  // Empty values match no other condition, and structured ones match none.
+  if (resolved.kind !== 'scalar' || isEmpty(resolved)) return false;
+
+  if (relatedTexts) return matchesRelatedTexts(relatedTexts, filter);
 
   const value = resolved.value;
   // `true` and `false` are the single-choice form of a boolean option filter.
   if (filter.operator === 'true' || filter.operator === 'false') {
-    return optionKey(value) === filter.operator;
+    return yesNoValue(value) === (filter.operator === 'true');
   }
   if (filter.operator === 'one-of' || filter.operator === 'one-of-or-below') {
     const key = optionKey(value);
     return (
       Array.isArray(filter.value) &&
-      filter.value.some((candidate) => isScalar(candidate) && optionKey(candidate) === key)
+      filter.value.some((candidate) =>
+        typeof candidate === 'boolean'
+          ? yesNoValue(value) === candidate
+          : isScalar(candidate) && optionKey(candidate) === key,
+      )
     );
   }
   if (filter.operator === 'contains') {
@@ -212,6 +282,7 @@ export function matchesFilter(item: ContentItem, filter: FilterCondition): boole
 }
 
 const noRelatedItems: readonly ItemZuid[] = [];
+const noRelatedTexts: RelatedTexts = () => undefined;
 
 export function createExplorerGraph(input: ExplorerGraphInput): ExplorerGraph {
   return {
@@ -225,6 +296,8 @@ export function createExplorerGraph(input: ExplorerGraphInput): ExplorerGraph {
     relatedItemIds: (childNodeId, parentItemId) =>
       input.relationshipsByChildNode.get(childNodeId)?.get(parentItemId) ?? noRelatedItems,
     publicationState: () => undefined,
+    failedPublications: new Set(),
+    relatedTexts: input.relatedTexts ?? noRelatedTexts,
   };
 }
 
@@ -258,12 +331,15 @@ function emptyTreeMemo(): TreeMemo {
   return { items: new Map(), relatedLists: new Map() };
 }
 
+/** Tests one item, given the node that shows it. */
+type ItemTest = (item: ContentItem, nodeId: CollectionNodeId) => boolean;
+
 // Whether the item or any related item below it passes `matches`.
 function matchesHereOrBelow(
   graph: ExplorerGraph,
   nodeId: CollectionNodeId,
   itemId: ItemZuid,
-  matches: (item: ContentItem) => boolean,
+  matches: ItemTest,
   memo: TreeMemo,
 ): boolean {
   const nodeMemo = memo.items.get(nodeId) ?? new Map<ItemZuid, boolean>();
@@ -276,7 +352,7 @@ function matchesHereOrBelow(
     nodeMemo.set(itemId, false);
     return false;
   }
-  if (matches(item)) {
+  if (matches(item, nodeId)) {
     nodeMemo.set(itemId, true);
     return true;
   }
@@ -291,27 +367,37 @@ function matchesHereOrBelow(
   return result;
 }
 
-// Each filter's answers, so a new search or another filter doesn't test every item again.
-const answersByFilter = new WeakMap<ViewFilter, WeakMap<ContentItem, boolean>>();
+type Answers = WeakMap<ViewFilter, WeakMap<ContentItem, boolean>>;
 
-function rememberedFilterTest(filter: ViewFilter): (item: ContentItem) => boolean {
-  const answers = answersByFilter.get(filter) ?? new WeakMap<ContentItem, boolean>();
-  answersByFilter.set(filter, answers);
-  return (item) => {
+// Each filter's answers, so a new search or another filter doesn't test every item again. The
+// names a relationship reads as change with the loaded items, so each graph has its own answers.
+const answersByNames = new WeakMap<RelatedTexts, Answers>();
+
+function rememberedFilterTest({ relatedTexts }: ExplorerGraph, filter: ViewFilter): ItemTest {
+  const byFilter: Answers = answersByNames.get(relatedTexts) ?? new WeakMap();
+  answersByNames.set(relatedTexts, byFilter);
+  const answers = byFilter.get(filter) ?? new WeakMap<ContentItem, boolean>();
+  byFilter.set(filter, answers);
+  const [fieldName, ...rest] = filter.fieldPath;
+  return (item, nodeId) => {
     const known = answers.get(item);
     if (known !== undefined) return known;
-    const answer = matchesFilter(item, filter);
+    const texts =
+      fieldName !== undefined && rest.length === 0
+        ? relatedTexts(nodeId, item, fieldName)
+        : undefined;
+    const answer = matchesFilter(item, filter, texts);
     answers.set(item, answer);
     return answer;
   };
 }
 
 // Whether one item passes the filter's own test, before following relationships.
-function itemTest(graph: ExplorerGraph, filter: ViewFilter): (item: ContentItem) => boolean {
-  if (!isPublicationFilter(filter)) return rememberedFilterTest(filter);
+function itemTest(graph: ExplorerGraph, filter: ViewFilter): ItemTest {
+  if (!isPublicationFilter(filter)) return rememberedFilterTest(graph, filter);
   const states: readonly unknown[] = Array.isArray(filter.value) ? filter.value : [];
-  return (item) => {
-    const state = graph.publicationState(item);
+  return (item, nodeId) => {
+    const state = graph.publicationState(item, nodeId);
     return state !== undefined && states.includes(state);
   };
 }
@@ -322,7 +408,7 @@ function matchesPath(
   itemId: ItemZuid,
   nodePath: readonly CollectionNodeId[],
   filter: ViewFilter,
-  matches: (item: ContentItem) => boolean,
+  matches: ItemTest,
   memo: TreeMemo,
 ): boolean {
   if (nodePath.length === 0) {
@@ -330,7 +416,7 @@ function matchesPath(
       return matchesHereOrBelow(graph, nodeId, itemId, matches, memo);
     }
     const item = graph.snapshot(nodeId).itemsById.get(itemId);
-    return item ? matches(item) : false;
+    return item ? matches(item, nodeId) : false;
   }
   const [childNodeId, ...rest] = nodePath;
   if (!childNodeId || !graph.childNodeIds(nodeId).includes(childNodeId)) return false;
@@ -368,13 +454,61 @@ function scalarText(value: unknown): readonly string[] {
 
 const searchableTextByItem = new WeakMap<ContentItem, readonly string[]>();
 
-function itemContains(item: ContentItem, search: string): boolean {
-  let values = searchableTextByItem.get(item);
-  if (!values) {
-    values = Object.values(item.fields).flatMap(scalarText);
-    searchableTextByItem.set(item, values);
-  }
-  return values.some((value) => value.includes(search));
+/** An item's stored values in the form a search reads them. */
+function storedTexts(item: ContentItem): readonly string[] {
+  const known = searchableTextByItem.get(item);
+  if (known) return known;
+  const texts = scalarText(item.fields);
+  searchableTextByItem.set(item, texts);
+  return texts;
+}
+
+// The names an item's relationship fields show, beyond the ZUIDs stored there. They depend on the items the graph's view holds.
+const searchableNames = new WeakMap<RelatedTexts, WeakMap<ContentItem, readonly string[]>>();
+
+function namesIn(
+  { relatedTexts }: ExplorerGraph,
+  nodeId: CollectionNodeId,
+  item: ContentItem,
+): readonly string[] {
+  const byItem = searchableNames.get(relatedTexts) ?? new WeakMap<ContentItem, readonly string[]>();
+  searchableNames.set(relatedTexts, byItem);
+  const known = byItem.get(item);
+  if (known) return known;
+  const names = Object.entries(item.fields).flatMap(([name, value]) => {
+    const stored = scalarText(value);
+    return (relatedTexts(nodeId, item, name) ?? [])
+      .map(normalizedText)
+      .filter((text) => !stored.some((own) => own.includes(text)));
+  });
+  byItem.set(item, names);
+  return names;
+}
+
+// A quote opens a phrase only before a word, so `20"` stays a word. Without a closing quote the
+// phrase runs to the end. Word processors and other languages write quotes in several ways.
+const phrasePattern = /(?<!\S)["“”„«»]([^"“”„«»]*)(?:["“”„«»]|$)|\S+/g;
+
+/**
+ * What a search looks for: each of its words, or the words between double quotes as one phrase, in
+ * the form that searched text has. Every one has to be found, but not in the same place.
+ */
+export function searchPhrases(freeText: string): readonly string[] {
+  const found = [...normalizedText(freeText).matchAll(phrasePattern)];
+  const phrases = found.map(([whole, quoted]) => (quoted ?? whole).trim());
+  return [...new Set(phrases.filter((phrase) => phrase !== ''))];
+}
+
+// An item's own ZUID counts only when it is searched for whole, since every ZUID looks alike.
+function itemContains(
+  graph: ExplorerGraph,
+  nodeId: CollectionNodeId,
+  item: ContentItem,
+  search: string,
+): boolean {
+  if (item.id.toLowerCase() === search) return true;
+  const matches = (text: string) => text.includes(search);
+  return storedTexts(item).some(matches) || namesIn(graph, nodeId, item).some(matches);
 }
 
 export function filterNodeItemIds(
@@ -384,21 +518,21 @@ export function filterNodeItemIds(
   filters: readonly ViewFilter[],
   freeText = '',
 ): readonly ItemZuid[] {
-  const search = normalizedText(freeText);
-  if (filters.length === 0 && !search) return itemIds;
-  const searchMemo = emptyTreeMemo();
-  const containsSearch = (item: ContentItem) => itemContains(item, search);
+  const phrases = searchPhrases(freeText);
+  if (filters.length === 0 && phrases.length === 0) return itemIds;
+  const searchChecks = phrases.map((phrase) => {
+    const memo = emptyTreeMemo();
+    const contains: ItemTest = (item, owner) => itemContains(graph, owner, item, phrase);
+    return (itemId: ItemZuid) => matchesHereOrBelow(graph, nodeId, itemId, contains, memo);
+  });
   const filterChecks = filters.map((filter) => {
     const memo = emptyTreeMemo();
     const matches = itemTest(graph, filter);
     return (itemId: ItemZuid) =>
       matchesPath(graph, nodeId, itemId, filter.nodePath, filter, matches, memo);
   });
-  return itemIds.filter(
-    (itemId) =>
-      filterChecks.every((check) => check(itemId)) &&
-      (!search || matchesHereOrBelow(graph, nodeId, itemId, containsSearch, searchMemo)),
-  );
+  const checks = [...filterChecks, ...searchChecks];
+  return itemIds.filter((itemId) => checks.every((check) => check(itemId)));
 }
 
 /** The value an item sorts by: the scalar at `fieldPath`, or undefined to sort it last. */
@@ -410,7 +544,7 @@ export function sortableValue(
 ): Scalar | undefined {
   if (!item) return undefined;
   const resolved = resolveFieldPath(item, fieldPath);
-  if (resolved.kind !== 'scalar' || resolved.value === '') return undefined;
+  if (resolved.kind !== 'scalar' || isEmpty(resolved)) return undefined;
   return resolved.value;
 }
 

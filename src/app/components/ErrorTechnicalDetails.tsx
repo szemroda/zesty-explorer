@@ -1,7 +1,7 @@
-import { ChevronDown, Copy } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import type { ExplorerError, ExplorerRequestOperation } from '../../domain';
-import { copyText } from '../copy-text';
-import { Button } from './ui/button';
+import { cn } from '../lib/utils';
+import { CopyButton } from './CopyButton';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
 
 const operationLabels: Readonly<Record<ExplorerRequestOperation, string>> = {
@@ -44,14 +44,19 @@ function technicalDetailsLines(error: ExplorerError): readonly string[] {
 }
 
 interface ErrorTechnicalDetailsProps {
-  readonly error: ExplorerError;
+  /** One failure, or several that share a notice. */
+  readonly error: ExplorerError | readonly ExplorerError[];
+  readonly className?: string;
 }
 
-export function ErrorTechnicalDetails({ error }: ErrorTechnicalDetailsProps) {
-  const details = technicalDetailsLines(error).join('\n');
+export function ErrorTechnicalDetails({ error, className }: ErrorTechnicalDetailsProps) {
+  const details = [error]
+    .flat()
+    .map((failure) => technicalDetailsLines(failure).join('\n'))
+    .join('\n\n');
 
   return (
-    <Collapsible className="mt-3 rounded-lg border border-border bg-background/35">
+    <Collapsible className={cn('mt-3 rounded-lg border border-border bg-background/35', className)}>
       <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 [&[data-panel-open]>svg]:rotate-180">
         Technical details
         <ChevronDown aria-hidden="true" className="size-3.5 transition-transform" />
@@ -63,16 +68,14 @@ export function ErrorTechnicalDetails({ error }: ErrorTechnicalDetailsProps) {
         >
           {details}
         </pre>
-        <Button
+        <CopyButton
           className="justify-self-start"
           variant="outline"
           size="sm"
-          type="button"
-          onClick={() => void copyText(details, 'Technical details copied')}
-        >
-          <Copy aria-hidden="true" size={14} />
-          Copy technical details
-        </Button>
+          text={details}
+          name="Technical details"
+          label="Copy technical details"
+        />
       </CollapsibleContent>
     </Collapsible>
   );

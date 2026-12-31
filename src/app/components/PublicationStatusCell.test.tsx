@@ -11,7 +11,12 @@ import {
   refreshActiveSavedVersions,
   type PublicationStatusSource,
 } from '../hooks/publication-status-query';
-import { PublicationStatusCell, PublicationStatusProvider } from './PublicationStatusCell';
+import {
+  PublicationStatusCell,
+  PublicationStatusNotice,
+  PublicationStatusProvider,
+} from './PublicationStatusCell';
+import { createRootNode } from '../view-state';
 
 type StatusApi = PublicationStatusSource['api'];
 
@@ -44,7 +49,7 @@ function statusApi(overrides: Partial<StatusApi>): StatusApi {
   };
 }
 
-// Renders a status cell per row, each in an element with the row's ZUID as test id.
+// Renders the table's notice and a status cell per row, each in an element with the row's ZUID as test id.
 // `rerender` keeps the query client, as switching the view or opening rows does.
 function renderRows(
   api: StatusApi,
@@ -60,6 +65,10 @@ function renderRows(
         credentialRevision="revision"
         contentState={state}
       >
+        <PublicationStatusNotice
+          nodes={[createRootNode(itemReference(item.id), 'Stories')]}
+          finalFocus={{ current: null }}
+        />
         {shown.map((shownRow, index) => (
           <div key={index} data-testid={shownRow.id}>
             <PublicationStatusCell item={shownRow} reference={itemReference(shownRow.id)} />
@@ -163,17 +172,21 @@ describe('publication status cell', () => {
     expect(loadModelPublishings.mock.calls.map(([model]) => model.modelZuid)).toEqual(['6-model']);
   });
 
-  it('does not mistake a publishing failure for an unpublished item and can retry', async () => {
+  it('says once that a publishing request failed, and Retry fills every row', async () => {
     const loadModelPublishings = vi
       .fn<StatusApi['loadModelPublishings']>()
       .mockReturnValueOnce(Effect.fail({ kind: 'network', message: 'Network unavailable.' }))
       .mockReturnValue(Effect.succeed([]));
-    renderRows(statusApi({ loadModelPublishings }), 'latest');
+    renderRows(statusApi({ loadModelPublishings }), 'latest', [row('7-row-1'), row('7-row-2')]);
 
-    expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Publication status couldn’t load for Stories.'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('Unavailable')).toHaveLength(2);
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('img', { name: 'Latest saved version v8' })).toBeInTheDocument();
+    expect(await screen.findAllByRole('img', { name: 'Latest saved version v8' })).toHaveLength(2);
+    expect(screen.queryByText(/couldn’t load/)).not.toBeInTheDocument();
   });
 
   it('shows a publish made in Zesty after Refresh', async () => {
@@ -193,6 +206,26 @@ describe('publication status cell', () => {
         name: 'Version v8 is the latest saved and currently published version',
       }),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the statuses loaded before when a refresh fails', async () => {
+    let online = true;
+    const { client } = renderRows(
+      statusApi({
+        loadModelPublishings: () =>
+          online
+            ? Effect.succeed([live(5)])
+            : Effect.fail({ kind: 'network', message: 'Network unavailable.' }),
+      }),
+      'latest',
+    );
+    const badge = { name: 'Currently published version v5' };
+    await screen.findByRole('img', badge);
+
+    online = false;
+    await act(async () => expect(await refreshActiveModelPublications(client)).toBe(false));
+    expect(screen.getByRole('img', badge)).toBeInTheDocument();
+    expect(screen.queryByText(/couldn’t load/)).not.toBeInTheDocument();
   });
 
   it('reloads the visible saved versions when Refresh is used', async () => {

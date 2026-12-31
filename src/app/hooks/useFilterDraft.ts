@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ViewFilter } from '../../domain';
+import { searchPhrases } from '../../explorer-core';
 import {
   conditionsFor,
   draftFromFilter,
   emptyDraft,
   filterFromDraft,
+  isSearchField,
+  parseScalar,
   type ConditionId,
   type DraftInput,
   type FilterDraft,
@@ -25,25 +28,31 @@ export interface DraftValueProps {
 
 /**
  * The condition and value the filter editor edits on `field`, checked on submit. `submit` passes
- * the filter to `onSubmit`, keeping the id of `filter` when it edits one. An editor that opens on a
- * known field starts in its value control.
+ * the filter to `onSubmit`, keeping the id of `filter` when it edits one, or undefined for an
+ * emptied search. An editor that opens on a known field starts in its value control, its text
+ * selected; a condition without a value starts on the submit button, so Enter applies it.
  */
 export function useFilterDraft(
   field: FilterField | undefined,
   filter: ViewFilter | undefined,
-  onSubmit: (filter: ViewFilter) => void,
+  onSubmit: (filter: ViewFilter | undefined) => void,
 ) {
   const [draft, setDraft] = useState(() => (filter ? draftFromFilter(filter) : emptyDraft(field)));
   const valueControl = useRef<HTMLElement | null>(null);
   const upperControl = useRef<HTMLElement | null>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
   const problem = useFieldProblem<DraftInput>({ value: valueControl, upper: upperControl });
   const focusValue = useRef(field !== undefined);
-  const conditions = field ? conditionsFor(field.field) : [];
+  const conditions = field
+    ? conditionsFor(field.field, filter && draftFromFilter(filter).condition)
+    : [];
 
   useEffect(() => {
     if (!focusValue.current) return;
     focusValue.current = false;
-    valueControl.current?.focus();
+    const control = valueControl.current ?? submitButton.current;
+    control?.focus();
+    if (control instanceof HTMLInputElement) control.select();
   }, [field, draft.condition]);
 
   function update(patch: Partial<FilterDraft>) {
@@ -53,6 +62,10 @@ export function useFilterDraft(
 
   function submit() {
     if (!field) return;
+    if (isSearchField(field.field) && searchPhrases(draft.value).length === 0) {
+      onSubmit(undefined);
+      return;
+    }
     const result = filterFromDraft(draft, field, filter?.id ?? crypto.randomUUID());
     if (!result.ok) {
       problem.report(result.input, result.problem);
@@ -84,26 +97,29 @@ export function useFilterDraft(
     condition: conditions.find((candidate) => candidate.id === draft.condition),
     message: problem.field ? problem.messageFor(problem.field) : undefined,
     valueProps,
+    submitButton,
     submit,
-    /** Sets the condition and moves focus to its value control. */
+    /** Sets the condition and moves focus to its value control, or else to the submit button. */
     chooseCondition: (next: ConditionId) => {
       focusValue.current = true;
       update({ condition: next });
     },
     /**
-     * Starts the draft over for `next`, which the caller makes the new `field`. The typed value
-     * stays, and so does the condition when `next` offers it.
+     * Starts the draft over for `next`, which the caller makes the new `field`, or with the value
+     * of the filter that `next` edits. The typed value and the condition stay when `next` can
+     * take them.
      */
-    changeField: (next: FilterField) => {
+    changeField: (next: FilterField, edited?: ViewFilter) => {
       focusValue.current = true;
-      const keepsCondition =
-        field !== undefined &&
-        conditionsFor(next.field).some((candidate) => candidate.id === draft.condition);
-      setDraft((current) => ({
-        ...emptyDraft(next),
-        ...(keepsCondition ? { condition: current.condition } : {}),
-        value: current.value,
-      }));
+      const offered = conditionsFor(next.field);
+      const kept = field && offered.find((candidate) => candidate.id === draft.condition);
+      const condition = kept ?? offered[0];
+      const keepsValue = condition !== undefined && parseScalar(draft.value, condition.input).ok;
+      setDraft({
+        ...(edited ? draftFromFilter(edited) : emptyDraft(next)),
+        ...(kept ? { condition: kept.id } : {}),
+        ...(keepsValue && !edited ? { value: draft.value } : {}),
+      });
       problem.clear();
     },
   };

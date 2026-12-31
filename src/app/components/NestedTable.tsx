@@ -4,7 +4,7 @@ import {
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type {
   CollectionNode,
   CollectionNodeId,
@@ -28,10 +28,18 @@ import {
 import { snapshotQueryKey } from '../../zesty-api';
 import {
   contentActionColumnWidth,
+  pinnedColumnIds,
   createContentTableColumns,
   useContentTable,
 } from '../content-table-model';
-import { loadedItemsById, loadedSnapshot, namedSortValue, type LoadedView } from '../load-view';
+import { uncertainCountNote, type FilterReads } from '../collections-read';
+import {
+  fieldsAwaitingNames,
+  loadedItemsById,
+  loadedSnapshot,
+  namedSortValue,
+  type LoadedView,
+} from '../load-view';
 import { describeExplorerError } from '../error-message';
 import {
   columnIdForSort,
@@ -40,20 +48,20 @@ import {
   cellText,
   sortForColumn,
   visibleColumnIds,
+  statusColumnId,
 } from '../content-item-presentation';
+import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
-import {
-  ContentColumnsMenu,
-  ContentTableGrid,
-  ContentTablePagination,
-  HiddenSortNote,
-} from './ContentTable';
-import { shownCount } from '../lib/utils';
+import type { NamesOffer } from './ColumnMenu';
+import { ContentColumnsMenu } from './ContentColumnsMenu';
+import { ContentTableGrid, HiddenSortNote } from './ContentTable';
+import { cn, shownCount } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
-import { tableFilterControls } from './FilterControls';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterControls';
 import { PublicationStatusCell } from './PublicationStatusCell';
 import { NestedTableExport } from './TableExport';
 import { TableSkeleton } from './TableSkeleton';
+import { UncertainResults } from './UncertainResults';
 import { Button } from './ui/button';
 
 export interface SharedNodeTableState {
@@ -75,12 +83,16 @@ interface NestedTableProps {
   readonly nodeStates: ReadonlyMap<CollectionNodeId, SharedNodeTableState>;
   readonly updateNodeState: (nodeId: CollectionNodeId, state: SharedNodeTableState) => void;
   readonly onPresentationChange: (nodeId: CollectionNodeId, presentation: NodePresentation) => void;
+  /** Offers the names behind the ZUIDs of a relationship field of a node's collection. */
+  readonly namesOffer: (nodeId: CollectionNodeId, fieldName: string) => NamesOffer | undefined;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
-  readonly onRetry: () => void;
+  readonly onRetry: () => Promise<void>;
   /** The view's root, which the filter editor names as unaffected by table filters. */
   readonly root: CollectionNode;
   /** Root items that match the view's search and filters, in table order. */
   readonly rootItems: readonly ContentItem[];
+  /** The collections the view's search and filters read to choose `rootItems`. */
+  readonly rootFilterReads: FilterReads;
 }
 
 type ContentItemColumns = ReturnType<typeof contentItemColumns>;
@@ -226,12 +238,29 @@ function stateFor(
         node.presentation.statusColumnHidden,
       ),
       columnWidths: node.presentation.columnWidths,
-      pinnedColumns: node.presentation.pinnedColumns ?? [],
+      pinnedColumns: pinnedColumnIds(node.presentation.pinnedColumns, columns),
     }
   );
 }
 
 export function NestedTable(props: NestedTableProps) {
+  // Holds focus from Retry on, while the message with the button gives way to the loaded table.
+  const frame = useRef<HTMLDivElement>(null);
+  const { onRetry } = props;
+  return (
+    <div ref={frame} tabIndex={-1} className="min-w-0 rounded-lg">
+      <NestedTableContent
+        {...props}
+        onRetry={() => {
+          frame.current?.focus({ preventScroll: true });
+          return onRetry();
+        }}
+      />
+    </div>
+  );
+}
+
+function NestedTableContent(props: NestedTableProps) {
   const {
     node,
     parentNode,
@@ -242,14 +271,19 @@ export function NestedTable(props: NestedTableProps) {
     nodeStates,
     updateNodeState,
     onPresentationChange,
+    namesOffer,
     onOpenDetails,
     onRetry,
     root,
     rootItems,
+    rootFilterReads,
   } = props;
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 25 });
   const [deriveSortedIds] = useState(createSortedIdsMemo);
   const [deriveItems] = useState(createItemsMemo);
+  const filterButton = useRef<HTMLButtonElement>(null);
+  // Every table of this node shares its filters, so only the one they changed in announces them.
+  const [announcesResults, setAnnouncesResults] = useState(false);
   const state = loadedView.snapshots.snapshots.get(snapshotQueryKey(node.reference, contentScope));
   const schema = loadedView.schemas.get(node.id);
   const parentSchema = loadedView.schemas.get(parentNode.id);
@@ -292,14 +326,16 @@ export function NestedTable(props: NestedTableProps) {
   const hasManagerLink = node.reference.area !== 'other';
   const canExpand = node.children.length > 0;
   const actionColumnWidth = contentActionColumnWidth(canExpand, hasManagerLink);
+  const awaitingNames = fieldsAwaitingNames(node.children, loadedView, contentScope);
   const tableColumns = createContentTableColumns({
     definitions: columns,
     actionColumnWidth,
     renderValue: (value, column) => (
       <CellValue
         value={value}
-        richText={column.richText}
+        richText={column.richText && !column.lead}
         text={cellText(column, value, () => loadedItemsById(loadedView))}
+        awaitsNames={awaitingNames.has(column.id)}
       />
     ),
     renderStatus: (item) => (
@@ -349,9 +385,19 @@ export function NestedTable(props: NestedTableProps) {
   });
 
   if (!state) {
+    const namedByParent =
+      node.relationship?.kind === 'native' && node.relationship.fieldSide === 'parent';
     return (
       <div className="overflow-hidden rounded-lg border border-divider-emphasis bg-surface-nested">
-        <TableSkeleton label={`Loading ${node.name}`} rows={3} />
+        <div
+          className="flex min-h-12 items-center gap-1 border-b border-border bg-surface-control px-3.5 text-xs"
+          aria-hidden="true"
+        >
+          <strong>{node.name}</strong>
+          <span className="text-muted-foreground">· loading…</span>
+        </div>
+        {/* A field of the parent item usually names a single related item. */}
+        <TableSkeleton label={`Loading ${node.name}`} rows={namedByParent ? 1 : 3} />
       </div>
     );
   }
@@ -360,29 +406,37 @@ export function NestedTable(props: NestedTableProps) {
     const message = failure ? describeExplorerError(failure, window.location.origin) : undefined;
     return (
       <div
-        className="m-0 flex items-start justify-between gap-4 p-4.5 text-xs text-danger"
+        className="m-0 flex items-start justify-between gap-4 p-4.5 text-xs text-destructive"
         role="alert"
       >
         <div className="min-w-0">
           <span>
-            {node.name}: {message?.message ?? 'The collection schema could not load.'}{' '}
+            {node.name}: {message?.message ?? 'The collection schema couldn’t load.'}{' '}
             {message?.recovery}
           </span>
           {failure ? <ErrorTechnicalDetails error={failure} /> : null}
         </div>
-        <Button variant="outline" onClick={onRetry}>
+        <Button variant="outline" onClick={() => void onRetry()}>
           Retry
         </Button>
       </div>
     );
   }
 
-  const filterControls = tableFilterControls({
+  const noun = contentScope.state === 'published' ? 'published related' : 'related';
+  // Nothing to browse and nothing hidden, so the table is a single line.
+  const nothingRelated =
+    relatedCount === 0 &&
+    state.status === 'complete' &&
+    !relationshipIsStale &&
+    sharedState.filters.length === 0 &&
+    sharedState.freeText.trim() === '';
+
+  const filterContext = tableFilterContext({
     node,
+    root,
     label: `${node.name} table filter`,
-    addLabel: `Add ${node.name} filter`,
     subject: node.name,
-    heading: 'Table filters',
     hint: `Filters ${node.name} rows in every ${node.name} table; all ${root.name} items stay. To keep only ${root.name} items with a matching ${node.name} item, use Filter on the ${root.name} table.`,
     loadedView,
     contentScope,
@@ -391,10 +445,22 @@ export function NestedTable(props: NestedTableProps) {
     freeText: sharedState.freeText,
     filters: sharedState.filters,
     onChange: (freeText, filters) => {
+      setAnnouncesResults(true);
       updateSharedState({ ...sharedState, freeText, filters });
       setPagination((current) => ({ ...current, pageIndex: 0 }));
     },
   });
+
+  const { missingData } = filterContext;
+  const resultCount = [
+    shownCount(items.length, relatedCount, 'related item', 'related items'),
+    ...(missingData ? [uncertainCountNote(missingData)] : []),
+  ].join(' · ');
+
+  function clearFilters() {
+    filterButton.current?.focus();
+    filterContext.onChange([]);
+  }
 
   function updateSharedState(next: SharedNodeTableState) {
     updateNodeState(node.id, next);
@@ -408,7 +474,7 @@ export function NestedTable(props: NestedTableProps) {
           columns.map((column) => [column.id, !next.hiddenColumns.has(column.id)]),
         ),
       ),
-      statusColumnHidden: next.hiddenColumns.has('$status'),
+      statusColumnHidden: next.hiddenColumns.has(statusColumnId),
       columnWidths: next.columnWidths,
       pinnedColumns: next.pinnedColumns,
     });
@@ -419,16 +485,35 @@ export function NestedTable(props: NestedTableProps) {
       className="relative min-w-0 overflow-visible rounded-lg border border-divider-emphasis bg-surface-nested"
       aria-label={`${node.name} related items`}
     >
-      <div className="flex min-h-12 items-center justify-between gap-4 rounded-t-lg border-b border-border bg-surface-control px-2.5 py-2 pl-3.5 max-lg:items-start max-lg:flex-col">
-        <div className="min-w-28">
-          <strong className="text-xs">{node.name}</strong>
-          <span className="mt-0.5 block text-xs text-muted-foreground">
-            <span>{shownCount(items.length, relatedCount, 'related item', 'related items')}</span>
-            <HiddenSortNote table={table} columns={columns} />
+      <div
+        className={cn(
+          'flex items-center justify-between gap-4 bg-surface-control px-2.5 pl-3.5 max-lg:items-start max-lg:flex-col',
+          nothingRelated
+            ? 'min-h-10 rounded-lg py-1'
+            : 'min-h-12 rounded-t-lg border-b border-border py-2',
+        )}
+      >
+        <div className="min-w-28 text-xs">
+          <strong>{node.name}</strong>
+          {nothingRelated ? (
+            <span className="text-muted-foreground"> · no {noun} items</span>
+          ) : (
+            <span className="mt-0.5 block text-muted-foreground">
+              <span>{resultCount}</span>
+              <HiddenSortNote table={table} columns={columns} />
+            </span>
+          )}
+          <span className="sr-only" role="status">
+            {announcesResults ? `${node.name}, ${resultCount}` : ''}
           </span>
         </div>
         <div className="flex items-center gap-2 max-lg:w-full">
-          {filterControls.toolbarButton}
+          <SearchButton {...filterContext} searchLabel={`Search ${node.name}`} />
+          <AddFilterButton
+            {...filterContext}
+            addLabel={`Add ${node.name} filter`}
+            buttonRef={filterButton}
+          />
           <ContentColumnsMenu
             table={table}
             columns={columns}
@@ -442,19 +527,20 @@ export function NestedTable(props: NestedTableProps) {
             parentItem={parentSnapshot?.itemsById.get(parentItemId)}
             items={items}
             rootItems={rootItems}
+            rootFilterReads={rootFilterReads}
             columns={columns}
             columnVisibility={columnVisibility}
             pinnedColumns={sharedState.pinnedColumns}
           />
         </div>
       </div>
-      {filterControls.chipRow}
+      <FilterChipRow {...filterContext} heading="Table filters" filterButton={filterButton} />
       {state.status === 'partial' ? (
         <p
           className="m-0 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
           role="status"
         >
-          Incomplete related results
+          {node.name} loaded only in part because of the item limit, so items may be missing.
         </p>
       ) : null}
       {relationshipIsStale ? (
@@ -466,36 +552,58 @@ export function NestedTable(props: NestedTableProps) {
           relationship to repair it.
         </p>
       ) : null}
-      <ContentTableGrid
-        table={table}
-        label={node.name}
-        reference={node.reference}
-        canExpand={canExpand}
-        onOpenDetails={onOpenDetails}
-        emptyContent={
-          <p className="m-0 p-4.5 text-xs text-muted-foreground">
-            {relatedCount > 0
-              ? 'No related items match these filters.'
-              : contentScope.state === 'published'
-                ? `This item has no published related ${node.name}.`
-                : `This item has no related ${node.name}.`}
-          </p>
-        }
-        renderExpandedRow={(item) => (
-          <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">
-            {node.children.map((child) => (
-              <NestedTable
-                key={child.id}
-                {...props}
-                node={child}
-                parentNode={node}
-                parentItemId={item.id}
+      {nothingRelated ? null : (
+        <ContentTableGrid
+          table={table}
+          columns={columns}
+          label={node.name}
+          reference={node.reference}
+          canExpand={canExpand}
+          freeText={sharedState.freeText}
+          filterContext={filterContext}
+          namesOffer={(columnId) => namesOffer(node.id, columnId)}
+          onOpenDetails={onOpenDetails}
+          itemCount={items.length}
+          emptyContent={
+            missingData && relatedCount > 0 ? (
+              <UncertainResults
+                missing={missingData}
+                clearLabel="Clear filters"
+                onClear={clearFilters}
+                onRetry={onRetry}
+                finalFocus={filterButton}
+                className="items-start p-4.5 text-xs"
               />
-            ))}
-          </div>
-        )}
-      />
-      <ContentTablePagination table={table} itemCount={items.length} />
+            ) : (
+              <div className="flex flex-col items-start gap-2 p-4.5 text-xs text-muted-foreground">
+                <p className="m-0">
+                  {relatedCount > 0
+                    ? 'No related items match these filters.'
+                    : `This item has no ${noun} ${node.name}.`}
+                </p>
+                {relatedCount > 0 ? (
+                  <Button variant="outline" size="sm" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : null}
+              </div>
+            )
+          }
+          renderExpandedRow={(item) => (
+            <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">
+              {node.children.map((child) => (
+                <NestedTable
+                  key={child.id}
+                  {...props}
+                  node={child}
+                  parentNode={node}
+                  parentItemId={item.id}
+                />
+              ))}
+            </div>
+          )}
+        />
+      )}
     </section>
   );
 }

@@ -9,13 +9,14 @@ import {
 } from '../domain';
 import { nodePath } from '../explorer-core';
 import { collectionNode, latestScope } from '../test/fixtures';
-import { snapshotQueryKey } from '../zesty-api';
+import { snapshotQueryKey, type SnapshotLoadState } from '../zesty-api';
 import { contentItemColumns } from './content-item-presentation';
 import { buildLoadedViewGraph, type LoadedView } from './load-view';
 import {
   exportableColumns,
   exportTable,
   rowsUnderEveryParent,
+  unnamedColumns,
   type ExportView,
 } from './table-export';
 
@@ -101,6 +102,15 @@ const columnsOf = (schema: CollectionSchema, items: readonly ContentItem[], ids:
   exportableColumns(contentItemColumns(schema, items)).filter((column) => ids.includes(column.id));
 
 describe('table export', () => {
+  it('keeps plain text that only looks like markup', () => {
+    const rows = [item('7-a3', { title: '<unknown>', body: '<p>&nbsp;</p>' })];
+    const table = exportTable(view, {
+      rows: rows.map((row) => ({ item: row })),
+      columns: columnsOf(articleSchema, rows, ['title', 'body']),
+    });
+    expect(table.rows).toEqual([['<unknown>', null]]);
+  });
+
   it('writes cells as the table shows them, without publication status, and sums up related items after them', () => {
     const table = exportTable(view, {
       rows: articles.map((article) => ({ item: article })),
@@ -119,11 +129,36 @@ describe('table export', () => {
     });
 
     expect(table).toEqual({
-      headers: ['ZUID', 'Title', 'Body', 'Featured', 'Words', 'Comments', 'Comments count'],
+      headers: ['Title', 'ZUID', 'Body', 'Featured', 'Words', 'Comments', 'Comments count'],
       rows: [
-        ['7-a1', 'First', 'Hello world.\nOne\nTwo', 'Yes', 120, 'Ann', 1],
-        ['7-a2', 'Second', null, 'No', 80, 'Cid', 1],
+        ['First', '7-a1', 'Hello world.\nOne\nTwo', 'Yes', 120, 'Ann', 1],
+        ['Second', '7-a2', null, 'No', 80, 'Cid', 1],
       ],
+    });
+  });
+
+  it('names the relationship columns a file would hold as ZUIDs', () => {
+    const author = field('author', 'relationship', { relatedModelZuid: '6-comments' });
+    const schema = { ...articleSchema, fields: [author] };
+    const unnamed = (state?: SnapshotLoadState) => {
+      const snapshots = new Map(loadedView.snapshots.snapshots);
+      const key = snapshotQueryKey(commentNode.reference, latestScope);
+      if (state) snapshots.set(key, state);
+      else snapshots.delete(key);
+      const partly = {
+        ...loadedView,
+        schemas: new Map([[root.id, schema]]),
+        snapshots: { snapshots, totalItems: 2 },
+      };
+      const columns = columnsOf(schema, articles, ['author', '$id']);
+      return unnamedColumns({ ...view, loadedView: partly }, root, root, columns);
+    };
+
+    expect(unnamed()).toEqual({ loading: ['Author'], failed: [], partial: [] });
+    expect(unnamed({ status: 'failed', error: { kind: 'network', message: 'Offline' } })).toEqual({
+      loading: [],
+      failed: ['Author'],
+      partial: [],
     });
   });
 

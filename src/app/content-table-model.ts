@@ -5,6 +5,7 @@ import {
   columnVisibilityFeature,
   createColumnHelper,
   createPaginatedRowModel,
+  metaHelper,
   rowPaginationFeature,
   rowSortingFeature,
   tableFeatures,
@@ -19,7 +20,11 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ContentItem } from '../domain';
 import type { ContentItemColumn, ContentValueColumn } from './content-item-presentation';
-import { columnWidthLimits, defaultContentColumnWidth } from './content-item-presentation';
+import {
+  columnWidthLimits,
+  defaultContentColumnWidth,
+  initialColumnVisibility,
+} from './content-item-presentation';
 
 const contentTableFeatures = tableFeatures({
   columnPinningFeature,
@@ -29,9 +34,18 @@ const contentTableFeatures = tableFeatures({
   rowSortingFeature,
   rowPaginationFeature,
   paginatedRowModel: createPaginatedRowModel(),
+  columnMeta: metaHelper<{ readonly lead?: true; readonly numeric?: true }>(),
 });
 
 const contentColumnHelper = createColumnHelper<typeof contentTableFeatures, ContentItem>();
+
+/** Height of a table's pagination row, in pixels. */
+export const paginationHeight = 40;
+
+/** Whether a table is long enough to page: more items than its smallest page holds. */
+export function hasPagination(itemCount: number): boolean {
+  return itemCount > 25;
+}
 
 /** The row actions column, always pinned first. */
 export const actionsColumnId = 'actions';
@@ -54,6 +68,7 @@ export function createContentTableColumns({
       id: actionsColumnId,
       header: 'Item actions',
       size: actionColumnWidth,
+      minSize: 0,
       enableHiding: false,
       enableResizing: false,
       enablePinning: false,
@@ -72,15 +87,47 @@ export function createContentTableColumns({
             header: column.label,
             size: column.defaultWidth,
             enableSorting: column.sortable,
+            meta: {
+              ...(column.lead && { lead: true }),
+              ...(column.numeric && { numeric: true }),
+            },
             cell: ({ getValue }) => renderValue(getValue(), column),
           }),
     ),
   ]);
 }
 
+/** A view's pinned columns; until it saves its own, the item's name, which says whose row it is. */
+export function pinnedColumnIds(
+  saved: readonly string[] | undefined,
+  columns: readonly ContentItemColumn[],
+): readonly string[] {
+  return saved ?? columns.flatMap((column) => (column.lead ? [column.id] : []));
+}
+
+/** Room for one to three 28px buttons, 4px apart, inside 8px of padding. */
 export function contentActionColumnWidth(canExpand: boolean, hasManagerLink: boolean): number {
-  if (canExpand) return hasManagerLink ? 140 : 102;
-  return hasManagerLink ? 94 : 56;
+  return 44 + 32 * (Number(canExpand) + Number(hasManagerLink));
+}
+
+/** Width that pinned columns always leave for the ones scrolling past them. */
+const scrollingRoom = 240;
+
+/**
+ * How many of a table's leading columns, `widths` wide, stay in place while it scrolls sideways:
+ * the row actions, then as many pinned columns as leave room in `scrollerWidth` for the rest.
+ */
+export function stickyColumnCount(
+  widths: readonly number[],
+  scrollerWidth: number | undefined,
+): number {
+  if (scrollerWidth === undefined) return widths.length;
+  let end = 0;
+  const overflowing = widths.findIndex((width, index) => {
+    end += width;
+    return index > 0 && end + scrollingRoom > scrollerWidth;
+  });
+  return overflowing === -1 ? widths.length : overflowing;
 }
 
 interface UseContentTableOptions {
@@ -119,6 +166,7 @@ export function useContentTable({
     end: [],
   };
   const [draggedSizing, setDraggedSizing] = useState<ColumnSizingState>();
+  const lastPageIndex = Math.ceil(data.length / pagination.pageSize) - 1;
   const table = useTable({
     features: contentTableFeatures,
     data,
@@ -127,7 +175,11 @@ export function useContentTable({
       sorting,
       columnSizing: draggedSizing ?? columnSizing,
       columnVisibility,
-      pagination,
+      // The last page may be gone after a refresh, or a filter set in another table.
+      pagination: {
+        ...pagination,
+        pageIndex: Math.max(0, Math.min(pagination.pageIndex, lastPageIndex)),
+      },
       columnPinning,
     },
     onSortingChange,
@@ -148,6 +200,8 @@ export function useContentTable({
       const next = typeof updater === 'function' ? updater(columnPinning) : updater;
       onPinnedColumnsChange(next.start.filter((id) => id !== actionsColumnId));
     },
+    // Filters and sorting open page 1 themselves; data that only reloads keeps the page.
+    autoResetPageIndex: false,
     manualSorting: true,
     enableSortingRemoval: false,
     defaultColumn: {
@@ -171,3 +225,14 @@ export function useContentTable({
 }
 
 export type ContentTableInstance = ReturnType<typeof useContentTable>;
+
+/** Marks a table's Columns button, which takes focus once the table has no column to focus. */
+export const columnsMenuAttribute = 'data-columns-menu';
+
+/** Shows the content fields, Status, and ZUID, as a view's tables start out. */
+export function showDefaultColumns(
+  table: ContentTableInstance,
+  columns: readonly ContentItemColumn[],
+) {
+  table.setColumnVisibility(initialColumnVisibility(columns, ['*']));
+}

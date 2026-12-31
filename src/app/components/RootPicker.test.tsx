@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   CollectionCatalogEntry,
@@ -82,6 +83,7 @@ function renderPicker(overrides: Partial<Parameters<typeof RootPicker>[0]> = {})
     warning: undefined,
     onRetry: vi.fn(),
     selected: undefined,
+    requestedItem: undefined,
     onSelect,
     openRoot: undefined,
     inView: new Set<ModelZuid>(),
@@ -91,6 +93,7 @@ function renderPicker(overrides: Partial<Parameters<typeof RootPicker>[0]> = {})
     onOpen,
     onPasteUrl: vi.fn(() => undefined),
     onSwitchInstance: vi.fn(),
+    searchInput: createRef<HTMLInputElement>(),
     loadSchema,
     ...overrides,
   };
@@ -144,6 +147,13 @@ describe('RootPicker', () => {
     expect(onSelect.mock.calls).toEqual([['6-stories']]);
   });
 
+  it('returns focus to the search field when an option is pressed', () => {
+    const { search } = renderPicker({ selected: '6-authors' });
+    screen.getByRole('checkbox').focus();
+    fireEvent.mouseDown(screen.getByRole('option', { name: /Stories/ }));
+    expect(search).toHaveFocus();
+  });
+
   it("previews the highlighted collection's fields in Zesty Manager's terms", async () => {
     renderPicker({ selected: '6-stories' });
     const preview = await screen.findByRole('region', { name: 'Stories fields' });
@@ -173,6 +183,20 @@ describe('RootPicker', () => {
     expect(
       screen.getByText('This collection is open with its tree, which stays as it is.'),
     ).toBeVisible();
+  });
+
+  it('calls a pasted collection missing only once the catalog has loaded', () => {
+    const pasted = entry('6-pasted', '6-pasted', 'uncatalogued', 'content');
+    renderPicker({ collections: [pasted], selected: '6-pasted', loading: true });
+    expect(screen.getByRole('option')).toHaveTextContent('Looking up this collection…');
+    cleanup();
+    renderPicker({
+      collections: [pasted],
+      selected: '6-pasted',
+      requestedItem: { modelZuid: '6-pasted', itemZuid: '7-item123' },
+    });
+    expect(screen.getByRole('option')).toHaveTextContent('Not in the collection catalog');
+    expect(screen.getByText('Also opens item 7-item123')).toBeVisible();
   });
 
   it('offers Retry when the catalog fails', () => {

@@ -2,7 +2,7 @@
 // fflate tells file bytes from folders with `instanceof Uint8Array`, which fails across jsdom realms.
 import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { csvText, exportBaseName, jsonText, xlsxBytes } from './export-file';
+import { csvText, exportBaseName, exportFile, jsonText, xlsxBytes } from './export-file';
 import type { ExportTable } from './table-export';
 
 const table: ExportTable = {
@@ -53,6 +53,14 @@ describe('export files', () => {
     const sheet = strFromU8(unzipSync(xlsxBytes(long, 'Posts'))['xl/worksheets/sheet1.xml']!);
 
     expect(sheet).toContain(`<t xml:space="preserve">${'x'.repeat(32_766)}…</t>`);
+    expect(exportFile(long, 'xlsx', 'Posts', 'posts').cutCells).toBe(1);
+    expect(exportFile(long, 'csv', 'Posts', 'posts').cutCells).toBe(0);
+  });
+
+  it('never cuts an emoji in half', () => {
+    const long: ExportTable = { headers: ['Body'], rows: [[`${'x'.repeat(32_765)}😀😀`]] };
+    const sheet = strFromU8(unzipSync(xlsxBytes(long, 'Posts'))['xl/worksheets/sheet1.xml']!);
+    expect(sheet).toContain(`<t xml:space="preserve">${'x'.repeat(32_765)}…</t>`);
   });
 
   it('names a file after its subject, content state, language and day', () => {

@@ -25,7 +25,9 @@ test('explains why 300 lines become 260 items without writing to Zesty', async (
   const requests = await checkStoresCsv(page);
 
   await expect(summary(page)).toContainText('260 items expected');
-  await expect(summary(page)).toContainText('from 300 lines after the header');
+  await expect(summary(page)).toContainText(
+    '300 lines after the header − 28 won’t import − 12 not rows',
+  );
   await expect(summary(page).getByRole('heading', { name: /Won’t import/ })).toContainText('−28');
   await expect(
     summary(page).getByRole('heading', { name: /Lines that aren’t rows/ }),
@@ -51,10 +53,11 @@ test('explains why 300 lines become 260 items without writing to Zesty', async (
   const reason = summary(page).getByRole('button', { name: /Same URL as an earlier row/ });
   await expect(reason).toHaveAttribute('aria-pressed', 'true');
 
-  // The lines are one Tab stop moved with arrow keys; Escape closes details, then the reason.
+  // The open details follow the arrow keys; Escape closes them, then the reason.
   await expect(lines(page).getByRole('button', { name: /^Line 158,/ })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(lines(page).getByRole('button', { name: /^Line 170,/ })).toBeFocused();
+  await expect(details.getByRole('heading', { level: 3 })).toHaveText(/^Line 170 ·/);
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
   await page.keyboard.press('Escape');
@@ -116,7 +119,7 @@ test('shows a long file in pages and opens the page of a line it jumps to', asyn
 test('says so when no line needs attention', async ({ page }) => {
   await checkStoresCsv(page, 'name,slug\r\nNew Store,new-store\r\nOther Store,other-store\r\n');
   await expect(summary(page)).toContainText('2 items expected');
-  await expect(summary(page)).toContainText('A prediction, not a guarantee.');
+  await expect(summary(page)).toContainText('A prediction, not a guarantee');
 
   await page.getByRole('button', { name: 'Needs attention' }).click();
   await expect(lines(page)).toContainText('Nothing needs attention');
@@ -127,7 +130,7 @@ test('says so when no line needs attention', async ({ page }) => {
 test('checks the file with the columns mapped like in Zesty', async ({ page }) => {
   await checkStoresCsv(page, storesCsv().replace('name,slug,', 'Store,Link,'));
   await expect(summary(page)).toContainText('0 items expected');
-  await expect(summary(page)).toContainText('Required field has no column');
+  await expect(summary(page)).toContainText('Store name has no column');
 
   await page.getByRole('combobox', { name: 'Field for column Store', exact: true }).click();
   await page.getByRole('option', { name: 'Store name' }).click();
@@ -157,4 +160,42 @@ test('keeps the check while another tab is open, and the checked collection in t
   await expect(page).toHaveURL(/#view=/);
   await page.reload();
   await expect(picker).toHaveValue('Articles');
+});
+
+test('checks a corrected file against the same collection, keeping the mapping', async ({
+  page,
+}) => {
+  await checkStoresCsv(page);
+  const city = page.getByRole('combobox', { name: 'Field for column city', exact: true });
+  await city.click();
+  await page.getByRole('option', { name: 'None' }).click();
+
+  const drop = (name: string, text: string) =>
+    page.evaluate(
+      ([fileName, content]) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([content], fileName));
+        const init = { dataTransfer, bubbles: true, cancelable: true };
+        document.body.dispatchEvent(new DragEvent('dragover', init));
+        document.body.dispatchEvent(new DragEvent('drop', init));
+      },
+      [name, text] as const,
+    );
+  // A file that isn't CSV leaves the results as they are.
+  await drop('stores.xlsx', 'PK\u0003\u0004');
+  await expect(page.getByText('stores.xlsx isn’t a CSV file.')).toBeVisible();
+  await expect(summary(page)).toContainText('260 items expected');
+
+  await drop('stores.csv', storesCsv().split('\r\n').slice(0, 3).join('\r\n'));
+  await expect(summary(page)).toContainText('2 items expected');
+  await expect(city).toContainText('None');
+
+  // Cancel goes back to the collection and mapping that Change came from.
+  const change = page.getByRole('button', { name: 'Change collection' });
+  await change.click();
+  await page.getByRole('combobox', { name: 'Collection to import into' }).fill('Articles');
+  await page.getByRole('option', { name: /^Articles/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(change).toBeFocused();
+  await expect(city).toContainText('None');
 });

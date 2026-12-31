@@ -1,7 +1,15 @@
 // The checker's summary: groups of findings that reconcile the file's line count with the items
 // expected (lines − won't import − lines that aren't rows = items).
 import { collectionItemLimit } from '../domain';
-import { describeFileProblem, isDropped, type ImportCheck, type ReasonGroup } from './analysis';
+import {
+  describeFileProblem,
+  isDropped,
+  issueKey,
+  type ImportCheck,
+  type ReasonGroup,
+  type UncheckedCollection,
+} from './analysis';
+import type { FileProblem } from './csv';
 
 export type FindingTone = 'rejected' | 'at-risk' | 'quiet';
 
@@ -10,11 +18,15 @@ export interface Finding {
   readonly id: string;
   readonly label: string;
   readonly count?: number;
+  /** Lines it also concerns that are counted under another finding. */
+  readonly countedElsewhere?: number;
   readonly fix: string;
   readonly tone: FindingTone;
   readonly lines?: ReadonlySet<number>;
   /** The column a finding is about, as a header index. */
   readonly column?: number;
+  /** The cells it concerns: those with an issue that has this `issueKey`. */
+  readonly issueKey?: string;
 }
 
 export interface FindingGroup {
@@ -28,13 +40,18 @@ export interface FindingGroup {
 const delimiterName = { ';': 'semicolons', '\t': 'tabs', '|': 'pipes' } as const;
 
 function reasonFinding(reason: ReasonGroup, tone: FindingTone): Finding {
+  // A reason that decides no row's outcome is listed apart, with every row it concerns.
+  const count = reason.rows.length || reason.affected.length;
+  const countedElsewhere = reason.affected.length - count;
   return {
-    id: reason.code,
+    id: reason.key,
     label: reason.title,
-    count: reason.rows.length,
+    count,
+    ...(countedElsewhere > 0 ? { countedElsewhere } : {}),
     fix: reason.fix,
     tone,
-    lines: new Set(reason.rows.map((row) => row.record.line)),
+    lines: new Set(reason.affected.map((row) => row.record.line)),
+    issueKey: reason.key,
   };
 }
 
@@ -51,16 +68,35 @@ function delimiterFindings(check: ImportCheck): Finding[] {
   ];
 }
 
+function uncheckedFinding({ label, target, because }: UncheckedCollection, index: number): Finding {
+  const base = { id: `unchecked-${index}`, tone: 'at-risk' } as const;
+  if (because === 'failed') {
+    return { ...base, label: `${label} couldn’t be read`, fix: 'Its ZUIDs weren’t checked.' };
+  }
+  const limit = collectionItemLimit.toLocaleString('en-US');
+  const effect = target ? 'a URL already in use can go unnoticed' : 'its ZUIDs weren’t checked';
+  return {
+    ...base,
+    label: `${label} was read only in part`,
+    fix: `Only ${limit} of its items can be read, so ${effect}.`,
+  };
+}
+
+/** Whether the file and the collection share anything; a column for the URL alone says little. */
+const fillsAnyField = (check: ImportCheck): boolean =>
+  check.columns.some((column) => column.status === 'kept' && column.field !== undefined);
+
 function fileFindings(check: ImportCheck): Finding[] {
   const findings = delimiterFindings(check);
-  if (!check.zestyDataComplete) {
+  if (findings.length === 0 && check.parsed.header.length > 0 && !fillsAnyField(check)) {
     findings.push({
-      id: 'incomplete',
-      label: 'Not every Zesty item was compared',
-      fix: `Some items couldn’t be read, or a collection has more than ${collectionItemLimit.toLocaleString('en-US')} items, so some URLs and related items went unchecked.`,
-      tone: 'at-risk',
+      id: 'no-field',
+      label: 'No column fills a field of this collection',
+      fix: 'Check that this is the right file and collection, or choose fields in the column headers.',
+      tone: 'rejected',
     });
   }
+  findings.push(...check.unchecked.map(uncheckedFinding));
   if (check.unreadableTextRows.length > 0) {
     findings.push({
       id: 'encoding',
@@ -74,31 +110,77 @@ function fileFindings(check: ImportCheck): Finding[] {
   return findings;
 }
 
-// A file broken on every line would otherwise list thousands of findings.
-const listedFileProblems = 50;
+// More lines of one kind than this are one finding.
+const listedFileProblems = 5;
+
+/** The kinds of file problems, likely causes before their effects. */
+const fileProblemKinds: readonly {
+  readonly kind: FileProblem['kind'];
+  readonly title: string;
+}[] = [
+  { kind: 'unclosed-quote', title: 'Unclosed quotes' },
+  { kind: 'stray-quote', title: 'Quotes in the wrong place' },
+  { kind: 'column-count', title: 'Wrong number of columns' },
+];
 
 function fileProblemFindings(problems: ImportCheck['fileProblems']): Finding[] {
-  const fix = 'Fix this line; Zesty imports nothing until every line can be read.';
-  const findings: Finding[] = problems.slice(0, listedFileProblems).map((problem, index) => ({
-    id: `file-problem-${index}`,
-    label: describeFileProblem(problem),
-    fix,
-    tone: 'rejected',
-    lines: new Set([problem.line]),
-  }));
-  const rest = problems.slice(listedFileProblems);
-  if (rest.length === 0) return findings;
-  return [
-    ...findings,
-    {
-      id: 'file-problems-rest',
-      label: 'More lines with problems',
-      count: rest.length,
-      fix: 'Zesty imports nothing until every line can be read.',
+  return fileProblemKinds.flatMap(({ kind, title }): Finding[] => {
+    const ofKind = problems.filter((problem) => problem.kind === kind);
+    if (ofKind.length > listedFileProblems) {
+      return [
+        {
+          id: `file-${kind}`,
+          label: title,
+          count: ofKind.length,
+          fix: 'Fix these lines; Zesty imports nothing until every line can be read.',
+          tone: 'rejected',
+          lines: new Set(ofKind.map((problem) => problem.line)),
+        },
+      ];
+    }
+    return ofKind.map((problem) => ({
+      id: `file-${kind}-${problem.line}`,
+      label: describeFileProblem(problem),
+      fix: 'Fix this line; Zesty imports nothing until every line can be read.',
       tone: 'rejected',
-      lines: new Set(rest.map((problem) => problem.line)),
-    },
-  ];
+      lines: new Set([problem.line]),
+    }));
+  });
+}
+
+/** The columns whose cells a finding is about, as header indexes. */
+export function findingColumns(
+  check: ImportCheck,
+  { column, issueKey: key }: Finding,
+): ReadonlySet<number> {
+  if (column !== undefined) return new Set([column]);
+  const affected = check.reasons.find((reason) => reason.key === key)?.affected ?? [];
+  const headers = new Set(
+    affected
+      .flatMap((row) => row.issues.filter((issue) => issueKey(issue) === key))
+      .map((issue) => issue.column),
+  );
+  return new Set(
+    check.columns
+      .filter((candidate) => candidate.status === 'kept' && headers.has(candidate.header))
+      .map(({ index }) => index),
+  );
+}
+
+/**
+ * What to look into besides rows: findings about the file, and columns whose values Zesty drops.
+ */
+export function findingsBesideRows(check: ImportCheck, groups: readonly FindingGroup[]): Finding[] {
+  return groups
+    .filter(({ id }) => id === 'file' || id === 'ignored')
+    .flatMap(({ findings }) => findings)
+    .filter(({ column }) => column === undefined || check.columns[column]?.filled !== 0);
+}
+
+function droppedValues(filled: number): string {
+  if (filled === 0) return 'It has no values, so nothing is lost.';
+  const values = filled === 1 ? 'value' : `${filled.toLocaleString('en-US')} values`;
+  return `Zesty drops its ${values} without a warning.`;
 }
 
 export function summarize(check: ImportCheck): FindingGroup[] {
@@ -113,6 +195,7 @@ export function summarize(check: ImportCheck): FindingGroup[] {
     ];
   }
   const { funnel } = check;
+  const deciding = check.reasons.filter((reason) => reason.rows.length > 0);
   const notEntries: Finding[] = [];
   if (funnel.skippedBlankLines > 0) {
     notEntries.push({
@@ -140,7 +223,7 @@ export function summarize(check: ImportCheck): FindingGroup[] {
       id: 'rejected',
       title: 'Won’t import',
       deducted: funnel.rejected,
-      findings: check.reasons
+      findings: deciding
         .filter((reason) => reason.certainty === 'likely')
         .map((reason) => reasonFinding(reason, 'rejected')),
     },
@@ -153,20 +236,30 @@ export function summarize(check: ImportCheck): FindingGroup[] {
     {
       id: 'possible',
       title: 'May fail (counted as imported)',
-      findings: check.reasons
+      findings: deciding
         .filter((reason) => reason.certainty === 'possible')
         .map((reason) => reasonFinding(reason, 'at-risk')),
     },
     {
+      id: 'additional',
+      title: 'Additional problems (rows counted above)',
+      findings: check.reasons
+        .filter((reason) => reason.rows.length === 0)
+        .map((reason) =>
+          reasonFinding(reason, reason.certainty === 'likely' ? 'rejected' : 'at-risk'),
+        ),
+    },
+    {
       id: 'ignored',
       title: 'Columns that aren’t imported',
-      findings: check.columns.filter(isDropped).map((column) => ({
+      // With no field filled, the finding about the file already says why.
+      findings: (fillsAnyField(check) ? check.columns.filter(isDropped) : []).map((column) => ({
         id: `column-${column.index}`,
         label: column.header,
         fix:
           column.status === 'shadowed'
-            ? `A later column is also called “${column.header}”, so Zesty drops this one.`
-            : `No field is chosen for “${column.header}”, so Zesty drops its ${column.filled} values without a warning.`,
+            ? 'A later column has the same name, so Zesty drops this one.'
+            : `No field is chosen for this column. ${droppedValues(column.filled)}`,
         tone: 'quiet',
         column: column.index,
       })),

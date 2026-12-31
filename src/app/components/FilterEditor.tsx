@@ -1,174 +1,97 @@
-import { Check, ChevronsUpDown, CornerDownLeft, ListFilter, Search, X } from 'lucide-react';
-import { useId, useRef, useState, type ReactNode } from 'react';
-import type { ContentItem, ViewFilter } from '../../domain';
+import { Check, ChevronsUpDown, CornerDownLeft, LoaderCircle, Search } from 'lucide-react';
+import { useId, useRef, useState, type ComponentProps } from 'react';
+import type { CollectionField, CollectionNode, ViewFilter } from '../../domain';
 import { isDateOnly } from '../../explorer-core';
 import {
-  describeFilter,
   filterOptions,
   isPublicationField,
   isSearchField,
-  optionCounts,
+  isSearchFilter,
   withFilter,
   type Condition,
   type FilterField,
   type FilterFieldGroup,
   type FilterFields,
+  type MissingFields,
 } from '../filter-fields';
+import { matchesTerms, searchTerms } from '../picker-list';
+import { suggestedNames, type RelatedName, type RelatedNameList } from '../related-names';
 import { useFilterDraft, type DraftValueProps } from '../hooks/useFilterDraft';
-import { cn } from '../lib/utils';
+import { cn, listNames, plural } from '../lib/utils';
+import { Autocomplete } from './ui/autocomplete';
 import { Button } from './ui/button';
 import { Checkbox, CheckboxGroup } from './ui/checkbox';
 import { Combobox } from './ui/combobox';
 import { Input } from './ui/input';
-import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
+
+/**
+ * Whether the view can tell a relationship field's items by name: their collection may be missing
+ * from the tree, still being found for it, or have failed to load.
+ */
+export type RelatedNames =
+  | { readonly kind: 'known' | 'not-in-view' | 'finding' }
+  | { readonly kind: 'failed'; readonly collection: string };
 
 interface FilterContext {
   /** Names the editor for assistive technology, e.g. `View filter`. */
   readonly label: string;
   /** The collection whose rows the filter keeps, e.g. `Articles`, used in the related-items hint. */
   readonly subject: string;
+  readonly relatedNames: (field: CollectionField) => RelatedNames;
+  /** The names of the items a relationship field can hold, once their collection has loaded. */
+  readonly namesToSuggest: (field: CollectionField) => RelatedNameList | undefined;
   /** Says at the top of the editor what the filter affects, e.g. in a nested table. */
   readonly hint?: string | undefined;
   readonly fields: FilterFields;
-  /** The items a field's option counts cover; undefined while the field's node loads. */
-  readonly itemsFor: (field: FilterField) => readonly ContentItem[] | undefined;
+  /**
+   * How many rows each option would match beside the table's search and other filters, those but
+   * the `edited` one; undefined while they need a collection that isn't fully loaded.
+   */
+  readonly countOptions: (
+    field: FilterField,
+    edited: ViewFilter | undefined,
+  ) => OptionCounts | undefined;
+}
+
+export interface OptionCounts {
+  /** Matching rows by option key. */
+  readonly byOption: ReadonlyMap<string, number>;
+  /** The rows counted. */
+  readonly rows: number;
+  /** Whether the search or other filters left out some rows. */
+  readonly narrowed: boolean;
 }
 
 /** A filter context plus the filter list its controls edit. */
 export interface FilterListContext extends FilterContext {
   readonly filters: readonly ViewFilter[];
   readonly onChange: (filters: readonly ViewFilter[]) => void;
+  /** The collections a filter reads that couldn't load, so it may match the wrong items. */
+  readonly failedFor: (filter: ViewFilter) => readonly CollectionNode[];
+  /** The collections whose publication state a filter tests and that couldn't load. */
+  readonly withoutPublications: (filter: ViewFilter) => readonly CollectionNode[];
 }
 
-interface FilterPopoverProps extends FilterListContext {
-  /** The `PopoverTrigger` that opens the editor. */
-  readonly trigger: ReactNode;
-  readonly align: 'start' | 'end';
-  /** The filter to edit; omit to add one. */
-  readonly filter?: ViewFilter | undefined;
-  /** The field the editor is fixed on; omit to let the user pick one. */
-  readonly field?: FilterField | undefined;
-}
-
-// Opens the filter editor from `trigger` and writes the submitted filter into `filters`.
-function FilterPopover({ trigger, align, filters, onChange, ...editor }: FilterPopoverProps) {
-  const [open, setOpen] = useState(false);
+/** The filter editor on its own, for a popover that is already open. Calls `onDone` once it wrote. */
+export function FilterListEditor({
+  filters,
+  onChange,
+  onDone,
+  ...editor
+}: FilterListContext & Pick<FilterEditorProps, 'filter' | 'field'> & { onDone: () => void }) {
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      {trigger}
-      <PopoverContent align={align} className="p-0">
-        <FilterEditor
-          {...editor}
-          onSubmit={(next) => {
-            onChange(withFilter(filters, next));
-            setOpen(false);
-          }}
-        />
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-/** Toolbar button that opens an empty filter editor. */
-export function AddFilterButton({
-  addLabel,
-  ...context
-}: FilterListContext & { addLabel: string }) {
-  return (
-    <FilterPopover
-      {...context}
-      align="end"
-      trigger={
-        <PopoverTrigger
-          render={
-            <Button variant="outline" size="sm" aria-label={addLabel}>
-              <ListFilter size={14} /> Filter
-            </Button>
-          }
-        />
-      }
-    />
-  );
-}
-
-/** An active filter as a readable pill: the text edits the filter and × removes it. */
-export function FilterChip({ filter, ...context }: FilterListContext & { filter: ViewFilter }) {
-  const description = describeFilter(filter, context.fields);
-  const summary = description.scope
-    ? `${description.scope}: ${description.text}`
-    : description.text;
-  return (
-    <span
-      className={`inline-flex h-7 max-w-full items-center rounded-full border text-xs font-medium transition-colors ${
-        description.stale
-          ? 'border-destructive/30 bg-destructive/10 text-destructive'
-          : 'border-primary/25 bg-primary/8 text-foreground hover:border-primary/45 hover:bg-primary/12'
-      }`}
-    >
-      <FilterPopover
-        {...context}
-        align="start"
-        filter={filter}
-        field={description.field}
-        trigger={
-          <PopoverTrigger
-            disabled={description.stale}
-            className="flex min-w-0 cursor-pointer items-center gap-1 rounded-l-full py-1 pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-default"
-            aria-label={
-              description.stale ? `${summary} (cannot be edited here)` : `Edit filter ${summary}`
-            }
-          >
-            {description.scope ? (
-              <span className="text-muted-foreground">{description.scope}:</span>
-            ) : null}
-            <span className="truncate">{description.text}</span>
-          </PopoverTrigger>
+    <FilterEditor
+      {...editor}
+      search={filters.find(isSearchFilter)}
+      onSubmit={(next) => {
+        if (next) onChange(withFilter(filters, next));
+        else if (filters.some(isSearchFilter)) {
+          onChange(filters.filter((candidate) => !isSearchFilter(candidate)));
         }
-      />
-      <button
-        type="button"
-        className="mr-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-surface-menu-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45"
-        aria-label={`Remove filter ${summary}`}
-        onClick={() => context.onChange(context.filters.filter(({ id }) => id !== filter.id))}
-      >
-        <X size={12} />
-      </button>
-    </span>
-  );
-}
-
-interface FilterChipRowProps {
-  readonly heading: string;
-  readonly onClearAll: () => void;
-  readonly children: ReactNode;
-}
-
-/** The strip under a table toolbar that holds its active filter chips. */
-export function FilterChipRow({ heading, onClearAll, children }: FilterChipRowProps) {
-  const headingId = useId();
-  return (
-    <div
-      className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-subtle/60 px-3.5 py-2"
-      aria-labelledby={headingId}
-      role="group"
-    >
-      <span
-        id={headingId}
-        className="mr-1 text-[10px] font-bold tracking-[0.06em] text-muted-foreground uppercase"
-      >
-        {heading}
-      </span>
-      {children}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 px-2 text-xs text-muted-foreground"
-        onClick={onClearAll}
-      >
-        Clear all
-      </Button>
-    </div>
+        onDone();
+      }}
+    />
   );
 }
 
@@ -177,18 +100,24 @@ function fieldText(field: FilterField): string {
 }
 
 interface FilterEditorProps extends FilterContext {
+  /** The table's search, which choosing "Any field" edits rather than adds to. */
+  readonly search: ViewFilter | undefined;
   readonly filter?: ViewFilter | undefined;
   readonly field?: FilterField | undefined;
-  readonly onSubmit: (filter: ViewFilter) => void;
+  /** Receives the written filter, or undefined for an emptied search. */
+  readonly onSubmit: (filter: ViewFilter | undefined) => void;
 }
 
 // One filter, written as `field · condition · value`. Enter in a value input applies it.
 function FilterEditor({
   label,
   subject,
+  relatedNames,
+  namesToSuggest,
   hint,
   fields,
-  itemsFor,
+  countOptions,
+  search,
   filter,
   field: fixedField,
   onSubmit,
@@ -200,24 +129,42 @@ function FilterEditor({
     condition,
     message,
     valueProps,
+    submitButton,
     submit,
     chooseCondition,
     changeField,
   } = useFilterDraft(field, filter, onSubmit);
 
   function chooseField(next: FilterField) {
-    changeField(next);
+    changeField(next, isSearchField(next.field) ? search : undefined);
     setField(next);
   }
 
+  const searches = field !== undefined && isSearchField(field.field);
+
+  const submitLabel = !searches
+    ? filter
+      ? 'Update'
+      : 'Add filter'
+    : !search
+      ? 'Search'
+      : draft.value.trim()
+        ? 'Update search'
+        : 'Clear search';
+  const names = field ? relatedNames(field.field) : undefined;
+  const zuidsOnly = names !== undefined && names.kind !== 'known';
   // "is, or a related item is" needs a wider condition menu than the other conditions.
   const offersOrBelow = conditions.some((candidate) => candidate.id === 'one-of-or-below');
 
   return (
     <div
       className={cn(
-        'grid gap-3 p-3',
-        offersOrBelow ? 'w-[min(580px,calc(100vw-2rem))]' : 'w-[min(480px,calc(100vw-2rem))]',
+        'grid grid-cols-[minmax(0,1fr)] gap-3 p-3',
+        condition?.id === 'between' && condition.input === 'date'
+          ? 'w-[min(620px,calc(100vw-2rem))]'
+          : offersOrBelow
+            ? 'w-[min(580px,calc(100vw-2rem))]'
+            : 'w-[min(480px,calc(100vw-2rem))]',
       )}
       role="group"
       aria-label={label}
@@ -226,15 +173,22 @@ function FilterEditor({
       {/* A chip already names the field, so only the toolbar editor picks one. */}
       {fixedField ? (
         <p className="m-0 min-w-0 truncate text-sm">
-          <span className="text-muted-foreground">Filter by </span>
-          <strong className="font-semibold">{fieldText(fixedField)}</strong>
+          <span className="text-muted-foreground">{searches ? 'Search ' : 'Filter by '}</span>
+          <strong className="font-semibold">{searches ? subject : fieldText(fixedField)}</strong>
         </p>
       ) : (
-        <FieldPicker label={label} groups={fields.groups} field={field} onChoose={chooseField} />
+        <FieldPicker
+          label={label}
+          groups={fields.groups}
+          missing={fields.missing}
+          field={field}
+          onChoose={chooseField}
+        />
       )}
-      {field && isSearchField(field.field) ? (
+      {searches ? (
         <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
-          Keeps {subject} with this text in any field, or in any field of their related items.
+          Finds {subject} that hold every word, in their fields or their related items’. Use quotes
+          for an &quot;exact phrase&quot;.
         </p>
       ) : null}
       {field?.scope ? (
@@ -243,34 +197,54 @@ function FilterEditor({
           <span className="text-foreground/80">{field.scope}</span>.
         </p>
       ) : null}
+      {names && names.kind !== 'known' && condition?.input === 'text' ? (
+        <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
+          {names.kind === 'failed'
+            ? `${names.collection} couldn’t load, so this matches ZUIDs only.`
+            : names.kind === 'finding'
+              ? 'Matches ZUIDs only until the view has found its related collections.'
+              : 'This view doesn’t include the collection that names these items, so this matches ZUIDs only. Add that collection to the tree to match names.'}
+        </p>
+      ) : null}
+      {condition?.id === 'not-equal' ? (
+        <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
+          Includes items with no value.
+        </p>
+      ) : null}
       {condition?.id === 'one-of-or-below' ? (
         <p className="-mt-1 m-0 text-[11px] leading-snug text-muted-foreground">
           Also keeps {subject} with a matching related item at any level below.
         </p>
       ) : null}
       {field ? (
-        <div className="flex items-start gap-2">
-          <Select
-            items={conditions.map((candidate) => ({ label: candidate.label, value: candidate.id }))}
-            value={draft.condition}
-            onValueChange={(next) => {
-              if (next !== null) chooseCondition(next);
-            }}
-          >
-            <SelectTrigger
-              className={cn('shrink-0', offersOrBelow ? 'w-48' : 'w-32')}
-              aria-label={`${label} condition`}
+        <div className="flex flex-wrap items-start gap-2">
+          {/* A search only ever looks for text. */}
+          {searches ? null : (
+            <Select
+              items={conditions.map((candidate) => ({
+                label: candidate.label,
+                value: candidate.id,
+              }))}
+              value={draft.condition}
+              onValueChange={(next) => {
+                if (next !== null) chooseCondition(next);
+              }}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {conditions.map((candidate) => (
-                <SelectItem key={candidate.id} value={candidate.id}>
-                  {candidate.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+              <SelectTrigger
+                className={cn('shrink-0', offersOrBelow ? 'w-48' : 'w-32')}
+                aria-label={`${label} condition`}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {conditions.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id}>
+                    {candidate.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <div className="min-w-0 flex-1">
             {condition ? (
               <ValueControl
@@ -278,12 +252,14 @@ function FilterEditor({
                 label={label}
                 field={field}
                 condition={condition}
-                itemsFor={itemsFor}
+                zuidsOnly={zuidsOnly}
+                namesToSuggest={namesToSuggest}
+                countOptions={(counted) => countOptions(counted, filter)}
               />
             ) : null}
           </div>
-          <Button type="button" className="shrink-0" onClick={submit}>
-            {filter ? 'Update' : 'Add filter'}
+          <Button ref={submitButton} type="button" className="shrink-0" onClick={submit}>
+            {submitLabel}
             <CornerDownLeft className="size-3 opacity-60" aria-hidden="true" />
           </Button>
         </div>
@@ -300,17 +276,41 @@ function FilterEditor({
 interface FieldPickerProps {
   readonly label: string;
   readonly groups: readonly FilterFieldGroup[];
+  readonly missing: readonly MissingFields[];
   readonly field: FilterField | undefined;
   readonly onChoose: (field: FilterField) => void;
 }
 
+/**
+ * One group of the fields that hold every term in their label, API name, or collection path, those
+ * that match by their own names first.
+ */
+function matchingFields(
+  groups: readonly FilterFieldGroup[],
+  terms: readonly string[],
+): readonly FilterFieldGroup[] {
+  const matches = groups.flatMap(({ items }) =>
+    items.filter(({ field, scope, node }) =>
+      matchesTerms(terms, [field.label, field.name, scope ?? node.name]),
+    ),
+  );
+  const own = matches.filter(({ field }) => matchesTerms(terms, [field.label, field.name]));
+  const others = matches.filter((candidate) => !own.includes(candidate));
+  return matches.length > 0 ? [{ label: 'Matching fields', items: [...own, ...others] }] : [];
+}
+
 // Searchable field list for a new filter, grouped by collection; it opens as soon as it mounts.
 // Enter on the empty input picks the first field, which nothing highlights until the user types.
-function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
+function FieldPicker({ label, groups, missing, field, onChoose }: FieldPickerProps) {
   const highlighted = useRef<FilterField | undefined>(undefined);
+  const [typed, setTyped] = useState('');
+  // Choosing a field writes its name into the input, which then searches for nothing.
+  const terms = field && typed === fieldText(field) ? [] : searchTerms(typed);
   return (
     <Combobox.Root
       items={groups}
+      filteredItems={terms.length > 0 ? matchingFields(groups, terms) : groups}
+      onInputValueChange={setTyped}
       value={field ?? null}
       onValueChange={(next) => {
         if (next) onChoose(next);
@@ -320,13 +320,6 @@ function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
       }}
       itemToStringLabel={fieldText}
       isItemEqualToValue={(left, right) => left.key === right.key}
-      // Fields only, not their collection, so a collection's name doesn't list all of its fields.
-      filter={(candidate, query) =>
-        [candidate.field.label, candidate.field.name]
-          .join(' ')
-          .toLocaleLowerCase()
-          .includes(query.trim().toLocaleLowerCase())
-      }
       defaultOpen
       openOnInputClick
       autoHighlight
@@ -354,13 +347,13 @@ function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
       </Combobox.InputGroup>
       <Combobox.Portal>
         <Combobox.Positioner className="isolate z-50" sideOffset={4}>
-          <Combobox.Popup className="max-h-[min(22rem,var(--available-height))] w-[var(--anchor-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
+          <Combobox.Popup className="flex max-h-[min(22rem,var(--available-height))] w-[var(--anchor-width)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
             <Combobox.Empty>
               <div className="px-3 py-6 text-center text-xs text-muted-foreground">
                 No fields match.
               </div>
             </Combobox.Empty>
-            <Combobox.List className="max-h-[min(22rem,var(--available-height))] overflow-y-auto px-1 pb-1 outline-none">
+            <Combobox.List className="min-h-0 overflow-y-auto px-1 pb-1 outline-none">
               {(group: FilterFieldGroup) => (
                 <Combobox.Group key={group.label} items={group.items} className="pb-1">
                   <Combobox.GroupLabel className="sticky top-0 z-1 bg-popover px-2 pt-2 pb-1 text-[10px] font-bold tracking-[0.06em] text-muted-foreground uppercase">
@@ -371,14 +364,19 @@ function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
                       <Combobox.Item
                         key={candidate.key}
                         value={candidate}
-                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-highlighted:bg-surface-menu-hover"
+                        className="flex cursor-pointer scroll-mt-7 items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-highlighted:bg-surface-menu-hover"
                       >
                         <span className="flex size-3.5 shrink-0 items-center justify-center text-primary">
                           <Combobox.ItemIndicator className="flex">
                             <Check size={13} />
                           </Combobox.ItemIndicator>
                         </span>
-                        <span className="min-w-0 flex-1 truncate">{candidate.field.label}</span>
+                        <span className="min-w-0 flex-1 wrap-anywhere">
+                          {terms.length > 0 && candidate.scope ? (
+                            <span className="text-muted-foreground">{candidate.scope} › </span>
+                          ) : null}
+                          {candidate.field.label}
+                        </span>
                         {isSearchField(candidate.field) ? (
                           <Search
                             size={12}
@@ -396,6 +394,7 @@ function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
                 </Combobox.Group>
               )}
             </Combobox.List>
+            <MissingFieldsNote missing={missing} />
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>
@@ -403,11 +402,51 @@ function FieldPicker({ label, groups, field, onChoose }: FieldPickerProps) {
   );
 }
 
+// Names the collections whose fields the list lacks for now.
+function MissingFieldsNote({ missing }: Pick<FieldPickerProps, 'missing'>) {
+  const loading = missing.filter(({ failed }) => !failed);
+  const failed = missing.filter((collection) => collection.failed);
+  if (missing.length === 0) return null;
+  return (
+    <div
+      className="grid gap-1 border-t border-border px-3 py-2 text-xs text-muted-foreground"
+      role="status"
+    >
+      {loading.length > 0 ? (
+        <span className="flex items-center gap-1.5">
+          <LoaderCircle
+            size={12}
+            className="shrink-0 motion-safe:animate-spin"
+            aria-hidden="true"
+          />
+          Loading the fields of {listNames(loading)}…
+        </span>
+      ) : null}
+      {failed.length > 0 ? (
+        <span className="text-warning-foreground">
+          {listNames(failed)} couldn’t load, so {failed.length === 1 ? 'its' : 'their'} fields are
+          missing.
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 interface ValueControlProps extends DraftValueProps {
   readonly label: string;
   readonly field: FilterField;
   readonly condition: Condition;
-  readonly itemsFor: FilterContext['itemsFor'];
+  /** The view lacks the collection that names the related items this field holds. */
+  readonly zuidsOnly: boolean;
+  readonly namesToSuggest: FilterContext['namesToSuggest'];
+  readonly countOptions: (field: FilterField) => OptionCounts | undefined;
+}
+
+function valuePlaceholder(condition: Condition, zuidsOnly: boolean, { field }: FilterField) {
+  if (condition.input === 'number') return 'Number';
+  if (isSearchField(field)) return 'Text to find';
+  if (field.kind !== 'relationship') return 'Value';
+  return zuidsOnly ? 'ZUID' : 'Name or ZUID';
 }
 
 /** The value input(s) a condition needs: text, number, date, a range, or option checkboxes. */
@@ -415,9 +454,11 @@ function ValueControl({
   label,
   field,
   condition,
+  zuidsOnly,
+  namesToSuggest,
   draft,
   problemInput,
-  itemsFor,
+  countOptions,
   controlRef,
   upperRef,
   onChange,
@@ -428,24 +469,23 @@ function ValueControl({
   if (condition.input === 'none') return null;
   if (condition.input === 'options') {
     // Counts read item content, which doesn't hold the publication state.
-    const items = isPublicationField(field.field) ? undefined : itemsFor(field);
-    const counts = items ? optionCounts(field.field, items) : undefined;
+    const counts = isPublicationField(field.field) ? undefined : countOptions(field);
     return (
       <div className="grid gap-1">
         <CheckboxGroup
           aria-label={`${label} value`}
           aria-invalid={invalid}
-          className="grid max-h-52 overflow-y-auto rounded-lg border border-input bg-input/30 p-1 aria-invalid:border-destructive/60"
+          className="grid max-h-52 auto-rows-max overflow-y-auto rounded-lg border border-input bg-input/30 p-1 aria-invalid:border-destructive/60"
           value={[...draft.options]}
           onValueChange={(options) => onChange({ options })}
           onKeyDown={onKeyDown}
         >
           {filterOptions(field.field).map((option, index) => {
-            const count = counts?.get(option.key);
+            const count = counts?.byOption.get(option.key);
             return (
               <label
                 key={option.key}
-                className="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-surface-menu-hover has-focus-visible:bg-surface-menu-hover"
+                className="flex min-h-7 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-sm hover:bg-surface-menu-hover has-focus-visible:bg-surface-menu-hover"
               >
                 <Checkbox
                   ref={index === 0 ? controlRef : undefined}
@@ -456,12 +496,12 @@ function ValueControl({
                 <span id={`${optionIdPrefix}-${index}`} className="sr-only">
                   {count === undefined ? option.label : `${option.label} (${count})`}
                 </span>
-                <span className="min-w-0 flex-1 truncate" aria-hidden="true">
+                <span className="min-w-0 flex-1 wrap-anywhere" aria-hidden="true">
                   {option.label}
                 </span>
                 {count === undefined ? null : (
                   <span
-                    className={`text-[11px] tabular-nums ${count === 0 ? 'text-muted-foreground/50' : 'text-muted-foreground'}`}
+                    className={`text-[11px] tabular-nums ${count === 0 ? 'text-muted-foreground/70' : 'text-foreground/80'}`}
                     aria-hidden="true"
                   >
                     {count}
@@ -471,10 +511,12 @@ function ValueControl({
             );
           })}
         </CheckboxGroup>
-        {items ? (
+        {counts ? (
           <span className="px-1 text-[10px] text-muted-foreground">
-            Counts across {items.length} {field.scope ? 'related ' : ''}
-            {field.node.name} items in this table
+            Of{' '}
+            {counts.narrowed
+              ? plural(counts.rows, 'filtered item', 'filtered items')
+              : plural(counts.rows, 'item', 'items')}
           </span>
         ) : null}
       </div>
@@ -516,17 +558,118 @@ function ValueControl({
       </div>
     );
   }
+  const inputProps = {
+    ref: controlRef,
+    type,
+    inputMode,
+    'aria-label': `${label} value`,
+    'aria-invalid': invalid,
+    placeholder: valuePlaceholder(condition, zuidsOnly, field),
+    onKeyDown,
+  } as const;
+  // Only a whole name can match these conditions, so they suggest the names there are.
+  const takesName = condition.id === 'equals' || condition.id === 'not-equal';
+  if (takesName && field.field.kind === 'relationship') {
+    return (
+      <NameInput
+        {...inputProps}
+        nameList={namesToSuggest(field.field)}
+        value={draft.value}
+        onValueChange={(value) => onChange({ value })}
+      />
+    );
+  }
   return (
     <Input
-      ref={controlRef}
-      type={type}
-      inputMode={inputMode}
-      aria-label={`${label} value`}
-      aria-invalid={invalid}
-      placeholder={condition.input === 'number' ? 'Number' : 'Value'}
+      {...inputProps}
       value={draft.value}
       onChange={(event) => onChange({ value: event.target.value })}
-      onKeyDown={onKeyDown}
     />
+  );
+}
+
+const suggestionLimit = 8;
+
+const noExactName = 'No exact name found. Choose a suggestion or try “contains”.';
+
+interface NameInputProps extends Omit<ComponentProps<typeof Input>, 'onChange'> {
+  /** Undefined until the related items have loaded. */
+  readonly nameList: RelatedNameList | undefined;
+  readonly value: string;
+  readonly onValueChange: (value: string) => void;
+}
+
+/**
+ * Suggests the names of related items under the value input. Any text is taken: Enter submits
+ * what was typed, unless the arrow keys chose a suggestion, which it then fills in.
+ */
+function NameInput({ nameList, value, onValueChange, onKeyDown, ...props }: NameInputProps) {
+  const chosen = useRef<RelatedName | undefined>(undefined);
+  const suggestions = nameList ? suggestedNames(nameList, value, suggestionLimit) : [];
+  const unrecognized = nameList && value.trim() !== '' && !nameList.recognizes(value);
+  return (
+    <Autocomplete.Root
+      items={suggestions}
+      mode="none"
+      value={value}
+      onValueChange={onValueChange}
+      onItemHighlighted={(next) => {
+        chosen.current = next;
+      }}
+      itemToStringValue={({ name }) => name}
+      highlightItemOnHover={false}
+      openOnInputClick
+    >
+      <Autocomplete.Input
+        {...props}
+        render={<Input />}
+        onKeyDown={(event) => {
+          // With no suggestions open, Escape closes the editor rather than emptying the input.
+          if (event.key === 'Escape' && event.currentTarget.ariaExpanded !== 'true') {
+            event.preventBaseUIHandler();
+          }
+          if (event.key !== 'Enter' || !chosen.current) onKeyDown?.(event);
+        }}
+      />
+      {unrecognized ? (
+        <p
+          className="mx-1 mt-1.5 mb-0 text-[11px] leading-snug text-muted-foreground"
+          role="status"
+        >
+          {noExactName}
+        </p>
+      ) : null}
+      <Autocomplete.Portal>
+        <Autocomplete.Positioner className="isolate z-50" sideOffset={4}>
+          <Autocomplete.Popup className="max-h-56 w-[var(--anchor-width)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl data-empty:hidden">
+            {/* The open list covers the line under the input. */}
+            {unrecognized ? (
+              <p
+                className="mx-2 mt-1 mb-1.5 text-[11px] leading-snug text-muted-foreground"
+                aria-hidden="true"
+              >
+                {noExactName}
+              </p>
+            ) : null}
+            <Autocomplete.List className="outline-none">
+              {(suggestion: RelatedName) => (
+                <Autocomplete.Item
+                  key={suggestion.name}
+                  value={suggestion}
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-surface-menu-hover data-highlighted:bg-surface-menu-hover"
+                >
+                  <span className="min-w-0 flex-1 truncate">{suggestion.name}</span>
+                  {suggestion.itemCount > 1 ? (
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {plural(suggestion.itemCount, 'item', 'items')}
+                    </span>
+                  ) : null}
+                </Autocomplete.Item>
+              )}
+            </Autocomplete.List>
+          </Autocomplete.Popup>
+        </Autocomplete.Positioner>
+      </Autocomplete.Portal>
+    </Autocomplete.Root>
   );
 }

@@ -152,9 +152,28 @@ export function buildVersionPreviewOptions({
   });
 }
 
-export function matchesVersionPreviewOption(option: SavedVersionOption, query: string): boolean {
+/**
+ * The versions a search finds, by number, author, or status. `v7` finds only version 7; `7` finds
+ * it first, then every other match in the order given.
+ */
+export function searchVersionOptions<Option extends SavedVersionOption>(
+  options: readonly Option[],
+  query: string,
+): readonly Option[] {
   const normalized = query.trim().toLocaleLowerCase();
-  if (!normalized) return true;
+  if (!normalized) return options;
+  const exact = /^(?:v|version)\s*(\d+)$/.exec(normalized)?.[1];
+  if (exact) return options.filter((option) => option.number === Number(exact));
+  const matches = options.filter((option) => matchesText(option, normalized));
+  return /^\d+$/.test(normalized)
+    ? matches.toSorted(
+        (left, right) =>
+          Number(right.number === Number(normalized)) - Number(left.number === Number(normalized)),
+      )
+    : matches;
+}
+
+function matchesText(option: SavedVersionOption, text: string): boolean {
   const searchable = [
     `version ${option.number}`,
     `v${option.number}`,
@@ -162,11 +181,12 @@ export function matchesVersionPreviewOption(option: SavedVersionOption, query: s
     option.latestSaved ? 'latest saved latest' : undefined,
     option.currentlyPublished ? 'currently published published' : undefined,
     option.scheduledAt ? 'scheduled' : undefined,
+    option.currentInView ? 'shown in tables' : undefined,
   ]
     .filter(Boolean)
     .join(' ')
     .toLocaleLowerCase();
-  return searchable.includes(normalized);
+  return searchable.includes(text);
 }
 
 export function formattedDate(value: string | undefined): string {

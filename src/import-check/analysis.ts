@@ -34,7 +34,16 @@ export interface RowIssue {
   readonly certainty: Certainty;
   /** Another row involved, e.g. the first row with the same path part. */
   readonly relatedRow?: number;
+  /** The label of a required field that no column fills. */
+  readonly missingField?: string;
 }
+
+/** Tells apart the problems the summary lists: one per code, and one per missing field. */
+export const issueKey = ({
+  code,
+  missingField,
+}: Pick<RowIssue, 'code' | 'missingField'>): string =>
+  missingField === undefined ? code : `${code}:${missingField}`;
 
 /** `rejected`: Zesty will most likely refuse the row. `at-risk`: it may. */
 export type RowOutcome = 'created' | 'at-risk' | 'rejected';
@@ -84,11 +93,15 @@ export type ColumnCheck = ColumnUse & {
 };
 
 export interface ReasonGroup {
-  readonly code: RowIssueCode;
+  /** From `issueKey`. */
+  readonly key: string;
   readonly title: string;
   readonly fix: string;
   readonly certainty: Certainty;
+  /** The rows it decides the outcome of. Every row counts under one reason, so counts add up. */
   readonly rows: readonly RowCheck[];
+  /** Every row that has the problem, including those counted under another reason. */
+  readonly affected: readonly RowCheck[];
 }
 
 export interface CountFunnel {
@@ -117,8 +130,15 @@ export interface ImportCheck {
   readonly multilineRows: readonly RowCheck[];
   /** Rows with U+FFFD, which is what text saved in another encoding than UTF-8 turns into. */
   readonly unreadableTextRows: readonly RowCheck[];
-  /** False when some existing or related items couldn't be read, so some values went unchecked. */
-  readonly zestyDataComplete: boolean;
+  readonly unchecked: readonly UncheckedCollection[];
+}
+
+/** A collection that wasn't read whole, so some values went unchecked. */
+export interface UncheckedCollection {
+  readonly label: string;
+  /** It is the collection to import into, not one its relationships point to. */
+  readonly target: boolean;
+  readonly because: 'failed' | 'item-limit';
 }
 
 export interface ImportCheckInput {
@@ -131,7 +151,7 @@ export interface ImportCheckInput {
   readonly existingPaths: ReadonlyMap<string, ItemZuid>;
   /** Item ZUIDs of each related collection, by related model ZUID; incomplete ones are left out. */
   readonly relatedItems: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly zestyDataComplete: boolean;
+  readonly unchecked: readonly UncheckedCollection[];
 }
 
 const pathPartHeaders = new Set(['path', 'path_part', 'pathpart', 'path part', 'slug', 'url']);
@@ -255,7 +275,7 @@ function fieldIssues(
           column,
           value,
           certainty: 'likely',
-          message: `“${notZuid}” is not an item ZUID. ${field.label} needs ZUIDs like 7-…`,
+          message: `“${notZuid}” in ${field.label} is not an item ZUID.`,
         },
       ];
     }
@@ -281,7 +301,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${bad}” is not a media ZUID. Upload the file to Media and use its 3-… ZUID.`,
+        message: `“${bad}” is not a media ZUID.`,
       },
     ];
   }
@@ -293,7 +313,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not a number Zesty accepts${trimmed.includes(',') ? ' (use a dot for decimals)' : ''}.`,
+        message: `“${trimmed}” is not a number Zesty accepts.`,
       },
     ];
   }
@@ -305,7 +325,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not a date Zesty can read. Use YYYY-MM-DD.`,
+        message: `“${trimmed}” is not a date Zesty can read.`,
       },
     ];
   }
@@ -317,7 +337,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not a yes/no value. Use 1 or 0.`,
+        message: `“${trimmed}” is not a yes/no value.`,
       },
     ];
   }
@@ -328,7 +348,7 @@ function fieldIssues(
         column,
         value,
         certainty: 'possible',
-        message: `“${trimmed}” is not one of ${field.label}'s options.`,
+        message: `“${trimmed}” is not one of ${field.label}’s options.`,
       },
     ];
   }
@@ -340,7 +360,7 @@ export const issueCopy: Readonly<
   Record<RowIssueCode, { readonly title: string; readonly fix: string }>
 > = {
   'required-missing': {
-    title: 'Required field has no column',
+    title: 'A required field has no column',
     fix: 'Choose a column for the field in its header, or add one to the file.',
   },
   'required-empty': {
@@ -389,6 +409,10 @@ export const issueCopy: Readonly<
   },
 };
 
+/** What is wrong and what to do about it. */
+export const issueWithAdvice = ({ message, code }: RowIssue): string =>
+  `${message} ${issueCopy[code].fix}`;
+
 function rowOutcome(primary: RowIssue | undefined, fileRejected: boolean): RowOutcome {
   if (fileRejected) return 'rejected';
   if (!primary) return 'created';
@@ -427,6 +451,7 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
     code: 'required-missing',
     value: '',
     certainty: 'likely',
+    missingField: field.label,
     message: `${field.label} is required, but no column maps to it.`,
   }));
 
@@ -494,21 +519,31 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
     };
   });
 
-  const groups = new Map<RowIssueCode, { certainty: Certainty; rows: RowCheck[] }>();
+  const groups = new Map<string, { issue: RowIssue; rows: RowCheck[]; affected: RowCheck[] }>();
   for (const row of rows) {
-    // A row counts once, under its primary issue.
-    const primary = row.primary;
-    if (!primary) continue;
-    const group = groups.get(primary.code) ?? { certainty: primary.certainty, rows: [] };
-    group.rows.push(row);
-    groups.set(primary.code, group);
+    for (const issue of row.issues) {
+      const key = issueKey(issue);
+      const group = groups.get(key) ?? { issue, rows: [], affected: [] };
+      groups.set(key, group);
+      if (group.affected.at(-1) !== row) group.affected.push(row);
+      if (issue === row.primary) group.rows.push(row);
+    }
   }
-  const reasons: ReasonGroup[] = [...groups.entries()]
-    .map(([code, group]) => ({ code, ...issueCopy[code], ...group }))
+  const reasons = [...groups]
+    .map(([key, { issue, ...group }]): ReasonGroup => ({
+      key,
+      title: issue.missingField
+        ? `${issue.missingField} has no column`
+        : issueCopy[issue.code].title,
+      fix: issueCopy[issue.code].fix,
+      certainty: issue.certainty,
+      ...group,
+    }))
     .toSorted(
       (a, b) =>
         Number(a.certainty === 'possible') - Number(b.certainty === 'possible') ||
-        b.rows.length - a.rows.length,
+        b.rows.length - a.rows.length ||
+        b.affected.length - a.affected.length,
     );
 
   const columns: ColumnCheck[] = parsed.header.map((header, index) => ({
@@ -544,13 +579,14 @@ export function checkImport(input: ImportCheckInput): ImportCheck {
     unreadableTextRows: rows.filter((row) =>
       row.record.cells.some((cell) => cell.includes(replacementCharacter)),
     ),
-    zestyDataComplete: input.zestyDataComplete,
+    unchecked: input.unchecked,
   };
 }
 
 export function describeFileProblem(problem: FileProblem): string {
   if (problem.kind === 'column-count') {
-    return `Line ${problem.line} has ${problem.found} columns; the header has ${problem.expected}.`;
+    const columns = problem.found === 1 ? '1 column' : `${problem.found} columns`;
+    return `Line ${problem.line} has ${columns}; the header has ${problem.expected}.`;
   }
   if (problem.kind === 'stray-quote') {
     return `Line ${problem.line} has a quote inside an unquoted cell or after a closing quote.`;

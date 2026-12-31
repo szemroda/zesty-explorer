@@ -36,9 +36,13 @@ interface ItemVersionPreviewOptions {
 }
 
 export interface VersionPreviewResource {
+  /** Loading for the first time, with nothing to show yet. */
   readonly isLoading: boolean;
+  /** Holds data, maybe from before a refresh that failed with `error`. */
+  readonly isLoaded: boolean;
   readonly error: ExplorerError | undefined;
-  readonly retry: () => Promise<void>;
+  /** Loads it again and returns whether that worked. */
+  readonly retry: () => Promise<boolean>;
 }
 
 export interface ItemVersionPreviewResult {
@@ -54,15 +58,15 @@ export interface ItemVersionPreviewResult {
 /** Loading state, failure, and retry of one history query. */
 export function historyResource(query: {
   readonly isLoading: boolean;
+  readonly data: unknown;
   readonly error: Error | null;
-  readonly refetch: () => Promise<unknown>;
+  readonly refetch: () => Promise<{ readonly isSuccess: boolean }>;
 }): VersionPreviewResource {
   return {
     isLoading: query.isLoading,
+    isLoaded: query.data !== undefined,
     error: explorerFailure(query.error),
-    retry: async () => {
-      await query.refetch();
-    },
+    retry: async () => (await query.refetch()).isSuccess,
   };
 }
 
@@ -155,12 +159,16 @@ export function useItemVersionPreview({
       usersState: authorsQuery.data ? 'ready' : authorsQuery.isLoading ? 'loading' : 'failed',
       now: new Date(),
     });
-    return historyQuery.data ? built : built.map((option) => ({ ...option, latestSaved: false }));
+    // Without an up-to-date history a newer version may exist, so none is called the latest.
+    return historyQuery.isSuccess
+      ? built
+      : built.map((option) => ({ ...option, latestSaved: false }));
   }, [
     authorsQuery.data,
     authorsQuery.isLoading,
     currentItem,
     historyQuery.data,
+    historyQuery.isSuccess,
     publishingsQuery.data,
   ]);
   const selectedOption =

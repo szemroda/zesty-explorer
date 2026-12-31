@@ -63,7 +63,8 @@ export interface CodeFilesQueryResult {
   readonly list: CodeFileList | undefined;
   readonly error: ExplorerError | undefined;
   readonly isLoading: boolean;
-  readonly refresh: () => Promise<void>;
+  /** Loads the list again and returns whether that worked. */
+  readonly refresh: () => Promise<boolean>;
 }
 
 /** Every `/web/views` file of the instance in one code state. */
@@ -90,7 +91,8 @@ export function useCodeFiles({
   });
 
   const refresh = useCallback(async () => {
-    await query.refetch();
+    const { isError } = await query.refetch();
+    return !isError;
   }, [query]);
 
   return {
@@ -190,9 +192,12 @@ interface CodeSchemasOptions {
 export interface CodeSchemasResult {
   readonly schemas: ReadonlyMap<ModelZuid, CollectionSchema>;
   readonly isLoading: boolean;
+  /** Whether a schema failed, so fields and the collections they relate to may be missing. */
+  readonly failed: boolean;
+  readonly retryFailed: () => Promise<void>;
 }
 
-/** Field schemas for the collections a file refers to. A failed schema only leaves fields unlabeled. */
+/** Field schemas for the collections a file refers to. */
 export function useCodeSchemas({
   api,
   instance,
@@ -241,6 +246,10 @@ function combineSchemas(
       ),
     ),
     isLoading: results.some((result) => result.isLoading),
+    failed: results.some((result) => result.isError),
+    retryFailed: async () => {
+      await Promise.all(results.filter(({ isError }) => isError).map(({ refetch }) => refetch()));
+    },
   };
 }
 
@@ -248,6 +257,7 @@ interface CodeFileHistoryOptions {
   readonly api: CodeFileApi & Pick<ItemVersionApi, 'loadInstanceUsers'>;
   readonly instance: InstanceReference;
   readonly fileId: CodeFileZuid;
+  /** Undefined while it isn't known, too. */
   readonly publishedVersion: number | undefined;
   readonly credentials: CodeCredentials;
 }
@@ -292,8 +302,9 @@ export function useCodeFileHistory({
       runExplorerQuery(api.loadInstanceUsers(instance, credentials.sessionToken), signal),
   });
 
-  // A failed reload leaves earlier versions cached; they are not shown as current.
-  const list = versionsQuery.isError ? undefined : versionsQuery.data;
+  // Kept after a failed reload: saved versions never change, only a newer one may be missing.
+  const list = versionsQuery.data;
+  const upToDate = !versionsQuery.isError;
   const options = useMemo(
     () =>
       buildCodeVersionOptions({
@@ -301,8 +312,9 @@ export function useCodeFileHistory({
         publishedVersion,
         users: authorsQuery.data ?? [],
         usersState: authorsQuery.data ? 'ready' : authorsQuery.isLoading ? 'loading' : 'failed',
+        upToDate,
       }),
-    [authorsQuery.data, authorsQuery.isLoading, list, publishedVersion],
+    [authorsQuery.data, authorsQuery.isLoading, list, publishedVersion, upToDate],
   );
   return {
     options,

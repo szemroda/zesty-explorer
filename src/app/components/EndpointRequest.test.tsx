@@ -58,6 +58,7 @@ function renderPanel(
       state={state}
       file={current}
       files={[current, helpers]}
+      opensOnSource={false}
       hosts={{ ...hosts, ...(state === 'published' && { baseUrls: [] }), ...hostOverrides }}
     >
       <p>Source view</p>
@@ -223,6 +224,29 @@ describe('EndpointRequest', () => {
     expect(screen.getByRole('region', { name: 'Response' })).toHaveTextContent(
       'Send the request to see its response here',
     );
+  });
+
+  it('tells a response from one that a newer version or leaving the file made out of date', async () => {
+    const file = endpoint('11-versions', '[]');
+    let answer: (response: Response) => void = () => {};
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (answer = resolve)));
+    const first = renderPanel(file);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible());
+    answer(new Response('["old"]', { headers: { 'Content-Type': 'application/json' } }));
+    expect(await screen.findByRole('button', { name: /^Response 200/ })).toBeInTheDocument();
+
+    first.rerenderWith({ ...file, version: 2 });
+    expect(
+      screen.getAllByText('Sent while version 1 was selected. Send again to check version 2.')[0],
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    first.unmount();
+    // It opens on the pane that was left.
+    renderPanel({ ...file, version: 2 });
+    expect(screen.getByText(/cancelled when you left the file/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Send again' })).toBeEnabled();
   });
 
   it('restores its form, and a refreshed source only adds new suggestions', () => {

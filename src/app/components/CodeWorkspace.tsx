@@ -1,7 +1,7 @@
 // The Code tab: every `/web/views` file of the instance and the selected file's explained source.
 import { ArrowLeft, ExternalLink, FileCode2, FileQuestion, History, Search } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   CodeFile,
   CodeFileZuid,
@@ -40,24 +40,27 @@ import {
   type CodeCredentials,
   type WebEngineBaseUrlsResult,
 } from '../hooks/useCodeFiles';
-import { listKeys } from '../lib/list-keys';
-import { cn } from '../lib/utils';
+import type { VersionNumberPair } from '../item-version-comparison';
+import { useCutFileName } from '../hooks/useCutFileName';
+import { useSlashKey } from '../hooks/useSlashKey';
 import { CodeFileHistory } from './CodeFileHistory';
-import { CodeSourceView, type SourcePresentation } from './CodeSourceView';
+import { CodeSourceView, type CallSite, type SourcePresentation } from './CodeSourceView';
 import { EndpointRequest } from './EndpointRequest';
+import { FileName } from './FileName';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
+import { RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
 import { TooltipTrigger } from './ui/tooltip';
 import { Card, CardContent, CardFooter, CardHeader } from './ui/card';
 import { Input } from './ui/input';
+import { Kbd } from './ui/kbd';
 import { Skeleton } from './ui/skeleton';
+import { CodeFileList } from './CodeFileList';
 
-interface CallSite {
-  readonly fileId: CodeFileZuid;
-  readonly fileName: string;
-  readonly target: string;
+function byFileName(left: CodeFile, right: CodeFile): number {
+  return left.fileName.localeCompare(right.fileName, 'en', { numeric: true, sensitivity: 'base' });
 }
 
 interface CodeWorkspaceProps {
@@ -89,17 +92,27 @@ export function CodeWorkspace({
 }: CodeWorkspaceProps) {
   const [presentation, setPresentation] = useState<SourcePresentation>('formatted');
   // Include navigation history; the top entry is where "Back" returns to.
-  const [callSites, setCallSites] = useState<readonly CallSite[]>([]);
-  const [returnPin, setReturnPin] = useState<string>();
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [callSites, setCallSites] = useState<
+    readonly (CallSite &
+      Pick<CodeFile, 'fileName' | 'version'> & { readonly fileId: CodeFileZuid })[]
+  >([]);
+  const [returnTo, setReturnTo] = useState<CallSite>();
+  // Whether the file Back returned to changed since, which may have moved its include.
+  const [callerChanged, setCallerChanged] = useState(false);
+  // Code history opens on the shown version, or on a comparison.
+  const [history, setHistory] = useState<{ readonly compare?: VersionNumberPair }>();
   const { state, fileId } = selection;
+  const fileList = useRef<HTMLDivElement>(null);
+  const fileFilterInput = useRef<HTMLInputElement>(null);
+  const fileArea = useRef<HTMLElement>(null);
   const queryClient = useQueryClient();
   // A call site belongs to the version the user came from, so switching code states drops it.
   const [shownState, setShownState] = useState(state);
   if (state !== shownState) {
     setShownState(state);
     setCallSites([]);
-    setReturnPin(undefined);
+    setReturnTo(undefined);
+    setCallerChanged(false);
   }
 
   useEffect(
@@ -109,23 +122,20 @@ export function CodeWorkspace({
 
   // The file list always comes from the latest saved files, which include unpublished ones.
   const latest = useCodeFiles({ api, instance, state: 'latest', credentials, enabled: true });
-  const selectedInLatest = latest.list?.files.find((file) => file.id === fileId);
-  const published = useCodeFiles({
-    api,
-    instance,
-    state: 'published',
-    credentials,
-    // Code history marks the published version.
-    enabled:
-      state === 'published' || historyOpen || Boolean(latest.list && fileId && !selectedInLatest),
-  });
+  const publishedFilesQuery = { api, instance, state: 'published', credentials } as const;
+  const published = useCodeFiles({ ...publishedFilesQuery, enabled: state === 'published' });
   const stateQuery = state === 'latest' ? latest : published;
   const otherQuery = state === 'latest' ? published : latest;
-  const selected = stateQuery.list?.files.find((file) => file.id === fileId);
+  const stateFiles = stateQuery.list?.files;
+  const selected = stateFiles?.find((file) => file.id === fileId);
   const otherState: CodeState = state === 'latest' ? 'published' : 'latest';
   const inOtherState = otherQuery.list?.files.find((file) => file.id === fileId);
+  // After a failed refresh another version may be published by now.
+  const publishedFiles = published.error ? undefined : published.list?.files;
+  const publishedFile = publishedFiles?.find((file) => file.id === fileId);
   // Names the file even when the selected code state has no version of it.
   const named = selected ?? inOtherState;
+  const format = named && fileFormatLabel(named.fileName);
   const hosts = useWebEngineBaseUrls({
     api,
     instance,
@@ -133,6 +143,8 @@ export function CodeWorkspace({
     credentials,
     enabled: selected !== undefined && isEndpoint(selected),
   });
+  // The file header says which version is published. Asked after the hosts, which Send waits for.
+  useCodeFiles({ ...publishedFilesQuery, enabled: Boolean(latest.list && fileId) });
   const authenticationFailed = [
     latest.error,
     published.error,
@@ -145,19 +157,23 @@ export function CodeWorkspace({
   }, [authenticationFailed, onAuthenticationFailure]);
 
   const select = (next: CodeSelection) => {
-    setReturnPin(undefined);
+    setReturnTo(undefined);
+    setCallerChanged(false);
     onSelectionChange(next);
+  };
+  // The button that asked for it goes away, so focus moves to what it opened.
+  const viewState = (next: CodeState, id: CodeFileZuid) => {
+    select({ state: next, fileId: id });
+    fileArea.current?.focus({ preventScroll: true });
   };
   const openFromList = (id: CodeFileZuid) => {
     setCallSites([]);
     select({ state, fileId: id });
   };
-  const openSnippet = (snippetId: CodeFileZuid, callSite: string) => {
+  const openSnippet = (snippetId: CodeFileZuid, callSite: CallSite) => {
     if (!fileId || !selected) return;
-    setCallSites((current) => [
-      ...current,
-      { fileId, fileName: selected.fileName, target: callSite },
-    ]);
+    const { fileName, version } = selected;
+    setCallSites((current) => [...current, { ...callSite, fileId, fileName, version }]);
     select({ state, fileId: snippetId });
   };
   const returnToCallSite = () => {
@@ -165,16 +181,13 @@ export function CodeWorkspace({
     if (!callSite) return;
     setCallSites((current) => current.slice(0, -1));
     onSelectionChange({ state, fileId: callSite.fileId });
-    setReturnPin(callSite.target);
+    const caller = stateFiles?.find((file) => file.id === callSite.fileId);
+    const changed = caller !== undefined && caller.version !== callSite.version;
+    setCallerChanged(changed);
+    setReturnTo(changed ? { openedFrom: 'source' } : callSite);
   };
 
-  const files = useMemo(
-    () =>
-      [...(latest.list?.files ?? [])].sort((left, right) =>
-        left.fileName.localeCompare(right.fileName, 'en', { numeric: true, sensitivity: 'base' }),
-      ),
-    [latest.list],
-  );
+  const files = useMemo(() => [...(latest.list?.files ?? [])].sort(byFileName), [latest.list]);
   const collections = useMemo(
     () =>
       (catalog?.collections ?? []).map((entry): CodeCollection => ({
@@ -192,8 +205,26 @@ export function CodeWorkspace({
     () => files.filter((file) => codeFileMatches(file, fileFilter)),
     [fileFilter, files],
   );
-  const fileList = useRef<HTMLUListElement>(null);
-  const fileFilterInput = useRef<HTMLInputElement>(null);
+  // A failed refresh leaves the files loaded before it; only a first load has nothing to show.
+  const shownQueries = state === 'latest' ? [latest] : [stateQuery, latest];
+  const outdated = shownQueries.filter(({ error, list }) => error && list);
+  const unloaded = fileId ? stateQuery : (shownQueries.find(({ error }) => error) ?? latest);
+  const loadError = unloaded.list ? undefined : unloaded.error;
+
+  // The error and its button go away while this loads. The file area holds focus meanwhile, and
+  // hands it on unless the user has moved.
+  const retryFirstLoad = async () => {
+    const area = fileArea.current;
+    area?.focus({ preventScroll: true });
+    const loaded = await unloaded.refresh();
+    if (document.activeElement !== area) return;
+    requestAnimationFrame(() => {
+      if (!loaded) area?.querySelector<HTMLElement>('[data-retry]')?.focus();
+      else if (!fileId) fileFilterInput.current?.focus();
+    });
+  };
+
+  useSlashKey(fileFilterInput, true, () => fileFilterInput.current?.select());
 
   return (
     <div className="grid h-[calc(100vh-72px)] min-h-0 grid-cols-[16rem_minmax(0,1fr)]">
@@ -217,16 +248,18 @@ export function CodeWorkspace({
             />
             <Input
               ref={fileFilterInput}
-              className="h-8 pl-8 text-xs"
+              className="peer h-8 pr-8 pl-8 text-xs"
               type="search"
               aria-label="Filter code files"
+              aria-keyshortcuts="/"
               placeholder="Filter by name or URL"
               value={fileFilter}
               onChange={(event) => onFileFilterChange(event.target.value)}
               // ArrowDown moves from the filter into the files it left; Enter opens the first.
               onKeyDown={(event) => {
-                const first = listedFiles[0];
-                if (event.key === 'Enter' && first) {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  const [first] = listedFiles;
+                  if (!first) return;
                   event.preventDefault();
                   openFromList(first.id);
                   return;
@@ -238,9 +271,13 @@ export function CodeWorkspace({
                 target.focus();
               }}
             />
+            <Kbd className="pointer-events-none absolute right-2.5 hidden peer-placeholder-shown:not-peer-focus:block">
+              /
+            </Kbd>
           </label>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+        {/* Positioned, so the names hidden for screen readers scroll with it, not the page. */}
+        <div className="relative min-h-0 flex-1 overflow-auto px-3 pb-3">
           {latest.isLoading ? (
             <div className="grid gap-2 px-2" aria-label="Loading code files">
               {Array.from({ length: 8 }, (_, index) => (
@@ -248,12 +285,15 @@ export function CodeWorkspace({
               ))}
             </div>
           ) : null}
-          {latest.error ? (
-            <div className="text-muted-foreground grid gap-2 px-2 text-xs" role="alert">
-              <p>{latest.error.message}</p>
-              <Button variant="outline" size="sm" onClick={() => void latest.refresh()}>
-                Retry
-              </Button>
+          {latest.error && !latest.list ? (
+            <div className="text-muted-foreground grid gap-2 px-2 text-xs">
+              <p>Files couldn’t load.</p>
+              {/* Otherwise the error beside the list says why and offers Retry. */}
+              {loadError === latest.error ? null : (
+                <Button variant="outline" size="sm" onClick={() => void latest.refresh()}>
+                  Retry
+                </Button>
+              )}
             </div>
           ) : null}
           {latest.list?.warning ? (
@@ -275,29 +315,54 @@ export function CodeWorkspace({
             ref={fileList}
             files={listedFiles}
             openId={fileId}
+            filtered={listedFiles.length < files.length}
             onOpen={openFromList}
             onLeaveTop={() => fileFilterInput.current?.focus()}
           />
         </div>
       </nav>
 
-      <section className="flex min-h-0 min-w-0 flex-col gap-3 p-4 lg:px-6">
+      <section
+        ref={fileArea}
+        tabIndex={-1}
+        className="flex min-h-0 min-w-0 flex-col gap-3 p-4 outline-none lg:px-6"
+      >
+        {outdated.length > 0 ? (
+          <div
+            className="flex items-center justify-between gap-4 rounded-md border border-warning-border bg-warning px-3 py-1.5 text-xs text-warning-foreground"
+            role="status"
+          >
+            <span>
+              <strong>Couldn’t refresh the code files.</strong> Showing the ones loaded earlier.
+            </span>
+            <RetryButton
+              onRetry={async () => {
+                await Promise.all(outdated.map(({ refresh }) => refresh()));
+              }}
+              finalFocus={fileArea}
+            />
+          </div>
+        ) : null}
         {named ? (
-          <div className="flex min-h-7 flex-wrap items-center gap-3">
-            <h2 className="min-w-0 truncate font-mono text-base font-semibold">{named.fileName}</h2>
-            <Badge variant="secondary">{fileTypeLabel(named)}</Badge>
-            <Badge variant="outline">{fileFormatLabel(named.fileName)}</Badge>
-            {selected ? (
-              <span className="text-muted-foreground text-xs">
-                {codeStateLabels[state]} · version {selected.version}
-              </span>
-            ) : null}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={() => setHistoryOpen(true)}
-            >
+          <div className="flex items-start gap-3">
+            <div className="@container flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <FileHeading name={named.fileName} />
+              <Badge variant="secondary">{fileTypeLabel(named)}</Badge>
+              {format ? <Badge variant="outline">{format}</Badge> : null}
+              {selected ? (
+                <span className="text-muted-foreground text-xs">
+                  {codeStateLabels[state]} · version {selected.version}
+                  {state === 'latest' && publishedFiles ? (
+                    <PublishedNote
+                      latest={selected.version}
+                      published={publishedFile?.version}
+                      onCompare={(compare) => setHistory({ compare })}
+                    />
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setHistory({})}>
               <History size={14} aria-hidden="true" />
               History
             </Button>
@@ -319,7 +384,7 @@ export function CodeWorkspace({
             </TooltipTrigger>
           </div>
         ) : null}
-        {historyOpen && named ? (
+        {history && named ? (
           <CodeFileHistory
             key={named.id}
             api={api}
@@ -333,13 +398,28 @@ export function CodeWorkspace({
             }}
             toneFor={toneFor}
             shownVersion={selected?.version}
-            publishedVersion={published.list?.files.find((file) => file.id === named.id)?.version}
+            publishedVersion={publishedFile?.version}
+            publicationStatus={{
+              isLoading: published.isLoading,
+              isLoaded: publishedFiles !== undefined,
+              error: published.error,
+              retry: published.refresh,
+            }}
             initialPresentation={presentation}
-            onClose={() => setHistoryOpen(false)}
+            initialPair={history.compare}
+            onClose={() => setHistory(undefined)}
             onAuthenticationFailure={onAuthenticationFailure}
           />
         ) : null}
 
+        {callerChanged ? (
+          <p
+            className="border-border bg-muted/40 text-muted-foreground rounded-md border px-3 py-1.5 text-xs"
+            role="status"
+          >
+            This file changed since you left it, so the include you opened may have moved.
+          </p>
+        ) : null}
         {callSites.length ? (
           <div className="border-border bg-muted/40 flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs">
             <span className="text-muted-foreground">
@@ -347,37 +427,72 @@ export function CodeWorkspace({
               <code className="text-foreground">{callSites.at(-1)!.fileName}</code>. Its analysis
               does not include this snippet.
             </span>
-            <Button variant="ghost" size="sm" className="ml-auto h-7" onClick={returnToCallSite}>
+            {/* Remounts for a snippet opened from a snippet, to take focus again. */}
+            <Button
+              key={callSites.length}
+              variant="ghost"
+              size="sm"
+              className="ml-auto h-7"
+              autoFocus={!returnTo}
+              onClick={returnToCallSite}
+            >
               <ArrowLeft size={14} aria-hidden="true" /> Back to call site
             </Button>
           </div>
         ) : null}
 
         <div className="min-h-0 flex-1">
-          {stateQuery.error ? (
-            <CodeError error={stateQuery.error} onRetry={() => void stateQuery.refresh()} />
+          {loadError ? (
+            <CodeError error={loadError} onRetry={() => void retryFirstLoad()} />
           ) : !fileId ? (
-            <Empty
-              title="Choose a file"
-              description="Select a file on the left to see its source, what it uses, and how it works."
-            />
+            latest.isLoading ? (
+              <Skeleton className="h-full min-h-64" />
+            ) : files.length === 0 ? (
+              <Empty
+                title="No code files"
+                description="Zesty returned no templates, snippets, or endpoints for this instance."
+              />
+            ) : listedFiles.length === 0 ? (
+              <Empty
+                title="No files match"
+                description={`None of the ${files.length} files matches “${fileFilter.trim()}”.`}
+                action={
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      onFileFilterChange('');
+                      fileFilterInput.current?.focus();
+                    }}
+                  >
+                    Clear filter
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty
+                title="Choose a file"
+                description="Select a file on the left to see its source, what it uses, and how it works."
+              />
+            )
           ) : selected ? (
             <ExplainedFile
-              key={`${selected.id}:${state}`}
+              // The depth sets a snippet that includes itself apart from the file it opened from.
+              key={`${selected.id}:${state}:${callSites.length}`}
               api={api}
               instance={instance}
               credentials={credentials}
               state={state}
               file={selected}
-              files={files}
-              stateFiles={stateQuery.list?.files ?? []}
+              files={stateFiles ?? []}
+              {...(state === 'published' ? { latestFiles: files } : {})}
               hosts={hosts}
               collections={collections}
               toneFor={toneFor}
               presentation={presentation}
               onPresentationChange={setPresentation}
-              {...(returnPin ? { initialPinned: returnPin } : {})}
+              {...(returnTo ? { returnTo } : {})}
               onOpenSnippet={openSnippet}
+              onViewLatest={(id) => viewState('latest', id)}
               onOpenCollection={onOpenCollection}
             />
           ) : stateQuery.isLoading || otherQuery.isLoading ? (
@@ -385,9 +500,9 @@ export function CodeWorkspace({
           ) : inOtherState ? (
             <Empty
               title={`No ${codeStateLabels[state].toLowerCase()} version`}
-              description={`${inOtherState.fileName} has no ${codeStateLabels[state].toLowerCase()} version. Zesty Explorer does not switch code states for you.`}
+              description={`${inOtherState.fileName} has only a ${codeStateLabels[otherState].toLowerCase()} version.`}
               action={
-                <Button variant="outline" onClick={() => select({ state: otherState, fileId })}>
+                <Button variant="outline" onClick={() => viewState(otherState, fileId)}>
                   View {codeStateLabels[otherState].toLowerCase()}
                 </Button>
               }
@@ -411,88 +526,59 @@ interface ExplainedFileProps {
   readonly credentials: CodeCredentials;
   readonly state: CodeState;
   readonly file: CodeFile;
-  /** Every file by its latest saved name, for resolving includes in the explanation. */
-  readonly files: readonly CodeFileSummary[];
-  /** The files of the selected code state, for an endpoint's request form. */
-  readonly stateFiles: readonly CodeFile[];
+  /** The files of the selected code state, which includes name. */
+  readonly files: readonly CodeFile[];
+  /** The latest saved files, when the selected code state is another one. */
+  readonly latestFiles?: readonly CodeFileSummary[];
   readonly hosts: WebEngineBaseUrlsResult;
   readonly collections: readonly CodeCollection[];
   readonly toneFor: ToneLookup;
   readonly presentation: SourcePresentation;
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
-  readonly initialPinned?: string;
-  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: string) => void;
+  readonly returnTo?: CallSite;
+  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
+  readonly onViewLatest: (fileId: CodeFileZuid) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
-/**
- * The listed files as one Tab stop: the last focused file, else the open one, else the first.
- * Arrow keys, Home and End move between files; a real instance lists hundreds.
- */
-function CodeFileList({
-  ref,
-  files,
-  openId,
-  onOpen,
-  onLeaveTop,
+// Says after the latest version what is published, which is what a site serves.
+function PublishedNote({
+  latest,
+  published,
+  onCompare,
 }: {
-  readonly ref: Ref<HTMLUListElement>;
-  /** ArrowUp on the first file, e.g. back to the filter above. */
-  readonly onLeaveTop: () => void;
-  readonly files: readonly Pick<CodeFile, 'id' | 'type' | 'fileName'>[];
-  readonly openId: CodeFileZuid | undefined;
-  readonly onOpen: (id: CodeFileZuid) => void;
+  readonly latest: number;
+  readonly published: number | undefined;
+  readonly onCompare: (pair: VersionNumberPair) => void;
 }) {
-  // A focused file is the Tab stop only until another file opens; then the open one is.
-  const [focus, setFocus] = useState<{
-    readonly id: CodeFileZuid;
-    readonly openId: CodeFileZuid | undefined;
-  }>();
-  const focusedId = focus && focus.openId === openId ? focus.id : undefined;
-  const keysHint = useId();
-  const listed = (id: CodeFileZuid | undefined) =>
-    id !== undefined && files.some((file) => file.id === id);
-  const tabStop = listed(focusedId) ? focusedId : listed(openId) ? openId : files[0]?.id;
+  if (published === undefined) return ' · not published';
+  if (published === latest) return ' · published';
   return (
     <>
-      <span id={keysHint} hidden>
-        Arrow keys move between files.
-      </span>
-      <ul
-        ref={ref}
-        className="grid gap-0.5"
-        onKeyDown={(event) => {
-          const move = listKeys[event.key];
-          if (!move) return;
-          const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>('button')];
-          const index = buttons.indexOf(event.target as HTMLElement);
-          if (index < 0) return;
-          event.preventDefault();
-          if (index === 0 && event.key === 'ArrowUp') onLeaveTop();
-          else buttons[move(index, buttons.length)]?.focus();
-        }}
+      {' · '}
+      <TooltipTrigger
+        text={`Compare published version ${published} with latest version ${latest}`}
+        render={<button type="button" />}
+        className="text-foreground/80 hover:text-foreground focus-visible:ring-ring/45 rounded-sm underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-2"
+        onClick={() => onCompare({ before: published, after: latest })}
       >
-        {files.map((file) => (
-          <li key={file.id}>
-            <button
-              type="button"
-              tabIndex={file.id === tabStop ? 0 : -1}
-              onFocus={() => setFocus({ id: file.id, openId })}
-              aria-describedby={keysHint}
-              onClick={() => onOpen(file.id)}
-              aria-current={file.id === openId ? 'true' : undefined}
-              className={cn(
-                'hover:bg-surface-menu-hover focus-visible:ring-ring/45 grid w-full rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2',
-                file.id === openId && 'bg-surface-menu-hover ring-primary/40 ring-1 ring-inset',
-              )}
-            >
-              <span className="truncate font-mono text-xs">{file.fileName}</span>
-              <span className="text-muted-foreground text-[11px]">{fileTypeLabel(file)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+        published version {published}
+      </TooltipTrigger>
     </>
+  );
+}
+
+function FileHeading({ name }: { readonly name: string }) {
+  const { cut, measure } = useCutFileName();
+  return (
+    <TooltipTrigger
+      text={cut ? name : undefined}
+      render={<h2 />}
+      onPointerEnter={measure}
+      className="max-w-full min-w-0 font-mono text-base font-semibold"
+    >
+      <FileName name={name} />
+    </TooltipTrigger>
   );
 }
 
@@ -505,18 +591,19 @@ function ExplainedFile({
   state,
   file,
   files,
-  stateFiles,
+  latestFiles,
   hosts,
   collections,
   toneFor,
   presentation,
   onPresentationChange,
-  initialPinned,
+  returnTo,
   onOpenSnippet,
+  onViewLatest,
   onOpenCollection,
 }: ExplainedFileProps) {
   const [requested, setRequested] = useState<readonly ModelZuid[]>([]);
-  const { schemas, isLoading } = useCodeSchemas({
+  const { schemas, isLoading, failed, retryFailed } = useCodeSchemas({
     api,
     instance,
     modelZuids: requested,
@@ -529,9 +616,10 @@ function ExplainedFile({
         collections,
         schemas,
         files,
+        ...(latestFiles ? { latestFiles } : {}),
         ...(file.contentModelZuid ? { boundModelZuid: file.contentModelZuid } : {}),
       }),
-    [collections, document, file.contentModelZuid, files, schemas],
+    [collections, document, file.contentModelZuid, files, latestFiles, schemas],
   );
   const missing = analysis.wantedModels.filter((modelZuid) => !requested.includes(modelZuid));
   if (missing.length) setRequested([...requested, ...missing]);
@@ -546,7 +634,9 @@ function ExplainedFile({
     [analysis.annotations, document, mode],
   );
 
-  const source = (
+  const source = !file.code.trim() ? (
+    <Empty title="This file is empty" description={`Version ${file.version} has no code.`} />
+  ) : (
     <CodeSourceView
       analysis={analysis}
       code={file.code}
@@ -554,16 +644,26 @@ function ExplainedFile({
       formatted={formatted}
       presentation={presentation}
       onPresentationChange={onPresentationChange}
-      {...(initialPinned ? { initialPinned } : {})}
+      {...(returnTo ? { returnTo } : {})}
       fieldsLoading={isLoading || missing.length > 0}
+      // A schema this version of the file no longer needs may have failed too.
+      {...(failed && analysis.wantedModels.length > 0 ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}
       onOpenSnippet={onOpenSnippet}
+      onViewLatest={onViewLatest}
       onOpenCollection={onOpenCollection}
     />
   );
   if (!isEndpoint(file)) return source;
   return (
-    <EndpointRequest instance={instance} state={state} file={file} files={stateFiles} hosts={hosts}>
+    <EndpointRequest
+      instance={instance}
+      state={state}
+      file={file}
+      files={files}
+      hosts={hosts}
+      opensOnSource={returnTo !== undefined}
+    >
       {source}
     </EndpointRequest>
   );
@@ -606,14 +706,14 @@ function CodeError({
       role="alert"
     >
       <CardHeader>
-        <h3 className="text-lg font-semibold">Code files could not load</h3>
+        <h3 className="text-lg font-semibold">Code files couldn’t load</h3>
         <p className="text-muted-foreground text-sm">{error.message}</p>
       </CardHeader>
       <CardContent>
         <ErrorTechnicalDetails error={error} />
       </CardContent>
       <CardFooter>
-        <Button variant="outline" onClick={onRetry}>
+        <Button variant="outline" data-retry="" onClick={onRetry}>
           Retry
         </Button>
       </CardFooter>

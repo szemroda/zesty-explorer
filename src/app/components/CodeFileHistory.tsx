@@ -1,6 +1,6 @@
 // Code history: previews and compares saved versions of a code file, laid out like item history.
 import { ExternalLink, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeFileZuid, InstanceReference } from '../../domain';
 import type { CodeFileApi, ItemVersionApi } from '../../zesty-api';
 import {
@@ -11,6 +11,7 @@ import {
   type VersionSource,
 } from '../code-file-history';
 import { managerCodeFileUrl, type ToneLookup } from '../code-presentation';
+import type { VersionPreviewResource } from '../hooks/useItemVersionPreview';
 import { useCodeFileHistory, type CodeCredentials } from '../hooks/useCodeFiles';
 import {
   countChangedLines,
@@ -19,17 +20,16 @@ import {
   type SideBySideRow,
   type VersionNumberPair,
 } from '../item-version-comparison';
-import {
-  authorLabel,
-  matchesVersionPreviewOption,
-  savedDescription,
-} from '../item-version-preview';
-import { cn } from '../lib/utils';
-import { IndentGuides, LineTokens, type SourcePresentation } from './CodeSourceView';
+import { authorLabel, savedDescription, searchVersionOptions } from '../item-version-preview';
+import type { SourcePresentation } from './CodeSourceView';
+import { HistoryNotices, NoVersionsFound } from './HistoryNotices';
+import { SourceLines } from './SourceLines';
+import { CopyButton } from './CopyButton';
 import { SideBySideComparison } from './ItemVersionComparison';
 import {
+  HistoryPaneBody,
+  HistoryPaneHeader,
   ModeToggle,
-  ResourceNotice,
   VersionBadges,
   VersionCardList,
   SavedVersionsSidebar,
@@ -52,7 +52,10 @@ interface CodeFileHistoryProps {
   /** The version open in the Code tab, previewed first. */
   readonly shownVersion: number | undefined;
   readonly publishedVersion: number | undefined;
+  readonly publicationStatus: VersionPreviewResource;
   readonly initialPresentation: SourcePresentation;
+  /** Versions to open on, compared. */
+  readonly initialPair: VersionNumberPair | undefined;
   readonly onClose: () => void;
   readonly onAuthenticationFailure: () => void;
 }
@@ -76,17 +79,21 @@ export function CodeFileHistory({
   toneFor,
   shownVersion,
   publishedVersion,
+  publicationStatus,
   initialPresentation,
+  initialPair,
   onClose,
   onAuthenticationFailure,
 }: CodeFileHistoryProps) {
   const [presentation, setPresentation] = useState(initialPresentation);
   const [search, setSearch] = useState('');
-  // Focus starts in the version search, as in item details.
+  // Focus starts in the version search, as in item details, or on the compared versions.
   const searchInput = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<HistoryMode>('view');
+  const beforeSelect = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const [mode, setMode] = useState<HistoryMode>(initialPair ? 'compare' : 'view');
   const [selectedNumber, setSelectedNumber] = useState(shownVersion);
-  const [chosenPair, setChosenPair] = useState<VersionNumberPair>();
+  const [chosenPair, setChosenPair] = useState(initialPair);
   const history = useCodeFileHistory({
     api,
     instance,
@@ -102,12 +109,9 @@ export function CodeFileHistory({
   }, [authenticationFailed, onAuthenticationFailure]);
 
   const { options } = history;
-  const visibleOptions = useMemo(
-    () => options.filter((option) => matchesVersionPreviewOption(option, search)),
-    [options, search],
-  );
+  const visibleOptions = useMemo(() => searchVersionOptions(options, search), [options, search]);
   const selected = options.find((option) => option.number === selectedNumber) ?? options[0];
-  const historyLoaded = !history.versions.isLoading && !history.versions.error;
+  const historyLoaded = history.versions.isLoaded;
   const pair = useMemo(
     () =>
       mode === 'compare' && historyLoaded
@@ -115,16 +119,24 @@ export function CodeFileHistory({
         : undefined,
     [chosenPair, historyLoaded, mode, options, selected?.number],
   );
+  // The dialog holds focus until the versions to choose from arrive.
+  const pairShown = pair !== undefined;
+  useEffect(() => {
+    if (pairShown && document.activeElement === popup.current) beforeSelect.current?.focus();
+  }, [pairShown]);
   const selectedSource = useMemo(
     () => (selected ? versionSource(file.fileName, selected.code, context) : undefined),
     [context, file.fileName, selected],
   );
+  const shownText = useCallback(
+    (option: CodeVersionOption) =>
+      presentation === 'saved' ? option.code : formattedText(file.fileName, option.code),
+    [file.fileName, presentation],
+  );
   const rows = useMemo(() => {
     if (!pair) return undefined;
-    const text = (option: CodeVersionOption) =>
-      presentation === 'saved' ? option.code : formattedText(file.fileName, option.code);
-    return diffTextSideBySide(text(pair.before), text(pair.after));
-  }, [file.fileName, pair, presentation]);
+    return diffTextSideBySide(shownText(pair.before), shownText(pair.after));
+  }, [pair, shownText]);
   const content =
     mode === 'view' ? (
       selectedSource ? (
@@ -137,15 +149,29 @@ export function CodeFileHistory({
         rows={rows}
         pair={pair}
         identicalMessage={
-          presentation === 'saved'
+          pair.before.code === pair.after.code
             ? 'The sources of these versions are identical.'
-            : 'The sources of these versions differ only in whitespace outside strings.'
+            : 'These versions differ only in whitespace outside strings. Switch to As saved to see it.'
         }
       />
     ) : null;
-  function selectMode(next: HistoryMode) {
-    setMode(next);
-    setChosenPair(undefined);
+  const missingVersion =
+    historyLoaded && chosenPair
+      ? [chosenPair.before, chosenPair.after].find(
+          (number) => !options.some((option) => option.number === number),
+        )
+      : undefined;
+  const comparisonUnavailable = history.versions.isLoading
+    ? 'Saved versions are loading…'
+    : !historyLoaded
+      ? 'Saved versions couldn’t load.'
+      : options.length < 2
+        ? 'This file has only one saved version.'
+        : undefined;
+  function previewVersion(number: number) {
+    setSelectedNumber(number);
+    // As in item details, a chosen pair holds until another version is previewed.
+    if (number !== selected?.number) setChosenPair(undefined);
   }
 
   return (
@@ -153,7 +179,13 @@ export function CodeFileHistory({
       <DialogContent
         className="grid h-[min(820px,calc(100vh-32px))] w-[min(1120px,calc(100vw-32px))] grid-rows-[65px_minmax(0,1fr)] gap-0 overflow-hidden p-0"
         aria-labelledby="code-history-title"
-        initialFocus={searchInput}
+        data-over-notices
+        ref={popup}
+        initialFocus={() =>
+          [searchInput.current, beforeSelect.current].find(
+            (control) => control?.disabled === false,
+          ) ?? popup.current
+        }
         showCloseButton={false}
       >
         <DialogHeader className="flex grid-cols-none flex-row items-center justify-between border-b border-border px-4">
@@ -162,10 +194,25 @@ export function CodeFileHistory({
               Code history
             </span>
             <span className="h-4 w-px bg-border" aria-hidden="true" />
-            <DialogTitle id="code-history-title" className="truncate font-mono text-base">
+            <DialogTitle
+              id="code-history-title"
+              className="truncate font-mono text-base"
+              // Previewed whole when cut off.
+              data-cell-text
+            >
               {file.fileName}
             </DialogTitle>
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">{file.id}</span>
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+              <span className="font-mono text-xs">{file.id}</span>
+              <CopyButton
+                iconOnly
+                variant="ghost"
+                size="icon-xs"
+                text={file.id}
+                name="File ZUID"
+                label="Copy file ZUID"
+              />
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <a
@@ -189,60 +236,73 @@ export function CodeFileHistory({
         <div className="grid min-h-0 grid-cols-[285px_minmax(0,1fr)]">
           <SavedVersionsSidebar
             isLoading={history.versions.isLoading}
-            total={history.total}
+            total={historyLoaded ? (search ? options.length : history.total) : undefined}
+            found={visibleOptions.length}
             search={mode === 'view' ? search : undefined}
             onSearchChange={setSearch}
             searchRef={searchInput}
           >
-            {history.versions.error ? (
-              <ResourceNotice
-                label={history.versions.error.message}
-                {...(history.versions.error.kind === 'missing-resource'
-                  ? { recovery: 'Refresh the Code tab to update its file list.' }
-                  : {})}
-                error={history.versions.error}
-                retry={history.versions.retry}
-              />
-            ) : null}
+            <HistoryNotices
+              sources={[
+                {
+                  name: 'Saved versions',
+                  resource: history.versions,
+                  essential: true,
+                  failure: history.versions.error?.message,
+                  recovery:
+                    history.versions.error?.kind === 'missing-resource'
+                      ? 'Refresh the Code tab to update its file list.'
+                      : undefined,
+                },
+                {
+                  name: 'Publication status',
+                  resource: publicationStatus,
+                },
+                { name: 'Authors', resource: history.authors },
+              ]}
+            />
             {history.total > options.length ? (
               <p className="px-2 text-xs text-muted-foreground" role="status">
                 Zesty returned only the newest {options.length} of {history.total} saved versions.
                 Older versions are not listed.
               </p>
             ) : null}
-            {history.authors.error ? (
-              <ResourceNotice
-                label="Authors could not load."
-                error={history.authors.error}
-                retry={history.authors.retry}
-              />
+            {mode === 'compare' && missingVersion !== undefined ? (
+              <p className="px-2 text-xs text-muted-foreground" role="status">
+                Zesty did not return version {missingVersion}, so other versions are compared.
+              </p>
             ) : null}
             {mode === 'compare' ? (
               pair ? (
-                <VersionPairSelect options={options} pair={pair} onChange={setChosenPair} />
-              ) : historyLoaded && options.length === 1 ? (
-                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                  This file has only one saved version.
-                </p>
+                <VersionPairSelect
+                  options={options}
+                  pair={pair}
+                  onChange={setChosenPair}
+                  beforeRef={beforeSelect}
+                />
               ) : null
             ) : (
               <>
                 <VersionCardList
                   options={visibleOptions}
                   selectedNumber={selected?.number}
-                  onSelect={setSelectedNumber}
+                  onSelect={previewVersion}
                 />
                 {options.length > 0 && visibleOptions.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                    No saved versions match this search.
-                  </p>
+                  <NoVersionsFound
+                    historyLoaded
+                    sources={[
+                      ['publication status', publicationStatus],
+                      ['authors', history.authors],
+                    ]}
+                  />
                 ) : null}
               </>
             )}
           </SavedVersionsSidebar>
 
           <section
-            className="min-h-0 overflow-y-auto p-5 md:p-6"
+            className="min-h-0"
             aria-label={mode === 'compare' ? 'Version comparison' : 'Version preview'}
           >
             {historyLoaded && options.length === 0 ? (
@@ -253,56 +313,66 @@ export function CodeFileHistory({
                 Zesty returned no saved versions of this file.
               </p>
             ) : selected ? (
-              <>
-                <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-                  {mode === 'compare' ? (
-                    <div>
-                      <h2 className="text-2xl font-bold">
-                        {pair
-                          ? `Version ${pair.before.number} → ${pair.after.number}`
-                          : 'Compare versions'}
-                      </h2>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {rows ? describeDiff(rows) : 'This file has only one saved version.'}
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div>
-                        <h2 className="text-2xl font-bold">Version {selected.number}</h2>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {savedDescription(selected.savedAt)} · {authorLabel(selected)}
-                        </p>
-                      </div>
-                      <VersionBadges option={selected} />
-                    </>
-                  )}
-                </div>
-
-                <Tabs
-                  value={presentation}
-                  onValueChange={(value) => {
-                    if (isPresentation(value)) setPresentation(value);
-                  }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+              <Tabs
+                className="grid h-full grid-rows-[auto_minmax(0,1fr)] gap-0"
+                value={presentation}
+                onValueChange={(value) => {
+                  if (isPresentation(value)) setPresentation(value);
+                }}
+              >
+                <HistoryPaneHeader
+                  title={
+                    mode === 'view'
+                      ? `Version ${selected.number}`
+                      : pair
+                        ? `Version ${pair.before.number} → ${pair.after.number}`
+                        : 'Compare versions'
+                  }
+                  badges={mode === 'view' ? <VersionBadges option={selected} /> : undefined}
+                  description={
+                    mode === 'view'
+                      ? `${savedDescription(selected.savedAt)} · ${authorLabel(selected)}`
+                      : rows
+                        ? describeDiff(rows)
+                        : comparisonUnavailable
+                  }
+                  toggle={
+                    <ModeToggle
+                      label="Code history mode"
+                      mode={mode}
+                      onChange={setMode}
+                      compareUnavailable={comparisonUnavailable}
+                    />
+                  }
+                  tabs={
                     <TabsList aria-label="Source presentation">
                       <TabsTrigger value="formatted">Formatted</TabsTrigger>
                       <TabsTrigger value="saved">As saved</TabsTrigger>
                     </TabsList>
-                    <ModeToggle
-                      label="Code history mode"
-                      mode={mode}
-                      onChange={selectMode}
-                      compareDisabled={!historyLoaded || options.length < 2}
-                    />
-                  </div>
+                  }
+                  action={
+                    mode === 'view' ? (
+                      <CopyButton
+                        variant="outline"
+                        size="sm"
+                        text={selected.code}
+                        name={`Source of version ${selected.number}`}
+                        label={presentation === 'formatted' ? 'Copy as saved' : 'Copy'}
+                      />
+                    ) : undefined
+                  }
+                />
+                <HistoryPaneBody mode={mode} presentation={presentation} pair={pair}>
                   {/* Only the active panel mounts, so both render the chosen presentation. */}
                   <TabsContent value="formatted">{content}</TabsContent>
                   <TabsContent value="saved">{content}</TabsContent>
-                </Tabs>
-              </>
-            ) : null}
+                </HistoryPaneBody>
+              </Tabs>
+            ) : history.versions.isLoading ? null : (
+              <p className="mx-auto mt-[8vh] max-w-md text-center text-sm text-muted-foreground">
+                Saved versions couldn’t load.
+              </p>
+            )}
           </section>
         </div>
       </DialogContent>
@@ -320,25 +390,13 @@ function VersionSourceLines({
   readonly toneFor: ToneLookup;
 }) {
   const saved = presentation === 'saved';
-  const lines = saved ? source.saved : source.formatted;
   return (
     <div className="mt-3 overflow-auto rounded-lg border border-border bg-surface-recessed py-2 font-mono text-[12px] leading-6 [tab-size:2]">
-      {lines.map((line, index) => (
-        <div key={index} className="flex">
-          <span className="w-12 shrink-0 pr-3 text-right text-muted-foreground/60 select-none">
-            {index + 1}
-          </span>
-          <span
-            className={cn(
-              'min-w-0 pr-4',
-              saved ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
-            )}
-          >
-            <IndentGuides count={line.indent} />
-            <LineTokens line={line} saved={saved} toneFor={toneFor} />
-          </span>
-        </div>
-      ))}
+      <SourceLines
+        lines={saved ? source.saved : source.formatted}
+        saved={saved}
+        toneFor={toneFor}
+      />
     </div>
   );
 }

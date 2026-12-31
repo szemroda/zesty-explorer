@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fixtureItem, type ContentItemVersion } from '../domain';
 import {
   buildVersionPreviewOptions,
-  matchesVersionPreviewOption,
+  searchVersionOptions,
   type BuildVersionPreviewOptionsInput,
 } from './item-version-preview';
 
@@ -84,15 +84,23 @@ describe('item version preview', () => {
       users: [],
       usersState: 'loading',
     });
-    const matches = (query: string) => matchesVersionPreviewOption(option!, query);
+    const matches = (query: string) => searchVersionOptions([option!], query).length > 0;
 
     expect(option?.authorState).toBe('loading');
-    expect(['version 3', 'latest', 'scheduled', 'published'].map(matches)).toEqual([
-      true,
-      true,
-      true,
-      false,
-    ]);
-    expect(matchesVersionPreviewOption({ ...option!, author: 'Morgan Lee' }, 'morgan')).toBe(true);
+    expect(['version 3', 'latest', 'scheduled', 'shown in tables'].every(matches)).toBe(true);
+    expect(matches('published')).toBe(false);
+    expect(searchVersionOptions([{ ...option!, author: 'Morgan Lee' }], 'morgan')).toHaveLength(1);
+  });
+
+  it('finds an exact version number first, or alone when it is written as a version', () => {
+    const options = build({
+      versions: [17, 7, 3].map((number) => version(number, '5-author-two')),
+    });
+    const found = (query: string) =>
+      searchVersionOptions(options, query).map((option) => option.number);
+
+    expect(found('7')).toEqual([7, 17]);
+    expect(found('v7')).toEqual([7]);
+    expect(found('Version 17')).toEqual([17]);
   });
 });

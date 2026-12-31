@@ -1,16 +1,16 @@
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 
 // One tooltip serves every trigger, so long tables don't mount a tooltip per cell.
-const sharedTooltip = TooltipPrimitive.createHandle<string>();
+const sharedTooltip = TooltipPrimitive.createHandle<string | undefined>();
 
 const TooltipProvider = TooltipPrimitive.Provider;
 
-/** Shows `text` in the shared tooltip on hover and keyboard focus. Needs a mounted <SharedTooltip />. */
+/** Shows `text`, if any, in the shared tooltip on hover and keyboard focus. Needs a mounted <SharedTooltip />. */
 function TooltipTrigger({
   text,
   ...props
-}: Omit<TooltipPrimitive.Trigger.Props<string>, 'handle' | 'payload'> & {
-  readonly text: string;
+}: Omit<TooltipPrimitive.Trigger.Props<string | undefined>, 'handle' | 'payload'> & {
+  readonly text: string | undefined;
 }) {
   return <TooltipPrimitive.Trigger handle={sharedTooltip} payload={text} {...props} />;
 }

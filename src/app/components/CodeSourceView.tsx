@@ -1,18 +1,16 @@
 // Annotated source with a "What this code uses" card and a "How it works" card.
 // Hovering an entry or step highlights its source lines; clicking pins it and scrolls to it.
 import {
+  ArrowDown,
+  ArrowUp,
   Braces,
   CircleHelp,
-  Copy,
   Database,
   ExternalLink,
   Globe,
   Info,
   ListOrdered,
-  MessageSquareText,
   Puzzle,
-  Repeat,
-  Split,
   Variable,
 } from 'lucide-react';
 import {
@@ -23,34 +21,45 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
 } from 'react';
 import type { CodeFileZuid, ModelZuid } from '../../domain';
 import {
   matchingLines,
   refCollection,
+  targetNodeId,
   type CodeAnalysis,
   type CollectionAccess,
   type DisplayLine,
-  type DisplayToken,
-  type SnippetUsage,
   type Step,
 } from '../../parsley';
-import {
-  neutralTone,
-  tokenClasses,
-  type CollectionTone,
-  type ToneLookup,
-} from '../code-presentation';
-import { copyText } from '../copy-text';
+import { neutralTone, type CollectionTone, type ToneLookup } from '../code-presentation';
+import { useOffscreenLine, type OffscreenLine } from '../hooks/useOffscreenLine';
+import { isReachable } from '../hooks/useSlashKey';
 import { listKeys } from '../lib/list-keys';
 import { cn } from '../lib/utils';
+import { CopyButton } from './CopyButton';
+import { RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { buttonVariants } from './ui/button-variants';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
-import { TooltipTrigger } from './ui/tooltip';
+import {
+  OpenSnippetButton,
+  PlainEntries,
+  StepContent,
+  UsageEntry,
+  UsageSection,
+} from './CodeUsage';
+import { SourceLines } from './SourceLines';
 
 export type SourcePresentation = 'formatted' | 'saved';
+
+/** An include in this file, and where on the page the user opened its snippet from. */
+export interface CallSite {
+  /** Unset once the file has changed, when the include may be elsewhere. */
+  readonly target?: string;
+  readonly openedFrom: Card | 'source';
+}
 
 interface CodeSourceViewProps {
   readonly analysis: CodeAnalysis;
@@ -60,12 +69,16 @@ interface CodeSourceViewProps {
   readonly formatted: readonly DisplayLine[];
   readonly presentation: SourcePresentation;
   readonly onPresentationChange: (presentation: SourcePresentation) => void;
-  /** Pinned when the view opens, e.g. the include a user returns to. */
-  readonly initialPinned?: string;
+  /** The include a user returns to: pinned and focused when the view opens. */
+  readonly returnTo?: CallSite;
   readonly fieldsLoading: boolean;
+  /** Set when fields failed to load, so the explanation may lack collections they relate to. */
+  readonly onRetryFields?: () => Promise<void>;
   /** Collection colors, shared by every file of the instance. */
   readonly toneFor: ToneLookup;
-  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: string) => void;
+  readonly onOpenSnippet: (fileId: CodeFileZuid, callSite: CallSite) => void;
+  /** Opens the latest version of a file whose published version an include doesn't name. */
+  readonly onViewLatest: (fileId: CodeFileZuid) => void;
   readonly onOpenCollection: (modelZuid: ModelZuid) => void;
 }
 
@@ -93,25 +106,45 @@ export function CodeSourceView({
   formatted,
   presentation,
   onPresentationChange,
-  initialPinned,
+  returnTo,
   fieldsLoading,
+  onRetryFields,
   toneFor,
   onOpenSnippet,
+  onViewLatest,
   onOpenCollection,
 }: CodeSourceViewProps) {
   const [hovered, setHovered] = useState<string>();
-  const [pinned, setPinned] = useState(initialPinned);
-  const active = hovered ?? pinned;
+  const [pinned, setPinned] = useState(returnTo?.target);
   const lines = presentation === 'formatted' ? formatted : saved;
+  // A refresh can bring other source, where a tag's id may belong to another tag.
+  const [shownCode, setShownCode] = useState(code);
+  if (code !== shownCode) {
+    setShownCode(code);
+    setHovered(undefined);
+    if (pinned && (targetNodeId(pinned) || !matchingLines(lines, pinned).size)) {
+      setPinned(undefined);
+    }
+  }
+  const active = hovered ?? pinned;
   const matches = useMemo(
     () => (active ? matchingLines(lines, active) : undefined),
     [active, lines],
   );
   const activeTone = toneForTarget(active, analysis.steps, toneFor);
   const codeRef = useRef<HTMLDivElement>(null);
+  const offscreen = useOffscreenLine(codeRef, matches);
+  const usageCard = useRef<HTMLElement>(null);
+  const notRecognized = useRef<HTMLElement>(null);
   const { usage, steps } = analysis;
   const togglePin = (target: string) =>
     setPinned((current) => (current === target ? undefined : target));
+  const snippetFiles = useMemo(
+    () => new Map(usage.snippets.map(({ target, fileId }) => [target, fileId])),
+    [usage.snippets],
+  );
+  const openInclude = (fileId: CodeFileZuid, include: string) =>
+    onOpenSnippet(fileId, { target: include, openedFrom: 'source' });
   // Each card is one Tab stop: the last focused entry, else the pinned one, else the first.
   // Arrow keys move between its entries, and an entry's own action follows it in Tab order.
   const [focusedTarget, setFocusedTarget] = useState<string>();
@@ -133,20 +166,16 @@ export function CodeSourceView({
   };
   const keysHint = useId();
   // Brings a target's first line into view unless it already is.
-  const reveal = (target: string) => {
-    const first = Math.min(...matchingLines(lines, target));
+  const reveal = (target: string) => revealLine(Math.min(...matchingLines(lines, target)));
+  const revealLine = (index: number) => {
     const container = codeRef.current;
-    const line = container?.querySelector<HTMLElement>(`[data-line="${first}"]`);
+    const line = container?.querySelector<HTMLElement>(`[data-line="${index}"]`);
     if (!container || !line) return;
     const top = line.offsetTop;
     const visible =
       top >= container.scrollTop &&
       top + line.offsetHeight <= container.scrollTop + container.clientHeight;
-    if (!visible)
-      container.scrollTo?.({
-        top: Math.max(0, top - container.clientHeight / 4),
-        behavior: 'smooth',
-      });
+    if (!visible) container.scrollTo?.({ top: Math.max(0, top - container.clientHeight / 4) });
   };
   const entryProps = (target: string, card: Card) => ({
     active: active === target,
@@ -170,12 +199,18 @@ export function CodeSourceView({
     if (pinned) revealPinned(pinned);
   }, [pinned, lines]);
 
+  const returnsToSource = useEffectEvent(() => returnTo?.openedFrom === 'source');
+  useEffect(() => {
+    if (returnsToSource()) codeRef.current?.focus({ preventScroll: true });
+  }, []);
+
   // A click in the source pins without moving focus here, so Escape also clears a pin from
   // anywhere on the page; menus and dialogs handle their own Escape first.
   useEffect(() => {
     if (!pinned) return;
     const clear = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!isReachable(codeRef.current)) return;
       const target = event.target instanceof Element ? event.target : undefined;
       // Escape in a text field leaves the field; it should not clear a highlight out of view.
       if (target?.closest('[role="dialog"], [role="listbox"], [role="menu"], input, textarea')) {
@@ -226,81 +261,87 @@ export function CodeSourceView({
             <ToggleGroupItem value="formatted">Formatted</ToggleGroupItem>
             <ToggleGroupItem value="saved">As saved</ToggleGroupItem>
           </ToggleGroup>
-          <span className="text-muted-foreground ml-auto text-xs">
-            {saved.length} {saved.length === 1 ? 'line' : 'lines'} saved → {formatted.length}{' '}
-            formatted
+          <span className="text-muted-foreground ml-auto text-xs tabular-nums">
+            {lines.length} {lines.length === 1 ? 'line' : 'lines'}
+            {saved.length === formatted.length
+              ? null
+              : presentation === 'formatted'
+                ? ` · ${saved.length} as saved`
+                : ` · ${formatted.length} formatted`}
           </span>
-          <Button
+          {/* Formatted is what shows, but Copy takes the source as saved, so it says so. */}
+          <CopyButton
             variant="ghost"
             size="sm"
-            aria-label="Copy source as saved"
-            onClick={() => void copyText(code, 'Source copied', 'As saved, not formatted.')}
-          >
-            {/* Formatted is what shows, but Copy takes the source as saved, so it says so. */}
-            <Copy size={13} aria-hidden="true" />{' '}
-            {presentation === 'formatted' ? 'Copy as saved' : 'Copy'}
-          </Button>
+            text={code}
+            name="Source"
+            label={presentation === 'formatted' ? 'Copy as saved' : 'Copy'}
+          />
         </div>
-        {/* A Tab stop of its own, so the keyboard can scroll long source. */}
-        <div
-          ref={codeRef}
-          role="region"
-          aria-label="Source lines"
-          tabIndex={0}
-          className="focus-visible:ring-ring/45 relative min-h-0 flex-1 overflow-auto py-2 font-mono text-[12.5px] leading-6 outline-none [tab-size:2] focus-visible:ring-2 focus-visible:ring-inset"
-          data-testid="code-lines"
-        >
-          {lines.map((line, index) => {
-            const matched = matches?.has(index);
-            return (
-              <div
-                key={index}
-                data-line={index}
-                {...(matched ? { 'data-highlighted': '' } : {})}
-                className={cn(
-                  'flex transition-opacity',
-                  matches && !matched && 'opacity-35',
-                  matched && activeTone.row,
-                )}
-              >
-                <span className="text-muted-foreground/60 w-12 shrink-0 pr-3 text-right select-none">
-                  {index + 1}
-                </span>
-                <span
-                  className={cn(
-                    'min-w-0 pr-4',
-                    presentation === 'saved' ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
-                  )}
-                >
-                  <IndentGuides count={line.indent} />
-                  <LineTokens
-                    line={line}
-                    saved={presentation === 'saved'}
-                    toneFor={toneFor}
-                    onSelect={togglePin}
-                  />
-                </span>
-              </div>
-            );
-          })}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* A Tab stop of its own, so the keyboard can scroll long source. */}
+          <div
+            ref={codeRef}
+            role="region"
+            aria-label="Source lines"
+            tabIndex={0}
+            className="focus-visible:ring-ring/45 relative min-h-0 flex-1 scroll-pl-12 overflow-auto py-2 font-mono motion-safe:scroll-smooth text-[12.5px] leading-6 outline-none [tab-size:2] focus-visible:ring-2 focus-visible:ring-inset"
+            data-testid="code-lines"
+          >
+            <SourceLines
+              lines={lines}
+              saved={presentation === 'saved'}
+              matches={matches}
+              matchClassName={activeTone.row}
+              toneFor={toneFor}
+              onSelect={togglePin}
+              snippetFiles={snippetFiles}
+              onOpenInclude={openInclude}
+            />
+          </div>
+          {offscreen ? (
+            <OffscreenLineHint
+              {...offscreen}
+              // Only a pinned highlight stays while the pointer moves here.
+              onGo={
+                active === pinned
+                  ? () => {
+                      codeRef.current?.focus({ preventScroll: true });
+                      revealLine(offscreen.line);
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
         </div>
       </section>
 
-      <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1.25fr)] gap-4 max-xl:grid-cols-2 max-xl:grid-rows-1">
+      <div className="grid min-h-0 grid-rows-[fit-content(45%)_minmax(0,1fr)] gap-4 max-xl:grid-cols-2 max-xl:grid-rows-1">
         <aside
-          className="border-border bg-card flex min-h-0 flex-col gap-4 overflow-auto rounded-xl border p-4"
+          ref={usageCard}
+          tabIndex={-1}
+          className="border-border bg-card flex min-h-0 scroll-pt-20 flex-col gap-3 overflow-auto rounded-xl border px-4 pb-4 outline-none"
           aria-label="What this code uses"
           onKeyDown={moveBetweenEntries}
         >
-          <div>
+          <div className={cardHeader}>
             <h3 className="text-sm font-semibold">What this code uses</h3>
             <p className="text-muted-foreground mt-1 text-xs">
-              Hover, click, or arrow to an entry to find it in the source; Esc clears it.
+              Select an entry to find it in the source. Esc clears it.
             </p>
             <span id={keysHint} hidden>
               Arrow keys move between entries.
             </span>
           </div>
+          {onRetryFields ? (
+            <div
+              className="flex items-center justify-between gap-3 rounded-md border border-warning-border bg-warning px-2.5 py-1.5 text-xs text-warning-foreground"
+              role="status"
+            >
+              Some fields couldn’t load, so related collections may be missing.
+              <RetryButton onRetry={onRetryFields} finalFocus={usageCard} />
+            </div>
+          ) : null}
           {nothingUsed ? (
             <p className="text-muted-foreground text-xs">
               Zesty Explorer found no collections, inputs, variables, snippets, or remote requests
@@ -398,8 +439,10 @@ export function CodeSourceView({
                   actions={
                     <OpenSnippetButton
                       snippet={snippet}
-                      callSite={snippet.target}
+                      callSite={{ target: snippet.target, openedFrom: 'usage' }}
+                      returnTo={returnTo}
                       onOpen={onOpenSnippet}
+                      onViewLatest={onViewLatest}
                     />
                   }
                 >
@@ -424,6 +467,7 @@ export function CodeSourceView({
             <UsageSection
               icon={<CircleHelp size={14} />}
               title="Not recognized"
+              ref={notRecognized}
               count={unrecognizedCount}
             >
               <p className="text-muted-foreground px-2 text-[11px]">
@@ -443,29 +487,29 @@ export function CodeSourceView({
         </aside>
 
         <section
-          className="border-border bg-card flex min-h-0 flex-col gap-3 overflow-auto rounded-xl border p-4"
+          className="border-border bg-card flex min-h-0 scroll-pt-16 flex-col gap-2 overflow-auto rounded-xl border px-4 pb-4"
           aria-label="How it works"
           onKeyDown={moveBetweenEntries}
         >
-          <div>
+          <div className={cardHeader}>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
               <ListOrdered size={15} aria-hidden="true" /> How it works
             </h3>
-            <p className="text-muted-foreground mt-1 text-xs">
-              What the code does, in order. Click a step to jump to it.
-            </p>
+            <p className="text-muted-foreground mt-1 text-xs">What the code does, in order.</p>
           </div>
           {unrecognizedCount ? (
-            <p
-              className="border-border bg-muted/50 text-muted-foreground flex gap-2 rounded-md border px-2.5 py-2 text-xs"
-              role="status"
-            >
-              <Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <span>
-                Partly explained. {unrecognizedCount}{' '}
-                {unrecognizedCount === 1 ? 'part is' : 'parts are'} not recognized; they are marked
-                in the source and listed under Not recognized.
-              </span>
+            <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+              <Info size={14} className="shrink-0" aria-hidden="true" />
+              Partly explained.
+              <button
+                type="button"
+                className="text-foreground focus-visible:ring-ring/45 rounded-sm underline underline-offset-4 outline-none hover:no-underline focus-visible:ring-2"
+                onClick={() =>
+                  notRecognized.current?.querySelector<HTMLElement>('[data-entry]')?.focus()
+                }
+              >
+                {unrecognizedCount} {unrecognizedCount === 1 ? 'part' : 'parts'} not recognized
+              </button>
             </p>
           ) : null}
           {steps.length ? (
@@ -478,8 +522,10 @@ export function CodeSourceView({
                       step.snippet ? (
                         <OpenSnippetButton
                           snippet={step.snippet}
-                          callSite={step.target}
+                          callSite={{ target: step.target, openedFrom: 'steps' }}
+                          returnTo={returnTo}
                           onOpen={onOpenSnippet}
+                          onViewLatest={onViewLatest}
                           className="ml-5"
                         />
                       ) : undefined
@@ -503,6 +549,52 @@ export function CodeSourceView({
 
 type Card = 'usage' | 'steps';
 
+// A card's heading stays while its entries scroll.
+const cardHeader = 'bg-card sticky top-0 z-10 -mx-4 px-4 pt-4 pb-2';
+
+// Says where the closest highlighted line is while none is in view.
+function OffscreenLineHint({
+  line,
+  above,
+  onGo,
+}: OffscreenLine & { readonly onGo: (() => void) | undefined }) {
+  const className = cn(
+    'absolute right-5 h-7 rounded-full shadow-md shadow-black/40',
+    above ? 'top-3' : 'bottom-3',
+  );
+  const Arrow = above ? ArrowUp : ArrowDown;
+  const label = (
+    <>
+      Line {line + 1} <Arrow size={13} aria-hidden="true" />
+    </>
+  );
+  if (onGo) {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        className={className}
+        aria-label={`Go to line ${line + 1}`}
+        onClick={onGo}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <span
+      className={cn(
+        buttonVariants({ variant: 'outline', size: 'sm' }),
+        className,
+        'pointer-events-none',
+      )}
+      aria-hidden="true"
+    >
+      {label}
+    </span>
+  );
+}
+
 // Arrow keys, Home and End move focus between a card's entries.
 function moveBetweenEntries(event: ReactKeyboardEvent<HTMLElement>) {
   const move = listKeys[event.key];
@@ -512,265 +604,4 @@ function moveBetweenEntries(event: ReactKeyboardEvent<HTMLElement>) {
   if (index < 0) return;
   event.preventDefault();
   entries[move(index, entries.length)]?.focus();
-}
-
-export function IndentGuides({ count }: { readonly count: number }) {
-  return Array.from({ length: count }, (_, guide) => (
-    <span
-      key={guide}
-      className="border-divider-emphasis inline-block w-[2ch] border-l"
-      aria-hidden="true"
-    >
-      {' '}
-    </span>
-  ));
-}
-
-// In `As saved`, leading whitespace stays as saved but draws a guide every two columns.
-function SavedIndent({ text }: { readonly text: string }) {
-  const units = text.match(/\t| {2}| /g) ?? [];
-  return units.map((unit, index) => (
-    <span key={index} className={cn(unit !== ' ' && 'border-divider-emphasis border-l')}>
-      {unit}
-    </span>
-  ));
-}
-
-export function LineTokens({
-  line,
-  saved,
-  toneFor,
-  onSelect,
-}: {
-  readonly line: DisplayLine;
-  readonly saved: boolean;
-  readonly toneFor: ToneLookup;
-  /** Unset where tokens only explain themselves, e.g. in code history. */
-  readonly onSelect?: (target: string) => void;
-}) {
-  return line.tokens.map((token, index) => {
-    if (saved && index === 0 && token.kind === 'text') {
-      const indent = /^[ \t]+/.exec(token.text)?.[0];
-      if (indent) {
-        return (
-          <span key={index}>
-            <SavedIndent text={indent} />
-            <TokenSpan
-              token={{ ...token, text: token.text.slice(indent.length) }}
-              toneFor={toneFor}
-              onSelect={onSelect}
-            />
-          </span>
-        );
-      }
-    }
-    return <TokenSpan key={index} token={token} toneFor={toneFor} onSelect={onSelect} />;
-  });
-}
-
-function TokenSpan({
-  token,
-  toneFor,
-  onSelect,
-}: {
-  readonly token: DisplayToken;
-  readonly toneFor: ToneLookup;
-  readonly onSelect: ((target: string) => void) | undefined;
-}) {
-  const collection = refCollection(token.ref);
-  const tone = collection ? toneFor(collection) : undefined;
-  const className = cn(
-    tokenClasses[token.kind],
-    tone && token.kind === 'collection' && cn(tone.text, tone.chip),
-    tone && (token.kind === 'alias' || token.kind === 'field') && tone.text,
-  );
-  if (!token.hint) return <span className={className}>{token.text}</span>;
-  const ref = onSelect ? token.ref : undefined;
-  return (
-    <TooltipTrigger
-      text={token.hint}
-      render={<span />}
-      className={cn(className, ref ? 'cursor-pointer hover:brightness-125' : 'cursor-help')}
-      {...(ref && onSelect ? { onClick: () => onSelect(ref) } : {})}
-    >
-      {token.text}
-    </TooltipTrigger>
-  );
-}
-
-function PlainEntries({
-  icon,
-  title,
-  entries,
-  className,
-  entryProps,
-}: {
-  readonly icon: ReactNode;
-  readonly title: string;
-  readonly entries: readonly {
-    readonly target: string;
-    readonly label: string;
-    readonly detail?: string;
-  }[];
-  readonly className: string;
-  readonly entryProps: (target: string) => UsageEntryState;
-}) {
-  if (!entries.length) return null;
-  return (
-    <UsageSection icon={icon} title={title} count={entries.length}>
-      {entries.map((entry) => (
-        <UsageEntry key={entry.target} {...entryProps(entry.target)}>
-          <code className={className}>{entry.label}</code>
-          {entry.detail ? (
-            <span className="text-muted-foreground ml-2 text-[11px]">{entry.detail}</span>
-          ) : null}
-        </UsageEntry>
-      ))}
-    </UsageSection>
-  );
-}
-
-function OpenSnippetButton({
-  snippet,
-  callSite,
-  onOpen,
-  className,
-}: {
-  readonly snippet: SnippetUsage;
-  readonly callSite: string;
-  readonly onOpen: (fileId: CodeFileZuid, callSite: string) => void;
-  readonly className?: string;
-}) {
-  const fileId = snippet.fileId;
-  if (!fileId) return null;
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className={cn('h-6 px-2 text-[11px]', className)}
-      onClick={() => onOpen(fileId, callSite)}
-    >
-      Open snippet
-    </Button>
-  );
-}
-
-function StepContent({ step, toneFor }: { readonly step: Step; readonly toneFor: ToneLookup }) {
-  const tone = step.collection ? toneFor(step.collection) : undefined;
-  const icons: Readonly<Record<Step['kind'], ReactNode>> = {
-    loop: <Repeat size={12} className={cn('mt-0.5 shrink-0', tone?.text ?? 'text-orange-300')} />,
-    condition: <Split size={12} className="mt-0.5 shrink-0 text-fuchsia-300" />,
-    branch: <Split size={12} className="mt-0.5 shrink-0 text-fuchsia-300" />,
-    assignment: <Variable size={12} className="mt-0.5 shrink-0 text-orange-200" />,
-    include: <Puzzle size={12} className="mt-0.5 shrink-0 text-teal-300" />,
-    note: <MessageSquareText size={12} className="text-muted-foreground mt-0.5 shrink-0" />,
-    unrecognized: <CircleHelp size={12} className="text-muted-foreground mt-0.5 shrink-0" />,
-  };
-  return (
-    <div className="flex gap-1.5">
-      <span aria-hidden="true">{icons[step.kind]}</span>
-      <div className="grid min-w-0 gap-0.5">
-        <p className={cn(step.kind === 'note' ? 'text-muted-foreground italic' : 'font-semibold')}>
-          {step.number ? (
-            <span className="text-muted-foreground mr-1.5 font-mono text-[10px] font-normal">
-              {step.number}
-            </span>
-          ) : null}
-          <span className={step.kind === 'loop' ? tone?.text : undefined}>{step.title}</span>
-        </p>
-        {step.details.map((detail, index) => (
-          <p key={index} className="text-muted-foreground break-words">
-            {detail}
-          </p>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-interface UsageEntryState {
-  readonly active: boolean;
-  readonly pinned: boolean;
-  /** Whether this entry is its card's Tab stop. */
-  readonly tabbable: boolean;
-  /** The id of the text that says arrow keys move between entries. */
-  readonly keysHint: string;
-  readonly onEnter: () => void;
-  readonly onLeave: () => void;
-  readonly onFocus: () => void;
-  readonly onSelect: () => void;
-}
-
-function UsageSection({
-  icon,
-  title,
-  count,
-  children,
-}: {
-  readonly icon: ReactNode;
-  readonly title: string;
-  readonly count: number;
-  readonly children: ReactNode;
-}) {
-  return (
-    <section className="grid gap-1" aria-label={title}>
-      <h4 className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
-        {icon}
-        {title}
-        <span className="text-muted-foreground/70">{count}</span>
-      </h4>
-      {children}
-    </section>
-  );
-}
-
-// Hovering an entry previews its lines; activating it pins them. Actions such as "Open snippet"
-// sit beside the pressable area rather than inside it.
-function UsageEntry({
-  active,
-  pinned,
-  tabbable,
-  keysHint,
-  onEnter,
-  onLeave,
-  onFocus,
-  onSelect,
-  actions,
-  children,
-}: UsageEntryState & { readonly actions?: ReactNode; readonly children: ReactNode }) {
-  return (
-    <div
-      onMouseEnter={onEnter}
-      onMouseLeave={onLeave}
-      className={cn(
-        'hover:bg-surface-menu-hover rounded-md',
-        active && 'bg-surface-menu-hover',
-        pinned && 'ring-primary/50 ring-1',
-      )}
-    >
-      <div
-        role="button"
-        tabIndex={tabbable ? 0 : -1}
-        aria-describedby={keysHint}
-        data-entry=""
-        aria-pressed={pinned}
-        onFocus={() => {
-          onEnter();
-          onFocus();
-        }}
-        onBlur={onLeave}
-        onClick={onSelect}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            onSelect();
-          }
-        }}
-        className="focus-visible:ring-ring/40 cursor-pointer rounded-md px-2 py-1.5 text-xs outline-none focus-visible:ring-2"
-      >
-        {children}
-      </div>
-      {actions ? <div className="px-2 pb-1.5">{actions}</div> : null}
-    </div>
-  );
 }

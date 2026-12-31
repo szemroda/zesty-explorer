@@ -15,7 +15,10 @@ import {
   type ValuePath,
   type VersionPair,
 } from '../item-version-comparison';
+import type { ItemFieldPresentation } from '../content-item-presentation';
 import type { SavedVersionOption } from '../item-version-preview';
+import { cn } from '../lib/utils';
+import { CopyFieldValue, FieldName, ShownFieldValue } from './ItemField';
 
 type Side = 'before' | 'after';
 
@@ -51,8 +54,31 @@ const SIDE_STYLE: Readonly<
   },
 };
 
-function unchangedLinesLabel(count: number): string {
-  return `⋯ Show ${count} unchanged ${count === 1 ? 'line' : 'lines'}`;
+/** Shows or hides a run of unchanged lines. Stays above them, so it keeps focus and the place. */
+function UnchangedLinesToggle({
+  count,
+  expanded,
+  onToggle,
+  className,
+}: {
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly className: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      className={cn(
+        'text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30',
+        className,
+      )}
+      onClick={onToggle}
+    >
+      {`⋯ ${expanded ? 'Hide' : 'Show'} ${count} unchanged ${count === 1 ? 'line' : 'lines'}`}
+    </button>
+  );
 }
 
 function Fragments({
@@ -73,26 +99,40 @@ function Fragments({
   );
 }
 
-/** Renders visible sections and a button for each hidden run of unchanged rows. */
+/** Renders the rows, with a toggle above each run of unchanged ones that starts hidden. */
 function CollapsibleRows<Row>({
   sections,
   renderRow,
-  renderExpander,
+  renderToggle,
 }: {
   readonly sections: readonly DiffSection<Row>[];
   readonly renderRow: (row: Row, key: string) => ReactNode;
-  readonly renderExpander: (count: number, expand: () => void, key: string) => ReactNode;
+  readonly renderToggle: (
+    toggle: { readonly count: number; readonly expanded: boolean; readonly onToggle: () => void },
+    key: string,
+  ) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
-  return sections.flatMap((section, sectionIndex) =>
-    section.hidden && !expanded.has(sectionIndex)
-      ? renderExpander(
-          section.rows.length,
-          () => setExpanded(new Set([...expanded, sectionIndex])),
-          `gap-${sectionIndex}`,
-        )
-      : section.rows.map((row, rowIndex) => renderRow(row, `${sectionIndex}-${rowIndex}`)),
-  );
+  return sections.flatMap((section, sectionIndex) => {
+    const rows = () =>
+      section.rows.map((row, rowIndex) => renderRow(row, `${sectionIndex}-${rowIndex}`));
+    if (!section.hidden) return rows();
+    const isExpanded = expanded.has(sectionIndex);
+    const toggle = renderToggle(
+      {
+        count: section.rows.length,
+        expanded: isExpanded,
+        onToggle: () =>
+          setExpanded(
+            isExpanded
+              ? new Set([...expanded].filter((index) => index !== sectionIndex))
+              : new Set([...expanded, sectionIndex]),
+          ),
+      },
+      `gap-${sectionIndex}`,
+    );
+    return isExpanded ? [toggle, ...rows()] : toggle;
+  });
 }
 
 function jsonType(value: unknown): string {
@@ -125,13 +165,19 @@ function ValueContent({ value }: { readonly value: unknown }) {
 function ValueText({
   value,
   typeChanged,
+  shown,
 }: {
   readonly value: unknown;
   readonly typeChanged: boolean;
+  readonly shown: string | undefined;
 }) {
   return (
     <>
-      <ValueContent value={value} />
+      {shown === undefined ? (
+        <ValueContent value={value} />
+      ) : (
+        <ShownFieldValue shown={shown} stored={value} />
+      )}
       {typeChanged ? (
         <span className="ml-2 rounded border border-border px-1 align-top text-[10px] leading-4 text-muted-foreground">
           {jsonType(value)}
@@ -199,15 +245,12 @@ function TextDiff({
             </VersionRow>
           );
         }}
-        renderExpander={(count, expand, key) => (
-          <button
+        renderToggle={(toggle, key) => (
+          <UnchangedLinesToggle
             key={key}
-            type="button"
-            className="rounded-sm py-0.5 pl-[52px] text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
-            onClick={expand}
-          >
-            {unchangedLinesLabel(count)}
-          </button>
+            {...toggle}
+            className="rounded-sm py-0.5 pr-2 pl-[52px] text-[11px]"
+          />
         )}
       />
     </div>
@@ -217,26 +260,32 @@ function TextDiff({
 function ChangeValues({
   change,
   pair,
+  shownText,
 }: {
   readonly change: ValueChange;
   readonly pair: VersionPair;
+  /** The text the table shows for a whole field value, when it differs from the stored one. */
+  readonly shownText: ((value: unknown) => string | undefined) | undefined;
 }) {
   if (change.kind === 'added') {
     return (
       <VersionRow side="after" version={pair.after.number}>
-        <ValueText value={change.after} typeChanged={false} />
+        <ValueText value={change.after} typeChanged={false} shown={shownText?.(change.after)} />
       </VersionRow>
     );
   }
   if (change.kind === 'removed') {
     return (
       <VersionRow side="before" version={pair.before.number}>
-        <ValueText value={change.before} typeChanged={false} />
+        <ValueText value={change.before} typeChanged={false} shown={shownText?.(change.before)} />
       </VersionRow>
     );
   }
+  const shown = { before: shownText?.(change.before), after: shownText?.(change.after) };
   // Empty text is shown as a literal, so only non-empty text is diffed.
   if (
+    shown.before === undefined &&
+    shown.after === undefined &&
     typeof change.before === 'string' &&
     typeof change.after === 'string' &&
     change.before &&
@@ -248,10 +297,10 @@ function ChangeValues({
   return (
     <div className="space-y-px">
       <VersionRow side="before" version={pair.before.number}>
-        <ValueText value={change.before} typeChanged={typeChanged} />
+        <ValueText value={change.before} typeChanged={typeChanged} shown={shown.before} />
       </VersionRow>
       <VersionRow side="after" version={pair.after.number}>
-        <ValueText value={change.after} typeChanged={typeChanged} />
+        <ValueText value={change.after} typeChanged={typeChanged} shown={shown.after} />
       </VersionRow>
     </div>
   );
@@ -282,32 +331,55 @@ function formatPath(name: string, path: ValuePath): string {
 function ChangedValueRow({
   value,
   pair,
+  fields,
 }: {
   readonly value: ChangedValue;
   readonly pair: VersionPair;
+  readonly fields: ItemFieldPresentation | undefined;
 }) {
   const [first] = value.changes;
   const wholeValue = value.changes.length === 1 && first?.path.length === 0 ? first : undefined;
   return (
-    <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-4 px-3 py-3">
-      <dt className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        {value.name}
+    <div className="group relative grid grid-cols-[150px_minmax(0,1fr)] gap-4 px-3 py-3">
+      <dt className="min-w-0 text-xs leading-5 [overflow-wrap:anywhere]">
+        <FieldName name={value.name} label={fields?.label(value.name)} />
         {wholeValue ? <KindTag kind={wholeValue.kind} /> : null}
       </dt>
-      <dd className="m-0 min-w-0 space-y-3 text-xs leading-5 text-foreground">
-        {value.changes.map((change) => {
-          return (
-            <div key={JSON.stringify(change.path)}>
-              {wholeValue ? null : (
-                <div className="mb-1 font-mono text-[11px] text-muted-foreground">
-                  {formatPath(value.name, change.path)}
-                  <KindTag kind={change.kind} />
-                </div>
-              )}
-              <ChangeValues change={change} pair={pair} />
-            </div>
-          );
-        })}
+      <dd className="m-0 min-w-0 text-xs leading-5 text-foreground">
+        <div className="space-y-3">
+          {value.changes.map((change) => {
+            return (
+              <div key={JSON.stringify(change.path)}>
+                {wholeValue ? null : (
+                  <div className="mb-1 font-mono text-[11px] text-muted-foreground">
+                    {formatPath(value.name, change.path)}
+                    <KindTag kind={change.kind} />
+                  </div>
+                )}
+                <ChangeValues
+                  change={change}
+                  pair={pair}
+                  shownText={wholeValue && fields && ((stored) => fields.text(value.name, stored))}
+                />
+              </div>
+            );
+          })}
+        </div>
+        {/* On the row's upper edge, over the divider rather than the values. */}
+        <div className="pointer-events-none absolute -top-3 right-3 flex rounded-md border border-border bg-popover opacity-0 shadow-md transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+          {(['before', 'after'] as const).map((side) => {
+            const values = pair[side].item[fields ? 'fields' : 'metadata'];
+            const stored = values[value.name];
+            return value.name in values ? (
+              <CopyFieldValue
+                key={side}
+                copyName={fields?.copyName(value.name, stored) ?? value.name}
+                value={stored}
+                version={pair[side].number}
+              />
+            ) : null;
+          })}
+        </div>
       </dd>
     </div>
   );
@@ -318,11 +390,13 @@ function ChangedValuesGroup({
   emptyMessage,
   values,
   pair,
+  fields,
 }: {
   readonly title: string;
   readonly emptyMessage: string;
   readonly values: readonly ChangedValue[];
   readonly pair: VersionPair;
+  readonly fields?: ItemFieldPresentation;
 }) {
   return (
     <section className="mt-3 first:mt-0" aria-label={title}>
@@ -339,7 +413,7 @@ function ChangedValuesGroup({
       ) : (
         <dl className="m-0 divide-y divide-border border-y border-border">
           {values.map((value) => (
-            <ChangedValueRow key={value.name} value={value} pair={pair} />
+            <ChangedValueRow key={value.name} value={value} pair={pair} fields={fields} />
           ))}
         </dl>
       )}
@@ -351,21 +425,24 @@ function ChangedValuesGroup({
 export function FieldsComparison({
   comparison,
   pair,
+  fields,
 }: {
   readonly comparison: ContentItemComparison;
   readonly pair: VersionPair;
+  readonly fields: ItemFieldPresentation;
 }) {
   return (
     <div className="mt-3 space-y-6">
       <ChangedValuesGroup
         title="Content fields"
         emptyMessage="No content field differences between these versions."
-        values={comparison.fields}
+        values={fields.inOrder(comparison.fields, ({ name }) => name)}
         pair={pair}
+        fields={fields}
       />
       <ChangedValuesGroup
         title="Technical metadata"
-        emptyMessage="No technical metadata differences between these versions."
+        emptyMessage="No other technical metadata differences."
         values={comparison.metadata}
         pair={pair}
       />
@@ -451,7 +528,7 @@ export function SideBySideComparison({
           <tr>
             <th
               colSpan={3}
-              className="sticky -top-5 z-10 md:-top-6 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_-1px_-1px_0_var(--color-border)]"
+              className="sticky -top-2 z-10 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_-1px_-1px_0_var(--color-border)]"
             >
               <span className="flex justify-between">
                 Before · version {pair.before.number}
@@ -463,7 +540,7 @@ export function SideBySideComparison({
             </th>
             <th
               colSpan={3}
-              className="sticky -top-5 z-10 md:-top-6 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_0_-1px_0_var(--color-border)]"
+              className="sticky -top-2 z-10 bg-surface-header px-3 py-2 text-left font-semibold shadow-[inset_0_-1px_0_var(--color-border)]"
             >
               <span className="flex justify-between">
                 After · version {pair.after.number}
@@ -491,16 +568,13 @@ export function SideBySideComparison({
                   <RawJsonCells line={row.after} side="after" changed={row.changed} />
                 </tr>
               )}
-              renderExpander={(count, expand, key) => (
+              renderToggle={(toggle, key) => (
                 <tr key={key} className="border-b border-divider-subtle">
                   <td colSpan={6} className="bg-surface-header/60 p-0">
-                    <button
-                      type="button"
-                      className="w-full px-3 py-1 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset"
-                      onClick={expand}
-                    >
-                      {unchangedLinesLabel(count)}
-                    </button>
+                    <UnchangedLinesToggle
+                      {...toggle}
+                      className="w-full px-3 py-1 text-left focus-visible:ring-inset"
+                    />
                   </td>
                 </tr>
               )}

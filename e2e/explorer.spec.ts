@@ -265,7 +265,7 @@ async function addNativeChild(page: Page, name = 'Children') {
 const expandFirstRoot = (page: Page) =>
   page.getByRole('button', { name: 'Expand relationships for 7-root-000000' }).click();
 
-const rootRows = (page: Page) => page.getByRole('table').first().locator(':scope > tbody > tr');
+const rootRows = (page: Page) => page.getByRole('grid').first().locator(':scope > tbody > tr');
 
 const childrenRegion = (page: Page) =>
   page.getByRole('region', { name: 'Children related items', exact: true });
@@ -335,7 +335,7 @@ test('reads the view in a language that keeps its picker width and survives a re
   await expect(page.getByRole('option')).toHaveText([/English \(US\)/, /German \(Germany\)/]);
   await page.getByRole('option', { name: /German/ }).click();
 
-  await expect(page.getByRole('cell', { name: 'DE Story 1 with', exact: false })).toBeVisible();
+  await expect(page.getByRole('gridcell', { name: 'DE Story 1 with', exact: false })).toBeVisible();
   await expect(language).toContainText('de-DE');
   expect((await language.boundingBox())?.width).toBe(width);
 
@@ -467,8 +467,8 @@ test('joins native and custom nodes, flags a stale field path, and reads statuse
   ).toBeVisible();
 
   const children = childrenRegion(page);
-  await children.getByRole('button', { name: 'Next' }).click();
-  await expect(children.getByText('Page 2 of 2')).toBeVisible();
+  await children.getByRole('button', { name: 'Next page' }).click();
+  await expect(children.getByRole('group', { name: /pages$/ })).toContainText('26–');
 
   // Every badge of the latest view, row 40 far below the screen included, comes from one
   // publishing request per model, never one per item.
@@ -590,14 +590,12 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   await page.getByRole('button', { name: 'Add view filter' }).click();
   await page.getByLabel('View filter field').fill('Active');
   await page.getByRole('option', { name: /Active/ }).click();
-  await page.getByRole('checkbox', { name: /^true/ }).click();
+  await page.getByRole('checkbox', { name: /^Yes/ }).click();
   await page.getByRole('button', { name: /Add filter/ }).click();
   await expect(page.getByText('1 of 105 items')).toBeVisible();
 
   await page.getByRole('button', { name: 'Copy link' }).click();
-  await expect(
-    page.locator('[data-sonner-toast]').filter({ hasText: 'Link copied' }),
-  ).toContainText('The session token and code source are not included.');
+  await expect(page.getByText('Link copied')).toBeAttached();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain('#view=');
   expect(copied).not.toContain(syntheticToken);
@@ -612,7 +610,7 @@ test('uses descendant filters and restores a non-secret link in another tab', as
   await restored.getByRole('button', { name: 'Continue' }).click();
   await expect(restored.getByText('1 of 105 items')).toBeVisible();
   await expect(
-    restored.getByRole('button', { name: 'Edit filter Children: Active is true' }),
+    restored.getByRole('button', { name: 'Edit filter Children: Active is Yes' }),
   ).toBeVisible();
   await restored.close();
 });
@@ -636,8 +634,8 @@ test('warns when the view link may be too long for some tools', async ({ page })
 test('marks a root that reaches the collection limit as partial', async ({ page }) => {
   test.slow();
   await openRoot(page, { partialRoot: true });
-  await expect(page.getByText(/incomplete collection data/i)).toBeVisible();
-  await expect(page.getByText('200000 items', { exact: true })).toBeVisible();
+  await expect(page.getByText(/loaded only in part because of the item limit/i)).toBeVisible();
+  await expect(page.getByText('200,000 items', { exact: true })).toBeVisible();
 });
 
 test.describe('laptop layout', () => {
@@ -679,7 +677,7 @@ test.describe('laptop layout', () => {
     await expect(children).toBeVisible();
 
     // Sideways: the root table is the first table on the page, inside its horizontal scroller.
-    const rootTable = page.getByRole('table').first();
+    const rootTable = page.getByRole('grid').first();
     const scroller = rootTable.locator('..');
     expect(await scroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
       true,
@@ -705,7 +703,7 @@ test.describe('laptop layout', () => {
     // Down: the expanded row sticks over the root header, the nested header below it.
     const rootHead = rootTable.locator(':scope > thead > tr');
     const itemRow = rootRows(page).first();
-    const childTable = children.getByRole('table');
+    const childTable = children.getByRole('grid');
     const edges = async () => ({
       pageHeader: await verticalEdges(page.locator('main > header')),
       rootHead: await verticalEdges(rootHead),
@@ -813,7 +811,7 @@ test.describe('laptop layout', () => {
       name: 'Grandchildren related items',
       exact: true,
     });
-    await expect(grandchildren.getByRole('table')).toBeVisible();
+    await expect(grandchildren.getByRole('grid')).toBeVisible();
     // Scrolls the table's first rows under the stuck rows.
     const scrollIntoBody = (table: Locator) =>
       table.evaluate((element) => {
@@ -835,35 +833,86 @@ test.describe('laptop layout', () => {
         });
       });
 
-    await scrollIntoBody(grandchildren.getByRole('table'));
+    await scrollIntoBody(grandchildren.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 
     // Sorting moves the expanded rows, and the tables inside them, without resizing anything.
     await page
-      .getByRole('table')
+      .getByRole('grid')
       .first()
       .getByRole('button', { name: /^Category/ })
       .click();
     await page.getByRole('button', { name: 'Sort descending', exact: true }).click();
-    await scrollIntoBody(grandchildren.getByRole('table'));
+    await scrollIntoBody(grandchildren.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 
-    await grandchildren.getByRole('button', { name: 'Next' }).click();
-    await expect(grandchildren.getByText('Page 2 of 2')).toBeVisible();
-    await scrollIntoBody(grandchildren.getByRole('table'));
+    await grandchildren.getByRole('button', { name: 'Next page' }).click();
+    await expect(grandchildren.getByRole('group', { name: /pages$/ })).toContainText('26–');
+    await scrollIntoBody(grandchildren.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1, -1]);
 
     await children
       .getByRole('button', { name: 'Collapse relationships for 7-child-000000' })
       .click();
     await expect(grandchildren).toHaveCount(0);
-    await scrollIntoBody(children.getByRole('table'));
+    await scrollIntoBody(children.getByRole('grid'));
     await expect.poll(gaps).toEqual([-1, -1]);
+  });
+
+  test('reads a cut off cell from the keyboard, scrolled clear of the pinned actions', async ({
+    page,
+  }) => {
+    await openRoot(page);
+    await page.getByRole('button', { name: 'Choose visible columns' }).click();
+    await page.getByRole('option', { name: 'Raw JSON' }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Export 6-rootmodel' }).focus();
+
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('End');
+    const cell = page.locator('td:focus');
+    await expect(cell).toContainText('{');
+    await expect(cell).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    const preview = page.getByRole('dialog', { name: 'Cell preview' });
+    await expect(preview).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(cell).toContainText('{');
+
+    // The last row brings the table's own scrollbar into view, which its docked copy gives way to.
+    await page.keyboard.press('Control+End');
+    await expect(page.locator('[data-scroll-dock-bar]')).toHaveCount(0);
+    await expect(cell).toBeInViewport({ ratio: 1 });
+
+    // Every other control of the table is an arrow key away, so Tab leaves it.
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[role="grid"] :focus')).toHaveCount(0);
+  });
+
+  test('starts at the first row when fewer items per page shorten the page', async ({ page }) => {
+    await openRoot(page);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const size = page.getByRole('combobox', { name: 'Items per page' });
+    await size.click();
+    await page.getByRole('option', { name: '25', exact: true }).click();
+    await expect(rootRows(page)).toHaveCount(25);
+    await expect(size).toBeFocused();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const header = document.querySelector('thead')!.getBoundingClientRect();
+          return Math.round(
+            document.querySelector('tbody tr')!.getBoundingClientRect().top - header.bottom,
+          );
+        }),
+      )
+      .toBe(0);
   });
 
   test('keeps pinned columns in place while the table scrolls sideways', async ({ page }) => {
     await openRoot(page);
-    const table = page.getByRole('table').first();
+    const table = page.getByRole('grid').first();
     const scroller = table.locator('..');
     const actions = page.getByRole('group', { name: 'Item actions' }).first();
     // Each data column's header is its menu button; the row actions header has none.
@@ -881,14 +930,15 @@ test.describe('laptop layout', () => {
     // Opening Category's menu scrolled the table to reach it.
     await scrollTo(0);
     const actionsLeft = (await actions.boundingBox())?.x;
+    const titleLeft = await left('Title pinned');
     const categoryLeft = await left('Category pinned');
-    const titleLeft = (await left('Title')) ?? 0;
-    expect(categoryLeft).toBeLessThan(titleLeft);
+    const zuidLeft = (await left('ZUID')) ?? 0;
 
     await scrollTo(300);
     expect((await actions.boundingBox())?.x).toBe(actionsLeft);
     expect(await left('Category pinned')).toBe(categoryLeft);
-    expect(await left('Title')).toBe(titleLeft - 300);
+    expect(await left('Title pinned')).toBe(titleLeft);
+    expect(await left('ZUID')).toBe(zuidLeft - 300);
 
     await page.reload();
     await expect(table.getByRole('button', { name: 'Category pinned', exact: true })).toBeVisible();
@@ -927,14 +977,4 @@ test('wraps a long unbroken node name inside dialogs', async ({ page }) => {
   const add = page.getByRole('dialog', { name: `Add below ${name}` });
   await expect(add).toBeVisible();
   expect(await horizontalOverflow(add)).toBe(0);
-  await page.keyboard.press('Escape');
-
-  // Replacing the root lists every collection the view drops.
-  await page.getByRole('button', { name: 'Actions for 6-rootmodel' }).click();
-  await page.getByRole('menuitem', { name: 'Change root collection' }).click();
-  await pasteUrl(page, childUrl);
-  await page.getByRole('button', { name: 'Open 6-childmodel' }).click();
-  const replace = page.getByRole('alertdialog', { name: 'Replace root collection?' });
-  await expect(replace.getByRole('listitem')).toHaveText(['6-rootmodel', name]);
-  expect(await horizontalOverflow(replace)).toBe(0);
 });

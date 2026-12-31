@@ -1,10 +1,12 @@
 import {
   hashKey,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { Clock } from 'lucide-react';
 import {
   createContext,
   useContext,
@@ -15,7 +17,12 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { ContentItem, ContentItemReference, ContentItemVersion } from '../../domain';
+import type {
+  CollectionNode,
+  ContentItem,
+  ContentItemReference,
+  ContentItemVersion,
+} from '../../domain';
 import type { BackgroundStanding } from '../../zesty-api';
 import { explorerFailure } from '../hooks/explorer-query';
 import { modelPublicationsQuery } from '../hooks/model-publications-query';
@@ -29,6 +36,8 @@ import {
 import { useNearViewport } from '../hooks/useNearViewport';
 import { contentItemVersionNumber } from '../item-version-preview';
 import { publicationStatus, type PublicationStatus } from '../publication-status';
+import { cn, listNames } from '../lib/utils';
+import { MissingDataNotice, RetryButton } from './IncompleteViewNotice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
@@ -101,23 +110,50 @@ function formatPublishTime(value: string): string {
   );
 }
 
-// Only the version number, colored by its role; the tooltip and accessible name say what it is.
-// A tab stop, so keyboard users can reach the tooltip.
+type VersionRole = 'live' | 'saved' | 'scheduled';
+
+const versionLooks: Readonly<
+  Record<VersionRole, { readonly className: string; readonly glyph: ReactNode }>
+> = {
+  live: {
+    className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+    glyph: <span className="size-1.5 rounded-full bg-current" />,
+  },
+  saved: {
+    className: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+    glyph: <span className="size-1.5 rounded-full border border-current" />,
+  },
+  scheduled: {
+    className: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+    glyph: <Clock className="size-2.5" aria-hidden="true" />,
+  },
+};
+
+// Only the version number, with the color and glyph of its role; the tooltip and accessible name
+// say what it is. The table's arrow keys stop at it, so keyboard users can reach the tooltip.
 function StatusBadge({
   version,
   description,
-  className,
+  role,
 }: {
   readonly version: number;
   readonly description: string;
-  readonly className: string;
+  readonly role: VersionRole;
 }) {
+  const { className, glyph } = versionLooks[role];
   return (
     <TooltipTrigger
       text={description}
-      render={<Badge role="img" aria-label={description} tabIndex={0} className={className} />}
+      render={
+        <Badge
+          role="img"
+          aria-label={description}
+          tabIndex={-1}
+          className={cn('gap-1 px-1.5', className)}
+        />
+      }
     >
-      v{version}
+      {glyph}v{version}
     </TooltipTrigger>
   );
 }
@@ -198,9 +234,12 @@ function useSavedVersions(
     : { failure: undefined, versions: latestHasNoHistory };
 }
 
-/** Whether a query failed in a way to show; a load dropped unsent while no row showed it did not. */
+/**
+ * Whether a query failed and has nothing to show. A failed refresh leaves the data loaded before
+ * it, and a load dropped unsent while no row showed it did not fail.
+ */
 function shownFailure(query: UseQueryResult<unknown>): boolean {
-  return query.isError && explorerFailure(query.error)?.kind !== 'cancelled';
+  return query.isError && !query.data && explorerFailure(query.error)?.kind !== 'cancelled';
 }
 
 function ConnectedPublicationStatusCell({
@@ -225,21 +264,21 @@ function ConnectedPublicationStatusCell({
         : undefined,
     [item, publications.data, publications.dataUpdatedAt, reference.itemZuid, versions],
   );
-  const failed = [
-    shownFailure(publications) ? publications : undefined,
-    savedVersions.failure,
-  ].filter((query) => query !== undefined);
 
   return (
     // Pills wrap rather than draw over the next column if the column is made narrow.
-    <span ref={cell} className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {failed.length ? (
+    <span ref={cell} className="flex min-w-0 flex-wrap items-center gap-1">
+      {shownFailure(publications) ? (
+        // <PublicationStatusNotice /> says why once for every table, with Retry.
+        <span className="text-muted-foreground">Unavailable</span>
+      ) : savedVersions.failure ? (
         <>
           <span className="text-muted-foreground">Unavailable</span>
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => void Promise.all(failed.map((query) => query.refetch()))}
+            tabIndex={-1}
+            onClick={() => void savedVersions.failure?.refetch()}
           >
             Retry
           </Button>
@@ -265,9 +304,9 @@ function StatusContent({
   if (status === undefined) {
     return (
       // Two pills, the usual shape, so a waiting row keeps the cell's width.
-      <span className="flex gap-1.5" role="status" aria-label="Loading publication status">
-        <Skeleton className="h-4.5 w-8 rounded-full" />
-        <Skeleton className="h-4.5 w-8 rounded-full" />
+      <span className="flex gap-1" role="status" aria-label="Loading publication status">
+        <Skeleton className="h-4.5 w-9 rounded-full" />
+        <Skeleton className="h-4.5 w-9 rounded-full" />
       </span>
     );
   }
@@ -278,7 +317,7 @@ function StatusContent({
     <StatusBadge
       version={version}
       description={`${latest ? 'Latest saved version' : 'Version'} v${version} scheduled to publish ${formatPublishTime(publishAt)}`}
-      className="border-amber-500/40 bg-amber-500/10 text-amber-300"
+      role="scheduled"
     />
   );
   if (published === status.latestSaved) {
@@ -287,7 +326,7 @@ function StatusContent({
         <StatusBadge
           version={published}
           description={`Version v${published} is the latest saved and currently published version`}
-          className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+          role="live"
         />
         {scheduled ? scheduledBadge(scheduled.version, scheduled.publishAt, false) : null}
       </>
@@ -301,7 +340,7 @@ function StatusContent({
       <StatusBadge
         version={status.latestSaved}
         description={`Latest saved version v${status.latestSaved}`}
-        className="border-sky-500/40 bg-sky-500/10 text-sky-300"
+        role="saved"
       />
     );
   const live =
@@ -309,7 +348,7 @@ function StatusContent({
       <StatusBadge
         version={published}
         description={`Currently published version v${published}`}
-        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+        role="live"
       />
     );
   return (
@@ -327,4 +366,56 @@ export function PublicationStatusCell(props: PublicationStatusCellProps) {
   const source = useContext(StatusSourceContext);
   if (!source) return null;
   return <ConnectedPublicationStatusCell source={source} {...props} />;
+}
+
+interface PublicationStatusNoticeProps {
+  /** The collections whose Status columns show. */
+  readonly nodes: readonly CollectionNode[];
+  /** Takes the focus Retry held once the notice goes. */
+  readonly finalFocus: RefObject<HTMLElement | null>;
+}
+
+/** Says once which Status columns couldn't load, as one request reads all of a collection's. */
+export function PublicationStatusNotice(props: PublicationStatusNoticeProps) {
+  const source = useContext(StatusSourceContext);
+  if (!source) return null;
+  return <ConnectedPublicationStatusNotice source={source} {...props} />;
+}
+
+function ConnectedPublicationStatusNotice({
+  source,
+  nodes,
+  finalFocus,
+}: PublicationStatusNoticeProps & { readonly source: PublicationStatusSource }) {
+  const collections = [
+    ...new Map(nodes.map((node) => [node.reference.modelZuid, node] as const)).values(),
+  ];
+  // The cells load them; this only watches.
+  const publications = useQueries({
+    queries: collections.map(({ reference }) => ({
+      ...modelPublicationsQuery(source, reference),
+      enabled: false,
+    })),
+  });
+  const [retrying, setRetrying] = useState<readonly CollectionNode[]>([]);
+  const failed = collections.filter((node, index) => {
+    const query = publications[index];
+    return retrying.includes(node) || (query !== undefined && shownFailure(query));
+  });
+  if (failed.length === 0) return null;
+  return (
+    <MissingDataNotice>
+      <p className="m-0">Publication status couldn’t load for {listNames(failed)}.</p>
+      <RetryButton
+        finalFocus={finalFocus}
+        onRetry={async () => {
+          setRetrying(failed);
+          await Promise.all(
+            publications.filter(shownFailure).map((publication) => publication.refetch()),
+          );
+          setRetrying([]);
+        }}
+      />
+    </MissingDataNotice>
+  );
 }

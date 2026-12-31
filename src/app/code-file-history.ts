@@ -20,6 +20,8 @@ export interface BuildCodeVersionOptionsInput {
   readonly publishedVersion: number | undefined;
   readonly users: readonly InstanceUser[];
   readonly usersState: AuthorsState;
+  /** False when a newer version may exist, so none is called the latest. */
+  readonly upToDate: boolean;
 }
 
 /** Saved versions of a code file, newest first, for the code history list. */
@@ -28,6 +30,7 @@ export function buildCodeVersionOptions({
   publishedVersion,
   users,
   usersState,
+  upToDate,
 }: BuildCodeVersionOptionsInput): readonly CodeVersionOption[] {
   const usersById = new Map(users.map((user) => [user.id, user]));
   const ordered = versions.toSorted((left, right) => right.number - left.number);
@@ -37,7 +40,7 @@ export function buildCodeVersionOptions({
     code: version.code,
     ...(version.savedAt ? { savedAt: version.savedAt } : {}),
     ...authorFor(version.authorZuid, usersById, usersState),
-    latestSaved: version.number === latestNumber,
+    latestSaved: upToDate && version.number === latestNumber,
     currentlyPublished: version.number === publishedVersion,
   }));
 }

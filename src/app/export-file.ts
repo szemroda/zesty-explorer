@@ -7,6 +7,8 @@ export type ExportFormat = 'csv' | 'xlsx' | 'json';
 export interface ExportFile {
   readonly name: string;
   readonly blob: Blob;
+  /** Cells the format could not hold in full. */
+  readonly cutCells: number;
 }
 
 /** Writes `table` about `subject`, e.g. a collection name, as `<baseName>.<format>`. */
@@ -17,12 +19,19 @@ export function exportFile(
   baseName: string,
 ): ExportFile {
   const name = `${baseName}.${format}`;
-  if (format === 'csv') return { name, blob: new Blob([csvText(table)], { type: 'text/csv' }) };
+  if (format === 'csv') {
+    return { name, blob: new Blob([csvText(table)], { type: 'text/csv' }), cutCells: 0 };
+  }
   if (format === 'json') {
-    return { name, blob: new Blob([jsonText(table)], { type: 'application/json' }) };
+    return { name, blob: new Blob([jsonText(table)], { type: 'application/json' }), cutCells: 0 };
   }
   // A copy, because Blob takes only bytes backed by a plain ArrayBuffer.
-  return { name, blob: new Blob([new Uint8Array(xlsxBytes(table, subject))], { type: xlsxType }) };
+  const bytes = new Uint8Array(xlsxBytes(table, subject));
+  return {
+    name,
+    blob: new Blob([bytes], { type: xlsxType }),
+    cutCells: table.rows.flat().filter((value) => cutToCell(value) !== value).length,
+  };
 }
 
 /** `articles_latest_en-us_2026-11-19`: what was exported, from which content, and when. */
@@ -105,16 +114,21 @@ export function xlsxBytes(table: ExportTable, sheetName: string): Uint8Array {
   );
 }
 
-const cellLimit = 32_767;
+/** The most characters an Excel cell holds. Excel reports a workbook with more as corrupt. */
+export const excelCellLimit = 32_767;
+
+function cutToCell<Value extends ExportCell>(value: Value): Value | string {
+  if (typeof value !== 'string' || value.length <= excelCellLimit) return value;
+  // Without the first half of a pair of surrogates, which stands for no character alone.
+  return `${value.slice(0, excelCellLimit - 1).replace(/[\ud800-\udbff]$/, '')}…`;
+}
 
 function sheetXml(table: ExportTable): string {
   const cell = (value: ExportCell, column: number, row: number, style = '') => {
     if (value === null) return '';
     const ref = `${columnLetters(column)}${row}`;
     if (typeof value === 'number') return `<c r="${ref}"${style}><v>${value}</v></c>`;
-    // Excel reports a workbook with a longer cell as corrupt.
-    const text = value.length > cellLimit ? `${value.slice(0, cellLimit - 1)}…` : value;
-    return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlText(text)}</t></is></c>`;
+    return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlText(cutToCell(value))}</t></is></c>`;
   };
   const row = (cells: readonly ExportCell[], number: number, style?: string) =>
     `<row r="${number}">${cells.map((value, column) => cell(value, column, number, style)).join('')}</row>`;

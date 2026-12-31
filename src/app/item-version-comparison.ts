@@ -96,6 +96,9 @@ function compareNamedValues(
   return [...changesByName].map(([name, changes]) => ({ name, changes }));
 }
 
+// Every save changes these, and the comparison names both versions and their times anyway.
+const savedWithEveryVersion = new Set(['version', 'modified']);
+
 /** Content fields and technical metadata that differ between two saved versions. */
 export function compareContentItems(
   before: ContentItem,
@@ -103,7 +106,9 @@ export function compareContentItems(
 ): ContentItemComparison {
   return {
     fields: compareNamedValues(before.fields, after.fields),
-    metadata: compareNamedValues(before.metadata, after.metadata),
+    metadata: compareNamedValues(before.metadata, after.metadata).filter(
+      ({ name }) => !savedWithEveryVersion.has(name),
+    ),
   };
 }
 
@@ -113,14 +118,12 @@ export function describeComparison(comparison: ContentItemComparison): string {
     comparison.fields.length === 0
       ? 'No content field differences'
       : plural(comparison.fields.length, 'content field differs', 'content fields differ');
-  const metadata =
-    comparison.metadata.length === 0
-      ? 'technical metadata is identical'
-      : plural(
-          comparison.metadata.length,
-          'technical metadata value differs',
-          'technical metadata values differ',
-        );
+  if (comparison.metadata.length === 0) return fields;
+  const metadata = plural(
+    comparison.metadata.length,
+    'technical metadata value differs',
+    'technical metadata values differ',
+  );
   return `${fields} · ${metadata}`;
 }
 
@@ -234,9 +237,25 @@ function changedBlockFragments(block: LineBlock): {
   };
 }
 
-/** Line diff of source text, listing removed lines before added lines in each changed run. */
+// The end of an HTML block or line that the source continues after without a line break.
+const htmlBlockEnd =
+  /(<\/(?:p|div|li|ul|ol|h[1-6]|blockquote|pre|table|tr|figure|section|article)>|<br\s*\/?>)(?=[^\S\n]*[^\s])/gi;
+
+/**
+ * Line diff of source text, listing removed lines before added lines in each changed run. HTML,
+ * which editors save as one long line, breaks after each block, so unchanged paragraphs align.
+ */
 export function diffText(before: string, after: string): readonly TextLine[] {
-  return lineBlocks(before.split('\n'), after.split('\n')).flatMap((block): TextLine[] => {
+  const blocks = (text: string) => text.replace(htmlBlockEnd, '$1\n').split('\n');
+  const lines = diffLines(blocks(before), blocks(after));
+  // The added breaks can hide that only the source's own line breaks differ.
+  return lines.some((line) => line.kind !== 'unchanged')
+    ? lines
+    : diffLines(before.split('\n'), after.split('\n'));
+}
+
+function diffLines(before: readonly string[], after: readonly string[]): readonly TextLine[] {
+  return lineBlocks(before, after).flatMap((block): TextLine[] => {
     if (!block.changed) {
       return block.after.map((line) => ({ kind: 'unchanged', fragments: unhighlighted(line) }));
     }

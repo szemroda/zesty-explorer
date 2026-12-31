@@ -6,12 +6,21 @@ import type {
   ContentItem,
   FieldOption,
   ContentState,
+  ExplorerError,
   FilterOperator,
+  ModelZuid,
   PublicationState,
   Scalar,
   ViewFilter,
 } from '../domain';
-import { isScalar, optionKey, publicationFieldPath, resolveFieldPath } from '../explorer-core';
+import {
+  isScalar,
+  optionKey,
+  publicationFieldPath,
+  resolveFieldPath,
+  yesNoValue,
+} from '../explorer-core';
+import { isNumericField, statusColumnId } from './content-item-presentation';
 
 /** One field a filter can test: a content field of the table's own node or of a descendant node. */
 export interface FilterField {
@@ -31,10 +40,21 @@ export interface FilterFieldGroup {
   readonly items: readonly FilterField[];
 }
 
+/** A related collection whose fields are not known, because it is loading or failed to load. */
+export interface MissingFields {
+  readonly nodePath: readonly CollectionNodeId[];
+  readonly name: string;
+  readonly scope: string;
+  readonly failed: boolean;
+}
+
 /** Every field a filter on one node can test, grouped for the picker and indexed by key. */
 export interface FilterFields {
   readonly groups: readonly FilterFieldGroup[];
   readonly byKey: ReadonlyMap<string, FilterField>;
+  readonly missing: readonly MissingFields[];
+  /** "Any field", the table's free-text search. */
+  readonly search?: FilterField;
 }
 
 function fieldKey(nodePath: readonly CollectionNodeId[], fieldName: string): string {
@@ -45,11 +65,18 @@ function fieldKey(nodePath: readonly CollectionNodeId[], fieldName: string): str
 export function filterFields(
   node: CollectionNode,
   schemas: ReadonlyMap<CollectionNodeId, CollectionSchema>,
+  schemaErrors: ReadonlyMap<CollectionNodeId, ExplorerError> = new Map(),
 ): FilterFields {
   const groups: FilterFieldGroup[] = [];
+  const missing: MissingFields[] = [];
   const visit = (current: CollectionNode, path: readonly CollectionNodeId[], names: string[]) => {
     const scope = names.length > 0 ? names.join(' › ') : undefined;
-    const items = (schemas.get(current.id)?.fields ?? []).map((field): FilterField => ({
+    const schema = schemas.get(current.id);
+    if (!schema && scope !== undefined) {
+      const failed = schemaErrors.has(current.id);
+      missing.push({ nodePath: path, name: current.name, scope, failed });
+    }
+    const items = (schema?.fields ?? []).map((field): FilterField => ({
       key: fieldKey(path, field.name),
       nodePath: path,
       node: current,
@@ -61,7 +88,7 @@ export function filterFields(
   };
   visit(node, [], []);
   const byKey = new Map(groups.flatMap((group) => group.items.map((item) => [item.key, item])));
-  return { groups, byKey };
+  return { groups, byKey, missing };
 }
 
 // The table's free-text search, offered in the filter editor as the field "Any field". It edits
@@ -106,6 +133,8 @@ export function withSearchField(fields: FilterFields, node: CollectionNode): Fil
     field: searchField,
   };
   return {
+    ...fields,
+    search: field,
     groups: [{ label: 'Search', items: [field] }, ...fields.groups],
     byKey: new Map([[field.key, field], ...fields.byKey]),
   };
@@ -150,12 +179,23 @@ export function withPublicationField(
     field: node.children.length > 0 ? publicationTreeField : publicationField,
   };
   return {
+    ...fields,
     groups:
       contentState === 'latest'
         ? [{ label: 'Publication', items: [field] }, ...fields.groups]
         : fields.groups,
     byKey: new Map([[field.key, field], ...fields.byKey]),
   };
+}
+
+/** The field a filter from the table's column `columnId` tests, if the picker offers it. */
+export function columnFilterField(
+  { groups }: FilterFields,
+  columnId: string,
+): FilterField | undefined {
+  const name = columnId === statusColumnId ? publicationField.name : columnId;
+  const key = fieldKey([], name);
+  return groups.flatMap((group) => group.items).find((field) => field.key === key);
 }
 
 /** `filters` with `next` in place of the filter that has its id, or added at the end. */
@@ -184,6 +224,26 @@ export function findFilterField(
 ): FilterField | undefined {
   const key = filterKey(filter);
   return key === undefined ? undefined : fields.byKey.get(key);
+}
+
+/**
+ * Whether the view reads this relationship field by ZUID only, because it lacks the collection
+ * that names the related items.
+ */
+export function lacksRelatedNames(
+  { kind, relatedModelZuid }: CollectionField,
+  root: CollectionNode,
+): boolean {
+  return (
+    kind === 'relationship' && relatedModelZuid !== undefined && !holdsModel(root, relatedModelZuid)
+  );
+}
+
+function holdsModel(node: CollectionNode, modelZuid: ModelZuid): boolean {
+  return (
+    node.reference.modelZuid === modelZuid ||
+    node.children.some((child) => holdsModel(child, modelZuid))
+  );
 }
 
 /** Booleans use the "is" (`one-of`) condition; a single true or false choice saves as that operator. */
@@ -241,14 +301,24 @@ const publicationTreeConditions: readonly Condition[] = [
   { id: 'one-of-or-below', label: 'is, or a related item is', input: 'options' },
 ];
 
-/** Plain-language conditions that suit the field's kind, the most useful first. */
-export function conditionsFor(field: CollectionField): readonly Condition[] {
+/**
+ * Plain-language conditions that suit the field's kind, the most useful first. A currency filter
+ * saved with a text condition, before currencies compared as numbers, keeps that `saved` one.
+ */
+export function conditionsFor(field: CollectionField, saved?: ConditionId): readonly Condition[] {
+  const offered = offeredConditions(field);
+  if (!saved || field.datatype !== 'currency' || offered.some(({ id }) => id === saved))
+    return offered;
+  return [...offered, ...textConditions.filter(({ id }) => id === saved)];
+}
+
+function offeredConditions(field: CollectionField): readonly Condition[] {
   if (isSearchField(field)) return searchConditions;
   if (field.id === publicationTreeField.id) return publicationTreeConditions;
   if (isPublicationField(field)) return [isOneOf];
   if (field.options?.length) return optionConditions;
   if (field.kind === 'boolean') return booleanConditions;
-  if (field.kind === 'number') return numberConditions;
+  if (isNumericField(field)) return numberConditions;
   if (field.kind === 'date') return dateConditions;
   if (field.kind === 'structured') return empty;
   return textConditions;
@@ -262,7 +332,7 @@ function conditionIdFor(operator: FilterOperator): ConditionId {
 function conditionOf(filter: ViewFilter, field: CollectionField): Condition | undefined {
   if (filter.invalid) return undefined;
   const id = conditionIdFor(filter.operator);
-  return conditionsFor(field).find((candidate) => candidate.id === id);
+  return conditionsFor(field, id).find((candidate) => candidate.id === id);
 }
 
 /** One choice in an option filter; `key` is its `optionKey`, used by drafts and checkboxes. */
@@ -271,8 +341,8 @@ export interface FilterOption extends FieldOption {
 }
 
 const booleanOptions: readonly FilterOption[] = [
-  { key: 'true', label: 'true', value: true },
-  { key: 'false', label: 'false', value: false },
+  { key: 'true', label: 'Yes', value: true },
+  { key: 'false', label: 'No', value: false },
 ];
 
 /** The values an option or boolean field can take, with their display labels. */
@@ -283,20 +353,29 @@ export function filterOptions(field: CollectionField): readonly FilterOption[] {
   return field.kind === 'boolean' ? booleanOptions : [];
 }
 
-/** How many of `items` hold each option of `field`, keyed by option key as the engine matches. */
+/**
+ * How many table rows each option of `field` would match, keyed by option key as the engine
+ * matches. A row stands for the items the filter tests: itself, or its related items, any of which
+ * is enough, so it counts once per option.
+ */
 export function optionCounts(
   field: CollectionField,
-  items: readonly ContentItem[],
+  rows: readonly (readonly ContentItem[])[],
 ): ReadonlyMap<string, number> {
   const counts = new Map(filterOptions(field).map((option) => [option.key, 0]));
-  for (const item of items) {
-    const resolved = resolveFieldPath(item, [field.name]);
-    if (resolved.kind !== 'scalar') continue;
-    const key = optionKey(resolved.value);
-    const count = counts.get(key);
-    if (count !== undefined) counts.set(key, count + 1);
+  for (const items of rows) {
+    for (const key of new Set(items.map((item) => heldOption(field, item)))) {
+      const count = key === undefined ? undefined : counts.get(key);
+      if (key !== undefined && count !== undefined) counts.set(key, count + 1);
+    }
   }
   return counts;
+}
+
+function heldOption(field: CollectionField, item: ContentItem): string | undefined {
+  const resolved = resolveFieldPath(item, [field.name]);
+  if (resolved.kind !== 'scalar') return undefined;
+  return field.options?.length ? optionKey(resolved.value) : String(yesNoValue(resolved.value));
 }
 
 /** What the filter editor holds while a filter on its field is being written. */
@@ -351,20 +430,37 @@ export type DraftResult =
 
 const isoDate = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
 
-/** Reads one typed value for `field`. Dates stay ISO strings, which compare in time order. */
-export function parseScalar(text: string, field: CollectionField): ScalarResult {
+const groupedByComma = /^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+const groupedBySpace = /^[-+]?\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?$/;
+const decimalComma = /^[-+]?\d+,\d{1,2}$/;
+
+/** Reads a number the way people write one: `$19`, `1,000`, `1 000`, or `19,50`. */
+function parseNumber(text: string): number | undefined {
+  const bare = text.replace(/^\p{Sc}\s*|\s*\p{Sc}$/gu, '');
+  if (!bare) return undefined;
+  const plain = groupedByComma.test(bare)
+    ? bare.replaceAll(',', '')
+    : groupedBySpace.test(bare) || decimalComma.test(bare)
+      ? bare.replaceAll(/\s/g, '').replace(',', '.')
+      : bare;
+  const number = Number(plain);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+/** Reads one typed value for an `input`. Dates stay ISO strings, which compare in time order. */
+export function parseScalar(text: string, input: ValueInput): ScalarResult {
   const value = text.trim();
   if (!value) return { ok: false, problem: 'Enter a value.' };
-  if (field.kind === 'date') {
+  if (input === 'date') {
     return isoDate.test(value) && Number.isFinite(Date.parse(value))
       ? { ok: true, value }
       : { ok: false, problem: 'Enter a date as YYYY-MM-DD.' };
   }
-  if (field.kind !== 'number') return { ok: true, value };
-  const number = Number(value);
-  return Number.isFinite(number)
-    ? { ok: true, value: number }
-    : { ok: false, problem: 'Enter a number.' };
+  if (input !== 'number') return { ok: true, value };
+  const number = parseNumber(value);
+  return number === undefined
+    ? { ok: false, problem: 'Enter a number, e.g. 1250.50.' }
+    : { ok: true, value: number };
 }
 
 /** Turns a draft into a filter on `field`, keeping `id` when an existing filter is edited. */
@@ -388,12 +484,14 @@ export function filterFromDraft(draft: FilterDraft, field: FilterField, id: stri
     }
     return { ok: true, filter: { ...base, operator: condition, value } };
   }
+  const input =
+    conditionsFor(field.field, condition).find(({ id }) => id === condition)?.input ?? 'text';
   if (condition === 'between') {
     if (!draft.value.trim()) return { ok: false, problem: 'Enter a lower value.', input: 'value' };
     if (!draft.upper.trim()) return { ok: false, problem: 'Enter an upper value.', input: 'upper' };
-    const lower = parseScalar(draft.value, field.field);
+    const lower = parseScalar(draft.value, input);
     if (!lower.ok) return { ...lower, input: 'value' };
-    const upper = parseScalar(draft.upper, field.field);
+    const upper = parseScalar(draft.upper, input);
     if (!upper.ok) return { ...upper, input: 'upper' };
     if (upper.value < lower.value) {
       return { ok: false, problem: 'Enter a value above the lower one.', input: 'upper' };
@@ -403,7 +501,7 @@ export function filterFromDraft(draft: FilterDraft, field: FilterField, id: stri
       filter: { ...base, operator: condition, value: [lower.value, upper.value] },
     };
   }
-  const value = parseScalar(draft.value, field.field);
+  const value = parseScalar(draft.value, input);
   if (!value.ok) return { ...value, input: 'value' };
   return { ok: true, filter: { ...base, operator: condition, value: value.value } };
 }
@@ -414,16 +512,19 @@ export interface FilterDescription {
   /** Descendant node names, shown before the condition when the field is not the table's own. */
   readonly scope: string | undefined;
   readonly text: string;
-  /**
-   * The editor cannot open the filter: it names a node or field that is no longer in the view,
-   * or a condition its field does not offer. It can still be removed.
-   */
-  readonly stale: boolean;
+  readonly state: FilterState;
 }
+
+/**
+ * Whether the editor can open a filter. Its collection may still be loading or may have failed to
+ * load; a stale filter names a node or field that is no longer in the view, or a condition its
+ * field does not offer. Any filter can be removed.
+ */
+export type FilterState = 'editable' | 'loading' | 'failed' | 'stale';
 
 function formatValue(value: unknown, field: CollectionField | undefined): string {
   if (Array.isArray(value)) return value.map((part) => formatValue(part, field)).join(', ');
-  if (field?.options?.length && isScalar(value)) {
+  if (field && filterOptions(field).length > 0 && isScalar(value)) {
     const key = optionKey(value);
     return filterOptions(field).find((option) => option.key === key)?.label ?? key;
   }
@@ -431,21 +532,32 @@ function formatValue(value: unknown, field: CollectionField | undefined): string
   return String(value);
 }
 
-/** Reads a filter as a short sentence, e.g. `Active is true` or `Score between 10 and 20`. */
+/** Reads a filter as a short sentence, e.g. `Active is Yes`, `Score between 10 and 20`, or `Search: tent`. */
 export function describeFilter(filter: ViewFilter, fields: FilterFields): FilterDescription {
   const found = findFilterField(fields, filter);
+  if (found && isSearchFilter(filter)) {
+    return {
+      field: found,
+      scope: undefined,
+      text: `Search: ${String(filter.value)}`,
+      state: 'editable',
+    };
+  }
   const label = found?.field.label ?? filter.fieldPath.join('.');
   const condition = found ? conditionOf(filter, found.field) : undefined;
   const operator = condition?.label ?? filter.operator.replaceAll('-', ' ');
   let value = '';
-  if (filter.operator === 'true' || filter.operator === 'false') value = ` ${filter.operator}`;
-  else if (filter.operator === 'between' && Array.isArray(filter.value)) {
+  if (filter.operator === 'true' || filter.operator === 'false') {
+    value = ` ${formatValue(filter.operator === 'true', found?.field)}`;
+  } else if (filter.operator === 'between' && Array.isArray(filter.value)) {
     value = ` ${formatValue(filter.value[0], found?.field)} and ${formatValue(filter.value[1], found?.field)}`;
   } else if (filter.value !== undefined) value = ` ${formatValue(filter.value, found?.field)}`;
+  const path = filter.nodePath.join('/');
+  const missing = fields.missing.find(({ nodePath }) => nodePath.join('/') === path);
   return {
     field: found,
-    scope: found?.scope,
+    scope: found?.scope ?? missing?.scope,
     text: `${label} ${operator}${value}`,
-    stale: condition === undefined,
+    state: condition ? 'editable' : !missing ? 'stale' : missing.failed ? 'failed' : 'loading',
   };
 }

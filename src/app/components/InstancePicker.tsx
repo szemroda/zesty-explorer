@@ -1,5 +1,5 @@
-import { Building2, Check, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Building2, Check } from 'lucide-react';
+import { useId, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   deploymentLabels,
   type Deployment,
@@ -8,10 +8,19 @@ import {
 } from '../../domain';
 import { describeExplorerError } from '../error-message';
 import type { InstanceListQueryResult } from '../hooks/useInstanceList';
+import { usePastedUrl } from '../hooks/usePastedUrl';
+import { usePickerList } from '../hooks/usePickerList';
 import { cn } from '../lib/utils';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { looksLikeUrl } from '../pasted-url';
-import { PastedUrlHelp, PastedUrlOption, PickerSearch } from './PickerSearch';
+import { bestMatch, keepSearchFocused, matchesTerms, searchTerms } from '../picker-list';
+import {
+  MatchedText,
+  PastedUrlHelp,
+  PastedUrlOption,
+  PickerSearch,
+  PickerSkeleton,
+} from './PickerSearch';
 import { Button } from './ui/button';
 
 interface InstancePickerProps {
@@ -22,6 +31,8 @@ interface InstancePickerProps {
   readonly onChoose: (instance: InstanceReference) => void;
   /** Opens a pasted Zesty URL and returns what is wrong with it, if anything. */
   readonly onPasteUrl: (url: string) => string | undefined;
+  /** Receives the search field, so a dialog around the picker can focus it. */
+  readonly searchInput: RefObject<HTMLInputElement | null>;
   readonly autoFocus?: boolean;
   readonly className?: string;
 }
@@ -46,14 +57,16 @@ export function InstancePicker({
   current,
   onChoose,
   onPasteUrl,
+  searchInput,
   autoFocus = false,
   className,
 }: InstancePickerProps) {
   const listId = useId();
-  const list = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [urlProblem, setUrlProblem] = useState<string>();
+  // The option the keyboard reached. Until it moves, the open instance or first match is active.
+  const [reached, setReached] = useState<InstanceReference>();
+  const { refusal, clearRefusal, openUrl } = usePastedUrl(onPasteUrl);
   const listed = useMemo(
     () =>
       (query.list?.instances ?? []).toSorted((left, right) => {
@@ -72,15 +85,22 @@ export function InstancePicker({
       : undefined;
   const choices: readonly InstanceChoice[] = unlisted ? [unlisted, ...listed] : listed;
   const pastingUrl = looksLikeUrl(search);
-  const needle = search.trim().toLocaleLowerCase();
+  const terms = pastingUrl ? [] : searchTerms(search);
   const visible = pastingUrl
     ? []
     : choices.filter((choice) =>
-        `${choice.name ?? ''} ${choice.reference.instanceZuid}`
-          .toLocaleLowerCase()
-          .includes(needle),
+        matchesTerms(terms, [choice.name ?? '', choice.reference.instanceZuid]),
       );
-  const active = Math.min(Math.max(activeIndex, 0), Math.max(visible.length - 1, 0));
+  const initial =
+    reached ??
+    (terms.length === 0
+      ? current
+      : bestMatch(visible, search, (choice) => choice.name ?? choice.reference.instanceZuid)
+          ?.reference);
+  const active = Math.max(
+    visible.findIndex((choice) => initial && sameInstance(choice.reference, initial)),
+    0,
+  );
   const optionId = (index: number) => `${listId}-option-${index}`;
   const failure = query.error
     ? { ...describeExplorerError(query.error, window.location.origin), error: query.error }
@@ -90,15 +110,10 @@ export function InstancePicker({
     .map((candidate) => deploymentLabels[candidate])
     .join(' or ');
 
-  useEffect(() => {
-    // jsdom has no scrollIntoView.
-    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [active]);
+  const list = usePickerList(scroller, optionId(active), `${search}:${listed.length}`);
 
-  const openUrl = (url: string) => {
-    const problem = onPasteUrl(url);
-    setUrlProblem(problem);
-    if (!problem) setSearch('');
+  const submitUrl = (url: string) => {
+    if (openUrl(url)) setSearch('');
   };
   const choose = (choice: InstanceChoice | undefined) => {
     if (choice) onChoose(choice.reference);
@@ -112,24 +127,42 @@ export function InstancePicker({
           value={search}
           onChange={(next) => {
             setSearch(next);
-            setActiveIndex(0);
-            setUrlProblem(undefined);
+            setReached(undefined);
+            clearRefusal();
           }}
           listId={listId}
-          activeOptionId={pastingUrl || visible.length > 0 ? optionId(active) : undefined}
-          onMove={(offset) =>
-            setActiveIndex(Math.min(Math.max(active + offset, 0), visible.length - 1))
+          activeOptionId={
+            (pastingUrl ? !refusal : visible.length > 0) ? optionId(active) : undefined
           }
-          onEnter={() => (pastingUrl ? openUrl(search) : choose(visible[active]))}
-          onPasteUrl={openUrl}
-          problemId={pastingUrl && urlProblem ? `${listId}-problem` : undefined}
+          list={list}
+          onMove={(offset) =>
+            setReached(
+              visible[Math.min(Math.max(active + offset, 0), visible.length - 1)]?.reference,
+            )
+          }
+          onEnter={() => (pastingUrl ? submitUrl(search) : choose(visible[active]))}
+          onPasteUrl={submitUrl}
+          problemId={pastingUrl && refusal ? `${listId}-problem` : undefined}
+          inputRef={searchInput}
           autoFocus={autoFocus}
         />
       </div>
-      <div ref={list} className="border-border min-h-0 flex-1 overflow-y-auto border-t p-2">
-        <div id={listId} role="listbox" aria-label="Instances">
+      {/* Browsers make a scroller a tab stop; the search field already scrolls this one. */}
+      <div
+        ref={scroller}
+        tabIndex={-1}
+        className="border-border min-h-0 flex-1 overflow-y-auto border-t p-2 outline-none"
+      >
+        <div
+          id={listId}
+          role="listbox"
+          aria-label="Instances"
+          onMouseDown={keepSearchFocused(searchInput)}
+        >
           {pastingUrl ? (
-            <PastedUrlOption id={optionId(0)} url={search} onChoose={() => openUrl(search)} />
+            refusal ? null : (
+              <PastedUrlOption id={optionId(0)} url={search} onChoose={() => submitUrl(search)} />
+            )
           ) : (
             visible.map((choice, index) => {
               const isCurrent = Boolean(current && sameInstance(choice.reference, current));
@@ -137,7 +170,6 @@ export function InstancePicker({
                 <div
                   key={`${choice.reference.instanceZuid}:${choice.reference.deployment}`}
                   id={optionId(index)}
-                  data-index={index}
                   role="option"
                   aria-selected={index === active}
                   tabIndex={-1}
@@ -145,7 +177,6 @@ export function InstancePicker({
                     'flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-sm',
                     index === active ? 'bg-accent' : 'hover:bg-surface-menu-hover',
                   )}
-                  onMouseMove={() => setActiveIndex(index)}
                   onClick={() => choose(choice)}
                 >
                   <Building2
@@ -155,12 +186,17 @@ export function InstancePicker({
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">
-                      {choice.name ?? choice.reference.instanceZuid}
+                      <MatchedText
+                        text={choice.name ?? choice.reference.instanceZuid}
+                        terms={terms}
+                      />
                     </span>
                     <span className="text-muted-foreground block truncate text-xs">
-                      {choice.unlisted && query.list
-                        ? 'Not in your instance list'
-                        : choice.reference.instanceZuid}
+                      {choice.unlisted && query.list ? (
+                        'Not in your instance list'
+                      ) : (
+                        <MatchedText text={choice.reference.instanceZuid} terms={terms} />
+                      )}
                     </span>
                   </span>
                   {isCurrent ? (
@@ -176,19 +212,12 @@ export function InstancePicker({
         {pastingUrl ? (
           <PastedUrlHelp
             problemId={`${listId}-problem`}
-            problem={urlProblem}
+            refusal={refusal}
             description="A Zesty Manager or Instances API URL of an instance, collection, or item. Use it for an instance the list does not show."
           />
         ) : null}
         {!pastingUrl && query.isLoading ? (
-          <p
-            className="text-muted-foreground flex items-center gap-2 px-3 py-4 text-sm"
-            role="status"
-            aria-label="Loading instance list"
-          >
-            <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
-            Loading instances…
-          </p>
+          <PickerSkeleton label="Loading instance list" rowClassName="h-[52px]" />
         ) : null}
         {!pastingUrl && query.list && choices.length > 0 && visible.length === 0 ? (
           <p className="text-muted-foreground px-3 py-4 text-sm">
@@ -213,7 +242,15 @@ export function InstancePicker({
           <p>Paste a Zesty URL above to open an instance directly.</p>
           <ErrorTechnicalDetails error={failure.error} />
           <div>
-            <Button type="button" variant="outline" onClick={() => void query.refresh()}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                void query.refresh();
+                // This button is gone while the list loads.
+                searchInput.current?.focus();
+              }}
+            >
               Retry instance list
             </Button>
           </div>

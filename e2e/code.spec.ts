@@ -170,6 +170,17 @@ test('opens an included snippet and returns to the call site', async ({ page }) 
   await expect(steps(page).getByRole('button', { pressed: true })).toContainText(
     'Insert the “json_helpers” snippet',
   );
+  await expect(
+    steps(page).getByRole('button', { name: 'Open snippet', exact: true }),
+  ).toBeFocused();
+
+  // The include in the source opens it too, and Back returns to that include.
+  await page.getByTestId('code-lines').getByText('json_helpers', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'json_helpers' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to call site' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('code-lines')).toBeFocused();
+  expect(await firstHighlightVisible(page)).toBe(true);
 });
 
 test('asks before a referenced collection replaces the Explorer view', async ({ page }) => {
@@ -289,6 +300,17 @@ test('keeps a long request URL inside the address bar on a laptop', async ({ pag
   await expect(send).toBeInViewport({ ratio: 1 });
   const bar = await request(page).boundingBox();
   expect(bar!.x + bar!.width).toBeLessThanOrEqual(1280);
+  // One row, however many parameters it holds, so the code keeps its height.
+  expect(bar!.height).toBeLessThan(48);
+});
+
+test('scrolls a long file list without scrolling the page', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 340 });
+  await openFile(page, '/data/articles.json');
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight,
+  );
+  expect(overflow).toBe(0);
 });
 
 test('previews and compares saved versions of an endpoint', async ({ page }) => {

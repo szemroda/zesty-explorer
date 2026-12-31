@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { Effect } from 'effect';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ContentItem } from '../../domain';
+import type { CollectionSchema, ContentItem } from '../../domain';
 import { choose, itemReference } from '../../test/app-helpers';
 import type { ItemVersionApi } from '../../zesty-api';
 import { ItemDetails } from './ItemDetails';
@@ -13,6 +13,16 @@ const currentItem: ContentItem = {
   fields: { title: 'Current title' },
   metadata: { version: 1 },
   raw: { title: 'Current raw title' },
+};
+
+const schema: CollectionSchema = {
+  modelZuid: '6-model',
+  label: 'Articles',
+  fields: [
+    { id: '12-author', name: 'author', label: 'Written by', kind: 'relationship' },
+    // Names the item, so it leads the fields as it leads the table.
+    { id: '12-title', name: 'title', label: 'Title', kind: 'text' },
+  ],
 };
 
 // A saved version of the item with `title` and `raw` content.
@@ -47,6 +57,11 @@ function renderDetails(api: Partial<ItemVersionApi>, onAuthenticationFailure = v
         sessionToken="session-token"
         credentialRevision="test-credentials"
         item={currentItem}
+        schema={schema}
+        searchedWords={[]}
+        loadedItems={() =>
+          new Map([['7-ada', { ...currentItem, id: '7-ada', fields: { name: 'Ada' } }]])
+        }
         finalFocus={createRef<HTMLElement>()}
         onClose={vi.fn()}
         onAuthenticationFailure={onAuthenticationFailure}
@@ -103,6 +118,28 @@ describe('ItemDetails', () => {
     expect(screen.queryByText(/Current raw title/)).not.toBeInTheDocument();
   });
 
+  it('names, orders, and shows fields like the table, in one version and in a comparison', async () => {
+    const saved = (number: number, author: string) => {
+      const { item, ...rest } = version(number);
+      return { ...rest, item: { ...item, fields: { legacy: 'x', author, title: 'Same' } } };
+    };
+    renderDetails({
+      loadItemVersions: () => Effect.succeed([saved(3, '7-ada'), saved(2, '7-gone')]),
+    });
+    fireEvent.click(await screen.findByRole('radio', { name: /Version 3/ }));
+
+    const terms = () => screen.getAllByRole('term').map((term) => term.textContent);
+    expect(terms().slice(0, 3)).toEqual(['Titletitle', 'Written byauthor', 'legacy']);
+    expect(screen.getByText('7-ada').parentElement).toHaveTextContent('Ada 7-ada');
+    expect(screen.getByRole('button', { name: 'Copy Written by ZUID' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(terms()[0]).toBe('Written byauthor');
+    expect(screen.getByRole('region', { name: 'Content fields' })).toHaveTextContent(
+      'v27-gonev3Ada 7-ada',
+    );
+  });
+
   it('shows safe diagnostics for a failed source and reports authentication failures', async () => {
     const onAuthenticationFailure = vi.fn();
     renderDetails(
@@ -118,13 +155,54 @@ describe('ItemDetails', () => {
       onAuthenticationFailure,
     );
 
-    expect(await screen.findByText('Authors could not load.')).toBeInTheDocument();
+    expect(await screen.findByText('Authors couldn’t load.')).toBeInTheDocument();
     expect(
       screen.getByText('Copy a fresh deployment-specific cookie from Zesty Manager.'),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Technical details' }));
     expect(screen.getByLabelText('Technical error details')).toHaveTextContent('HTTP status: 401');
     await waitFor(() => expect(onAuthenticationFailure).toHaveBeenCalled());
+  });
+
+  it('keeps focus through Retry and says what a search cannot check yet', async () => {
+    let online = false;
+    renderDetails({
+      loadItemVersions: () =>
+        Effect.suspend(() =>
+          online
+            ? Effect.succeed([version(3), version(2)])
+            : Effect.fail({ kind: 'network' as const, message: 'Offline.' }),
+        ),
+      loadItemPublishings: () => Effect.never,
+      loadInstanceUsers: () =>
+        Effect.suspend(() =>
+          online
+            ? Effect.succeed([])
+            : Effect.fail({ kind: 'network' as const, message: 'Offline.' }),
+        ),
+    });
+    // One notice and one Retry for both failures.
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Saved versions and authors couldn’t load.',
+      ),
+    );
+
+    online = true;
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveTextContent('Retrying…');
+    expect(retry).toHaveFocus();
+    const search = screen.getByRole('searchbox', { name: 'Search saved versions' });
+    await waitFor(() => expect(search).toHaveFocus());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    expect(screen.getByText('Checking publication status…')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'published' } });
+    expect(
+      screen.getByText('No match yet. Still checking publication status…'),
+    ).toBeInTheDocument();
   });
 
   it('lists saved versions before their statuses load and moves through them with arrow keys from one Tab stop', async () => {
@@ -145,6 +223,16 @@ describe('ItemDetails', () => {
     expect(within(versions).getByRole('radio', { name: /Version 2/ })).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     expect(screen.getByRole('heading', { name: 'Version 3' })).toBeInTheDocument();
+
+    const search = screen.getByRole('searchbox', { name: 'Search saved versions' });
+    search.focus();
+    fireEvent.change(search, { target: { value: 'v2' } });
+    expect(screen.getByText('1 of 3')).toBeInTheDocument();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByRole('heading', { name: 'Version 2' })).toBeInTheDocument();
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(within(versions).getByRole('radio', { name: /Version 2/ })).toHaveFocus();
   });
 
   it('compares two saved versions as changed fields and a raw JSON diff', async () => {
@@ -155,6 +243,7 @@ describe('ItemDetails', () => {
           version(3, 'Revised title', { ...raw, published: true }),
           version(2, 'Revised title', raw),
         ]),
+      loadItemPublishings: () => Effect.succeed([{ version: 1, active: true }]),
     });
     await screen.findByRole('radio', { name: /Version 3/ });
 
@@ -162,21 +251,22 @@ describe('ItemDetails', () => {
     const comparison = screen.getByRole('region', { name: 'Version comparison' });
     expect(screen.getByRole('heading', { name: 'Version 1 → 2' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Before' })).toHaveTextContent('Version 1');
-    expect(comparison).toHaveTextContent(
-      '1 content field differs · 1 technical metadata value differs',
-    );
+    expect(comparison).toHaveTextContent('1 content field differs');
+    expect(comparison).not.toHaveTextContent('technical metadata value');
+    expect(screen.getByRole('button', { name: 'Copy Title from v1' })).toBeInTheDocument();
     expect(comparison).toHaveTextContent('Current title');
     expect(comparison).toHaveTextContent('Revised title');
 
     choose(within(await openVersionList('After')).getByRole('option', { name: /Version 3/ }));
     choose(within(await openVersionList('Before')).getByRole('option', { name: /Version 2/ }));
     expect(await screen.findByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
+    // An After that is not newer than Before moves Before along.
+    choose(within(await openVersionList('After')).getByRole('option', { name: /Version 2/ }));
+    expect(await screen.findByRole('heading', { name: 'Version 1 → 2' })).toBeInTheDocument();
     const beforeList = await openVersionList('Before');
-    expect(within(beforeList).getByRole('option', { name: /Version 3/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    fireEvent.keyDown(beforeList, { key: 'Escape' });
+    expect(within(beforeList).queryByRole('option', { name: /Version 3/ })).toBeNull();
+    choose(within(beforeList).getByRole('option', { name: /Version 2/ }));
+    expect(await screen.findByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
     expect(comparison).toHaveTextContent('No content field differences');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Raw JSON' }));
@@ -187,5 +277,31 @@ describe('ItemDetails', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'View' }));
     expect(screen.getByRole('heading', { name: 'Version 1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(screen.getByRole('heading', { name: 'Version 2 → 3' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Compare published with latest' }));
+    expect(screen.getByRole('heading', { name: 'Version 1 → 3' })).toBeInTheDocument();
+  });
+
+  it('shows and hides unchanged lines without losing focus', async () => {
+    const raw = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 };
+    renderDetails({
+      loadItemVersions: () =>
+        Effect.succeed([version(3, 'Title', { ...raw, z: 1 }), version(2, 'Title', raw)]),
+    });
+    fireEvent.click(await screen.findByRole('radio', { name: /Version 3/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Raw JSON' }));
+
+    const diff = screen.getByRole('table', { name: 'Raw JSON comparison' });
+    const toggle = screen.getByRole('button', { name: /Show \d+ unchanged lines/ });
+    expect(diff).not.toHaveTextContent('"a": 1');
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(diff).toHaveTextContent('"a": 1');
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveTextContent(/Hide \d+ unchanged lines/);
+    fireEvent.click(toggle);
+    expect(diff).not.toHaveTextContent('"a": 1');
   });
 });

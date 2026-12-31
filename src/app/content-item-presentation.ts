@@ -1,4 +1,5 @@
 import type {
+  CollectionField,
   CollectionReference,
   CollectionSchema,
   ContentItem,
@@ -6,20 +7,37 @@ import type {
   NodePresentation,
   SortState,
 } from '../domain';
-import { stripHtml } from '../explorer-core';
+import { stripHtml, yesNoValue } from '../explorer-core';
 
 const fixedMetadataKeys = new Set(['created', 'modified', 'version']);
 
 export const columnWidthLimits = { min: 90, max: 520 } as const;
 export const defaultContentColumnWidth = 190;
 // Fields that name items: these first, in order, then any field named like `full_name` or
-// `headline`. Their columns start wider.
+// `headline`.
 const labelFieldNames = ['title', 'name'];
 const labelFieldPattern = /(?:^|_)(?:title|name|label|headline)$/i;
 const labelColumnWidth = 300;
 
-function isLabelField(name: string): boolean {
-  return labelFieldNames.includes(name) || labelFieldPattern.test(name);
+/** The text field that names a collection's items, whose column comes first. */
+function labelFieldOf(fields: readonly CollectionField[]): CollectionField | undefined {
+  const text = fields.filter((field) => field.kind === 'text');
+  return (
+    labelFieldNames
+      .map((name) => text.find((field) => field.name === name))
+      .find((field) => field !== undefined) ??
+    text.find((field) => labelFieldPattern.test(field.name))
+  );
+}
+
+/** Whether a field holds numbers; Zesty keeps a currency as text, but it reads as a number. */
+export function isNumericField(field: CollectionField): boolean {
+  return field.kind === 'number' || field.datatype === 'currency';
+}
+
+function fieldColumnWidth(field: CollectionField): number {
+  if (isNumericField(field) || field.kind === 'boolean') return 110;
+  return field.kind === 'date' ? 150 : defaultContentColumnWidth;
 }
 
 interface ColumnDefinition {
@@ -28,6 +46,10 @@ interface ColumnDefinition {
   readonly technical: boolean;
   readonly sortable: boolean;
   readonly defaultWidth: number;
+  /** Names the item: the first column, set in heavier type. */
+  readonly lead?: true;
+  /** Numbers, aligned right so their digits line up. */
+  readonly numeric?: true;
 }
 
 export type ContentItemColumn =
@@ -44,6 +66,9 @@ export type ContentValueColumn = ColumnDefinition & {
   read(item: ContentItem): unknown;
 };
 
+/** The column of an item's publication status, which the graph knows rather than the item. */
+export const statusColumnId = '$status';
+
 export function contentItemColumns(
   schema: Pick<CollectionSchema, 'fields'>,
   items: readonly ContentItem[],
@@ -55,37 +80,54 @@ export function contentItemColumns(
       ),
     ),
   ].sort();
+  const labelField = labelFieldOf(schema.fields);
+  const labelColumn = labelField && {
+    ...fieldColumn(labelField),
+    defaultWidth: labelColumnWidth,
+    lead: true as const,
+  };
+  const zuid = technicalColumn('$id', 'ZUID', 160, (item) => item.id);
 
   return [
-    technicalColumn('$id', 'ZUID', 160, (item) => item.id),
+    // What tells items apart: the name, when a field holds one, and the ZUID.
+    ...(labelColumn ? [labelColumn] : []),
+    zuid,
     {
       kind: 'status',
-      id: '$status',
+      id: statusColumnId,
       label: 'Status',
-      technical: true,
-      sortable: false,
-      defaultWidth: 160,
-    },
-    ...schema.fields.map((field) => ({
-      kind: 'value' as const,
-      id: field.name,
-      label: field.label,
       technical: false,
-      sortable: true,
-      defaultWidth: isLabelField(field.name) ? labelColumnWidth : defaultContentColumnWidth,
-      richText: field.datatype?.startsWith('wysiwyg') ?? false,
-      relationship: field.kind === 'relationship',
-      yesNo: field.kind === 'boolean',
-      read: (item: ContentItem) => item.fields[field.name],
-    })),
+      sortable: false,
+      defaultWidth: 168,
+    },
+    ...schema.fields.filter((field) => field !== labelField).map(fieldColumn),
     technicalColumn('$created', 'Created', 180, (item) => item.metadata.created),
     technicalColumn('$modified', 'Modified', 180, (item) => item.metadata.modified),
-    technicalColumn('$version', 'Version', 110, (item) => item.metadata.version),
+    {
+      ...technicalColumn('$version', 'Version', 110, (item) => item.metadata.version),
+      numeric: true,
+    },
     ...extraMetadataKeys.map((key) =>
       technicalColumn(`$meta.${key}`, key, 180, (item) => item.metadata[key]),
     ),
     technicalColumn('$raw', 'Raw JSON', 260, (item) => item.raw, false),
   ];
+}
+
+function fieldColumn(field: CollectionField): ContentValueColumn {
+  return {
+    kind: 'value',
+    id: field.name,
+    label: field.label,
+    technical: false,
+    sortable: true,
+    defaultWidth: fieldColumnWidth(field),
+    ...(isNumericField(field) ? { numeric: true } : {}),
+    richText: field.datatype?.startsWith('wysiwyg') ?? false,
+    relationship: field.kind === 'relationship',
+    yesNo: field.kind === 'boolean',
+    read: (item) => item.fields[field.name],
+  };
 }
 
 function technicalColumn(
@@ -182,19 +224,24 @@ export function itemDisplayLabel(item: ContentItem): string {
   return label ?? item.id;
 }
 
+/** The ZUIDs in a relationship value, which Zesty stores as one ZUID or comma-separated ZUIDs. */
+export function relatedItemIds(value: string): readonly string[] {
+  return value
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
 /**
- * Names for a relationship value, which Zesty stores as one ZUID or comma-separated ZUIDs. Items
- * that are not loaded keep their ZUID. Undefined when no item is loaded, so the ZUIDs show as-is.
+ * Names for the items in a relationship value. Items that are not loaded keep their ZUID.
+ * Undefined when no item is loaded, so the ZUIDs show as-is.
  */
 export function relatedItemNames(
   value: unknown,
   items: ReadonlyMap<string, ContentItem>,
 ): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const ids = value
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean);
+  const ids = relatedItemIds(value);
   if (!ids.some((id) => items.has(id))) return undefined;
   return ids
     .map((id) => {
@@ -215,9 +262,59 @@ export function cellText(
 ): string | undefined {
   if (column.relationship) return relatedItemNames(value, loadedItems());
   if (!column.yesNo) return undefined;
-  if (value === 1 || value === '1' || value === true) return 'Yes';
-  if (value === 0 || value === '0' || value === false) return 'No';
-  return undefined;
+  const answer = yesNoValue(value);
+  return answer === undefined ? undefined : answer ? 'Yes' : 'No';
+}
+
+export function isHtml(value: unknown): value is string {
+  return typeof value === 'string' && /<\/?[a-z][^>]*>/i.test(value);
+}
+
+/** How a collection's fields read outside its table: their labels, order, and shown values. */
+export interface ItemFieldPresentation {
+  /** Undefined for a field the schema lacks, e.g. one that only old versions hold. */
+  readonly label: (name: string) => string | undefined;
+  /** The text a table cell shows when it differs from the stored value, from cellText. */
+  readonly text: (name: string, value: unknown) => string | undefined;
+  /**
+   * Names what copying a stored value gives: the field, and the form of the value when the table
+   * shows it otherwise, e.g. "Tags ZUIDs", "Featured as 0", or "Body as HTML".
+   */
+  readonly copyName: (name: string, value: unknown) => string;
+  /** Sorts by field as the table does: the item's name, the schema's order, then unknown fields. */
+  readonly inOrder: <Value>(values: readonly Value[], nameOf: (value: Value) => string) => Value[];
+}
+
+export function itemFieldPresentation(
+  schema: Pick<CollectionSchema, 'fields'> | undefined,
+  loadedItems: () => ReadonlyMap<string, ContentItem>,
+): ItemFieldPresentation {
+  const schemaFields = schema?.fields ?? [];
+  const labelField = labelFieldOf(schemaFields);
+  const fields = labelField
+    ? [labelField, ...schemaFields.filter((field) => field !== labelField)]
+    : schemaFields;
+  const columns = new Map(fields.map((field) => [field.name, fieldColumn(field)]));
+  const positions = new Map(fields.map((field, index) => [field.name, index]));
+  const position = (name: string) => positions.get(name) ?? fields.length;
+  const text = (name: string, value: unknown) => {
+    const column = columns.get(name);
+    return column && cellText(column, value, loadedItems);
+  };
+  return {
+    label: (name) => columns.get(name)?.label,
+    text,
+    copyName: (name, value) => {
+      const column = columns.get(name);
+      const label = column?.label ?? name;
+      if (isHtml(value)) return `${label} as HTML`;
+      if (text(name, value) === undefined) return label;
+      if (!column?.relationship) return `${label} as ${String(value)}`;
+      return `${label} ${relatedItemIds(String(value)).length === 1 ? 'ZUID' : 'ZUIDs'}`;
+    },
+    inOrder: (values, nameOf) =>
+      values.toSorted((left, right) => position(nameOf(left)) - position(nameOf(right))),
+  };
 }
 
 // Zesty Manager editor page for an item; collections outside content and blocks have none.
@@ -229,7 +326,13 @@ export function managerItemUrl(
   return `${reference.managerBaseUrl}/${reference.area}/${reference.modelZuid}/${itemId}`;
 }
 
-const noValue = '\u2014';
+/** Stands for a value that has nothing to show. */
+export const noValue = '\u2014';
+
+/** Whether a value has nothing to show but a dash. */
+export function isBlankValue(value: unknown): boolean {
+  return formatContentValue(value) === noValue;
+}
 
 /** A value as one line of text, with a dash when it has none to show. */
 export function formatContentValue(value: unknown): string {

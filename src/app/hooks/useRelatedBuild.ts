@@ -37,6 +37,8 @@ interface RelatedBuildOptions {
     nextTreeRoot: CollectionNode,
     undo: () => void,
   ) => void;
+  /** Makes the undo of the opening that started the build cover the filled tree too, if it can. */
+  readonly extendViewUndo: (filledTree: CollectionNode) => boolean;
 }
 
 export interface RelatedBuild {
@@ -71,6 +73,7 @@ export function useRelatedBuild({
   nodeSchemas,
   loadSchema,
   offerUndo,
+  extendViewUndo,
 }: RelatedBuildOptions): RelatedBuild {
   const [pendingRoot, setPendingRoot] = useState<CollectionIdentity>();
   const [outcome, setOutcome] = useState<BuildOutcome>();
@@ -141,6 +144,12 @@ export function useRelatedBuild({
       toast('No related collections found', {
         description: `No native relationship links ${settled.rootName} to another collection.${unchecked}`,
       });
+      return;
+    }
+    if (extendViewUndo(settled.tree)) {
+      if (unchecked) {
+        toast('Some related collections may be missing', { description: unchecked.trim() });
+      }
       return;
     }
     offerUndo(

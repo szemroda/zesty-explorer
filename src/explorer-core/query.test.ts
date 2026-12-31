@@ -139,11 +139,32 @@ describe('field paths and filter operators', () => {
     [0, 'publishedAt', 'less-than', '2026-03-01', true],
     [0, 'enabled', 'true', undefined, true],
     [1, 'enabled', 'false', undefined, true],
-    [2, 'count', 'not-equal', 10, false],
+    [2, 'count', 'not-equal', 10, true],
+    [1, 'missing', 'not-equal', 'news', true],
+    [0, 'nested', 'not-equal', 'news', false],
     [1, 'missing', 'is-empty', undefined, true],
     [0, 'category', 'one-of', ['news', 'guide'], true],
   ])('item %i: %s %s %j is %s, without coercion', (index, field, operator, value, expected) => {
     expect(matchesFilter(items[index]!, { fieldPath: [field], operator, value })).toBe(expected);
+  });
+
+  // Zesty keeps yes/no fields as 1 and 0 and currencies as text.
+  it.each<[unknown, FilterOperator, unknown, boolean]>([
+    [1, 'true', undefined, true],
+    ['0', 'false', undefined, true],
+    [1, 'one-of', [true, false], true],
+    ['', 'false', undefined, false],
+    ['yes', 'one-of', [true, false], false],
+    ['9.50', 'less-than', 10, true],
+    ['19.00', 'equals', 19, true],
+    ['10', 'between', [9.5, 10], true],
+    ['', 'less-than', 10, false],
+    ['free', 'not-equal', 10, true],
+  ])('reads the stored value %j: %s %j is %s', (value, operator, operand, expected) => {
+    const stored = item('7-stored', { value });
+    expect(matchesFilter(stored, { fieldPath: ['value'], operator, value: operand })).toBe(
+      expected,
+    );
   });
 
   it('reads text "is not" as the exact inverse of "is"', () => {
@@ -241,6 +262,55 @@ describe('graph queries', () => {
       items[2]!.id,
     ]);
     expect(filterNodeItemIds(graph, 'node-root', rootIds, [], 'excluded')).toEqual([]);
+  });
+
+  it('finds every searched word in an item or its related items, and quoted words together', () => {
+    const root = snapshot([
+      item('7-maya', { title: 'Winter layering' }),
+      item('7-both', { title: 'Layering for a mild winter' }),
+      item('7-none', { title: 'Summer hats' }),
+    ]);
+    const graph = parentChildGraph(
+      root,
+      snapshot([item('7-author', { name: 'Maya' }), item('7-tag', { name: 'Guide' })]),
+      new Map([['7-maya', ['7-author', '7-tag']]]),
+    );
+    const search = (text: string) =>
+      filterNodeItemIds(
+        graph,
+        'node-root',
+        root.items.map(({ id }) => id),
+        [],
+        text,
+      );
+
+    expect(search('layering winter')).toEqual(['7-maya', '7-both']);
+    expect(search('"winter layering"')).toEqual(['7-maya']);
+    expect(search('guide "winter layering" maya')).toEqual(['7-maya']);
+    expect(search('guide summer')).toEqual([]);
+    // Quotes are written in several ways, and a phrase may lack its end.
+    expect(search('“winter layering”')).toEqual(['7-maya']);
+    expect(search('"winter layering')).toEqual(['7-maya']);
+    expect(search('19"')).toEqual([]);
+    expect(search('""')).toEqual(search(''));
+    // A whole ZUID finds its item; a part of one would find them all.
+    expect(search('7-none')).toEqual(['7-none']);
+    expect(search('7-')).toEqual([]);
+  });
+
+  it.each(['', ' ', '<p><br></p>', '<p>&nbsp;</p>'])('reads %j as no value', (blank) => {
+    const entry = item('7-blank', { value: blank });
+    const passes = (operator: FilterOperator, value?: unknown) =>
+      matchesFilter(entry, { fieldPath: ['value'], operator, value });
+    expect(passes('is-empty')).toBe(true);
+    expect(passes('less-than', '2026-01-02')).toBe(false);
+    expect(passes('not-equal', 'x')).toBe(true);
+  });
+
+  it('keeps content without words as a value', () => {
+    const entry = item('7-embed', { value: '<p><iframe src="https://video.test"></iframe></p>' });
+    const filter = { fieldPath: ['value'], operator: 'is-not-empty' } as const;
+    expect(matchesFilter(entry, filter)).toBe(true);
   });
 
   it('matches rich text by the characters its entities show', () => {

@@ -5,7 +5,6 @@ import { cn } from '../../lib/utils';
 import { Button } from './button';
 
 const Dialog = DialogPrimitive.Root;
-const DialogTrigger = DialogPrimitive.Trigger;
 const DialogClose = DialogPrimitive.Close;
 const DialogTitle = DialogPrimitive.Title;
 const DialogDescription = DialogPrimitive.Description;
@@ -79,5 +78,4 @@ export {
   DialogHeader,
   DialogOverlay,
   DialogTitle,
-  DialogTrigger,
 };

@@ -100,6 +100,8 @@ function rootTable(props: Partial<ComponentProps<typeof RootTable>> = {}) {
       treeRoot={root}
       loadedView={loadedView}
       contentScope={latestScope}
+      findingRelated={false}
+      namesOffer={() => undefined}
       onOpenDetails={vi.fn()}
       onRetry={vi.fn()}
       onPresentationChange={vi.fn()}
@@ -130,7 +132,7 @@ const headerNames = (table: HTMLElement) =>
 // The resize handle is a mouse-only affordance hidden from assistive technology.
 function resizeHandle(table: HTMLElement, column: string): HTMLElement {
   const handle = within(table)
-    .getByRole('columnheader', { name: column })
+    .getByRole('columnheader', { name: new RegExp(`^${column}`) })
     .querySelector<HTMLElement>('[data-slot="column-resize-handle"]');
   if (!handle) throw new Error(`No resize handle for ${column}`);
   return handle;
@@ -160,7 +162,7 @@ describe('recursive collection tables', () => {
 
     expect(within(rootRegion()).getByRole('columnheader', { name: 'Status' })).toBeVisible();
     fireEvent.click(within(rootRegion()).getByRole('button', { name: 'Choose visible columns' }));
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Status' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Status' }));
     expect(onPresentationChange).toHaveBeenLastCalledWith(
       root.id,
       expect.objectContaining({ statusColumnHidden: true }),
@@ -205,6 +207,22 @@ describe('recursive collection tables', () => {
     expect(
       await within(nested).findAllByRole('img', { name: /Latest saved version/ }),
     ).toHaveLength(1);
+  });
+
+  it('copies the focused cell, leaving selected text and blank cells to the browser', () => {
+    render(rootTable());
+    const copyFrom = (element: HTMLElement) => {
+      const setData = vi.fn();
+      fireEvent.copy(element, { clipboardData: { setData } });
+      return setData.mock.calls;
+    };
+    const name = within(rootRegion()).getAllByRole('button', { name: /^Parent/ })[0]!;
+    expect(copyFrom(name)).toEqual([['text/plain', name.textContent]]);
+    expect(copyFrom(screen.getAllByRole('button', { name: /^Open details/ })[0]!)).toEqual([]);
+
+    window.getSelection()?.selectAllChildren(name);
+    expect(copyFrom(name)).toEqual([]);
+    window.getSelection()?.removeAllRanges();
   });
 
   it('mounts related rows only after their parent expands', async () => {
@@ -260,7 +278,7 @@ describe('recursive collection tables', () => {
     fireEvent.click(
       within(within(nestedTable).getByRole('group', { name: 'Table filters' })).getByRole(
         'button',
-        { name: 'Remove filter Any field contains “no matching child”' },
+        { name: 'Remove filter Search: no matching child' },
       ),
     );
 
@@ -309,6 +327,101 @@ describe('recursive collection tables', () => {
     expect(onViewFiltersChange).toHaveBeenLastCalledWith([]);
   });
 
+  it('says it cannot tell what matches while a collection the filter reads is missing', async () => {
+    const failure: ExplorerError = { kind: 'network', message: 'No answer.' };
+    const onRetry = vi.fn(() => Promise.resolve());
+    const failedView = viewOf([root, rootSchema, generated.parents], [child, failure, failure]);
+    const childFilter = { ...titleIs('Child 1'), nodePath: [child.id] };
+    const table = { loadedView: failedView, onRetry };
+    const { rerender } = render(rootTable({ ...table, viewFilters: [childFilter] }));
+
+    expect(within(rootRegion()).getByText('Can’t tell which items match')).toBeVisible();
+    expect(within(rootRegion()).queryByText(/No items match/)).toBeNull();
+    fireEvent.click(within(rootRegion()).getAllByRole('button', { name: 'Retry' }).at(-1)!);
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    // Rows that the search did find may not be all of them, in a file either.
+    const search = { ...root, presentation: { ...root.presentation, freeText: 'Parent' } };
+    rerender(rootTable({ ...table, treeRoot: search }));
+    expect(within(rootRegion()).getByText(/results may be inaccurate/)).toBeVisible();
+    fireEvent.click(within(rootRegion()).getByRole('button', { name: /^Export/ }));
+    expect(await screen.findByText(/^Children couldn’t load\. The file may miss/)).toBeVisible();
+  });
+
+  it('moves between cells with arrow keys, as one tab stop per table', async () => {
+    render(
+      rootTable({
+        treeRoot: {
+          ...root,
+          presentation: {
+            ...root.presentation,
+            sort: { fieldPath: ['fields', 'title'], direction: 'asc' as const },
+          },
+        },
+      }),
+    );
+    const nested = await expandFirstParent();
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    const inTabOrder = (table: HTMLElement) =>
+      [...table.querySelectorAll('button, a, [tabindex]')].filter(
+        (element) =>
+          element.closest('[role="grid"]') === table &&
+          element.closest('[data-grid-row]') &&
+          element.getAttribute('tabindex') !== '-1',
+      );
+    const [rootGrid] = within(rootRegion()).getAllByRole('grid');
+
+    within(rootGrid!)
+      .getAllByRole('button', { name: /^Title/ })[0]!
+      .focus();
+    press('ArrowDown');
+    expect(document.activeElement).toHaveTextContent(/^Parent 0$/);
+    press('ArrowLeft');
+    expect(document.activeElement).toHaveAccessibleName('Open Parent 0 in Zesty Manager');
+    press('ArrowLeft');
+    // The next row is Parent 1; the related tables between them are left to Tab.
+    press('ArrowDown');
+    expect(document.activeElement).toHaveAccessibleName('Open details for Parent 1');
+    expect(inTabOrder(rootGrid!)).toEqual([document.activeElement]);
+    // Nothing to stop at in the header over the row actions.
+    press('PageUp');
+    expect(document.activeElement).toHaveAccessibleName(/^Title/);
+
+    within(nested)
+      .getByRole('button', { name: /^Title/ })
+      .focus();
+    press('ArrowDown');
+    expect(document.activeElement).toHaveTextContent(/^Child 0$/);
+    press('Escape');
+    expect(document.activeElement).toHaveAccessibleName(/^Collapse relationships/);
+  });
+
+  it('opens item details from the name', () => {
+    const onOpenDetails = vi.fn();
+    render(rootTable({ onOpenDetails }));
+    const name = screen.getByRole('button', { name: 'Parent 1' });
+    fireEvent.click(name);
+    expect(onOpenDetails).toHaveBeenCalledWith(generated.parents.items[1], name);
+  });
+
+  it('keeps the open page when data reloads, and falls back to the last page left', () => {
+    const long = generateRelationshipGraph(130);
+    const table = (snapshot: CollectionSnapshot) =>
+      rootTable({ snapshot, loadedView: viewOf([root, rootSchema, snapshot]) });
+    const { rerender } = render(table(long.parents));
+    const pages = () => screen.getByRole('group', { name: 'Parents pages' });
+
+    fireEvent.click(within(pages()).getByRole('button', { name: 'Next page' }));
+    expect(pages()).toHaveTextContent('101–130 of 130');
+    expect(screen.getByText('Parents, items 101–130 of 130')).toHaveAttribute('role', 'status');
+
+    rerender(table(mapItems(long.parents, (item) => ({ ...item }))));
+    expect(pages()).toHaveTextContent('101–130 of 130');
+
+    rerender(table(generateRelationshipGraph(40).parents));
+    expect(pages()).toHaveTextContent('1–40 of 40');
+  });
+
   it('sorts root and nested collections from their column headers', async () => {
     const onPresentationChange = vi.fn();
     render(rootTable({ onPresentationChange }));
@@ -321,6 +434,20 @@ describe('recursive collection tables', () => {
       child.id,
       expect.objectContaining({ sort: { fieldPath: ['fields', 'title'], direction: 'asc' } }),
     );
+  });
+
+  it('adds a filter on a column from its header menu', async () => {
+    const onViewFiltersChange = vi.fn();
+    render(rootTable({ onViewFiltersChange }));
+
+    await columnAction(rootRegion(), 'Title', 'Filter by this column…');
+    const value = await screen.findByRole('textbox', { name: 'View filter value' });
+    fireEvent.change(value, { target: { value: 'Parent 1' } });
+    fireEvent.keyDown(value, { key: 'Enter' });
+
+    expect(onViewFiltersChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ fieldPath: ['title'], operator: 'contains', value: 'Parent 1' }),
+    ]);
   });
 
   it('sorts a nullable numeric field named id instead of the technical ZUID', async () => {
@@ -404,10 +531,10 @@ describe('recursive collection tables', () => {
     await waitFor(() =>
       expect(onPresentationChange).toHaveBeenLastCalledWith(child.id, {
         ...child.presentation,
-        visibleColumns: ['$id', '$status', 'title', 'parentKey'],
+        visibleColumns: ['title', '$id', '$status', 'parentKey'],
         statusColumnHidden: false,
         columnWidths: { title: 90 },
-        pinnedColumns: [],
+        pinnedColumns: ['title'],
       }),
     );
   });
@@ -440,7 +567,8 @@ describe('recursive collection tables', () => {
         value: ['published'],
       },
     ] as const;
-    const { rerender } = render(rootTable({ publishedVersion, viewFilters }));
+    const publications = { publishedVersion, failedModels: new Set<never>() };
+    const { rerender } = render(rootTable({ publications, viewFilters }));
     const checks = publishedVersion.mock.calls.length;
     expect(checks).toBeGreaterThan(0);
 
@@ -448,7 +576,7 @@ describe('recursive collection tables', () => {
       ...root,
       presentation: { ...root.presentation, columnWidths: { title: 90 } },
     };
-    rerender(rootTable({ publishedVersion, viewFilters, treeRoot: resized }));
+    rerender(rootTable({ publications, viewFilters, treeRoot: resized }));
     expect(publishedVersion).toHaveBeenCalledTimes(checks);
   });
 
@@ -462,7 +590,7 @@ describe('recursive collection tables', () => {
     expect(headerNames(rootRegion())).not.toContain('publishAt');
   });
 
-  it('pins root and nested columns after the row actions and remembers them', async () => {
+  it('pins the name until told otherwise, and remembers root and nested pins', async () => {
     const onPresentationChange = vi.fn();
     render(rootTable({ onPresentationChange }));
     const collection = rootRegion();
@@ -470,36 +598,40 @@ describe('recursive collection tables', () => {
     await columnAction(collection, 'Child key', 'Pin column');
     expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {
       ...root.presentation,
+      pinnedColumns: ['title', 'childKey'],
+    });
+    await columnAction(collection, 'Title', 'Unpin column');
+    expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {
+      ...root.presentation,
       pinnedColumns: ['childKey'],
     });
     expect(headerNames(collection)).toEqual([
       'Item actions',
       'Child key',
+      'Title',
       'ZUID',
       'Status',
-      'Title',
     ]);
     const pinnedHeader = within(collection).getByRole('columnheader', { name: /^Child key/ });
     expect(pinnedHeader.style.left).toBe('var(--pinned-start-1)');
-    // The row actions of an expandable table with Manager links are 140px wide.
-    expect(within(collection).getByRole('table').style.getPropertyValue('--pinned-start-1')).toBe(
-      '140px',
+    // The row actions of an expandable table with Manager links are 108px wide.
+    expect(within(collection).getByRole('grid').style.getPropertyValue('--pinned-start-1')).toBe(
+      '108px',
     );
 
     const nestedTable = await expandFirstParent();
-    await columnAction(nestedTable, 'Title', 'Pin column');
+    await columnAction(nestedTable, 'Title', 'Unpin column');
     expect(onPresentationChange).toHaveBeenLastCalledWith(
       child.id,
-      expect.objectContaining({ pinnedColumns: ['title'] }),
+      expect.objectContaining({ pinnedColumns: [] }),
     );
-    expect(headerNames(nestedTable).slice(0, 2)).toEqual(['Item actions', 'Title']);
 
     await columnAction(collection, 'Child key', 'Unpin column');
     expect(onPresentationChange).toHaveBeenLastCalledWith(root.id, {
       ...root.presentation,
       pinnedColumns: [],
     });
-    expect(headerNames(collection).slice(0, 2)).toEqual(['Item actions', 'ZUID']);
+    expect(headerNames(collection).slice(0, 2)).toEqual(['Item actions', 'Title']);
   });
 
   it('restores pinned columns saved for a nested collection', async () => {
@@ -511,7 +643,7 @@ describe('recursive collection tables', () => {
     expect(headerNames(await expandFirstParent()).slice(0, 3)).toEqual([
       'Item actions',
       'Parent key',
-      'ZUID',
+      'Title',
     ]);
   });
 
@@ -528,7 +660,7 @@ describe('recursive collection tables', () => {
         issues: [{ path: '$.data', expected: 'array', received: 'object' }],
       },
     };
-    render(
+    const { rerender } = render(
       rootTable({
         loadedView: viewOf([root, rootSchema, generated.parents], [child, failure, failure]),
       }),
@@ -541,28 +673,47 @@ describe('recursive collection tables', () => {
     const technicalDetails = screen.getByLabelText('Technical error details');
     expect(technicalDetails).toHaveTextContent('Loading collection schema');
     expect(technicalDetails).toHaveTextContent('$.data');
+
+    expect(within(rootRegion()).getByText('Children couldn’t load.')).toBeVisible();
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }));
+    rerender(rootTable());
+    const nested = screen.getByRole('region', { name: 'Children related items' });
+    expect(document.activeElement).toContainElement(nested);
+    expect(rootRegion()).toContainElement(document.activeElement as HTMLElement);
   });
 
-  it('shows ZUID first by default in root and nested tables and lets the user hide it', async () => {
+  it('shows the name first, then the ZUID, in root and nested tables, and lets the user hide it', async () => {
     render(rootTable());
 
-    expect(headerNames(rootRegion()).slice(1)).toEqual(['ZUID', 'Status', 'Title', 'Child key']);
+    expect(headerNames(rootRegion()).slice(1)).toEqual(['Title', 'ZUID', 'Status', 'Child key']);
     const columnsButton = within(rootRegion()).getByRole('button', {
       name: 'Choose visible columns',
     });
     fireEvent.click(columnsButton);
-    const zuid = (await screen.findAllByRole('menuitemcheckbox'))[0]!;
-    expect(zuid).toHaveAccessibleName('ZUID');
-    expect(zuid).toBeChecked();
+    const zuid = await screen.findByRole('option', { name: 'ZUID' });
+    expect(zuid).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(zuid);
     expect(within(rootRegion()).queryByRole('columnheader', { name: 'ZUID' })).toBeNull();
     expect(columnsButton).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(columnsButton);
 
     const nestedTable = await expandFirstParent();
-    expect(headerNames(nestedTable).slice(1, 4)).toEqual(['ZUID', 'Status', 'Title']);
+    expect(headerNames(nestedTable).slice(1)).toEqual(['Title', 'ZUID', 'Status', 'Parent key']);
     fireEvent.click(within(nestedTable).getByRole('button', { name: 'Choose Children columns' }));
-    expect((await screen.findAllByRole('menuitemcheckbox'))[0]).toHaveAccessibleName('ZUID');
+    expect((await screen.findAllByRole('option'))[0]).toHaveAccessibleName('Title');
+  });
+
+  it('keeps the column search while its matches are toggled', async () => {
+    render(rootTable());
+    fireEvent.click(screen.getByRole('button', { name: 'Choose visible columns' }));
+    const search = await screen.findByRole('combobox', { name: 'Search columns' });
+    // Any word order, over labels and API names.
+    fireEvent.change(search, { target: { value: 'key child' } });
+    const option = await screen.findByRole('option', { name: 'Child key' });
+    fireEvent.click(option);
+    expect(option).toHaveAttribute('aria-selected', 'false');
+    expect(search).toHaveValue('key child');
+    expect(screen.getAllByRole('option')).toEqual([option]);
   });
 
   it('preserves an explicit choice to hide every data column', async () => {
@@ -573,8 +724,11 @@ describe('recursive collection tables', () => {
     );
     expect(screen.queryByRole('columnheader', { name: 'Title' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Choose visible columns' }));
-    expect(await screen.findByRole('menuitemcheckbox', { name: 'Title' })).not.toBeChecked();
-    expect(screen.getByRole('menuitemcheckbox', { name: 'ZUID' })).not.toBeChecked();
+    expect(await screen.findByRole('option', { name: 'Title' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+    expect(screen.getByRole('option', { name: 'ZUID' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('does not guess a Manager item URL for an unrecognized collection type', () => {
@@ -602,13 +756,26 @@ describe('recursive collection tables', () => {
     expect(file.name).toMatch(/^parents_latest_en-us_\d{4}-\d{2}-\d{2}\.csv$/);
     expect(file.text).toBe(
       [
-        'ZUID,Title,Child key,Children',
+        'Title,ZUID,Child key,Children',
         ...[4, 3, 2, 1, 0].map(
-          (n) => `${generated.parents.items[n]!.id},Parent ${n},group-00${n},Child ${n}`,
+          (n) => `Parent ${n},${generated.parents.items[n]!.id},group-00${n},Child ${n}`,
         ),
         '',
       ].join('\r\n'),
     );
+  });
+
+  it('keeps Export in its place, disabled with a reason, until a file can be right', () => {
+    const { rerender } = render(rootTable({ waitingFor: 'related collections' }));
+    const button = within(rootRegion()).getByRole('button', { name: 'Export Parents' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription('Export waits for the related collections to load.');
+    fireEvent.click(button);
+    expect(screen.queryByRole('dialog', { name: 'Export Parents' })).toBeNull();
+
+    rerender(rootTable());
+    fireEvent.click(button);
+    expect(screen.getByRole('dialog', { name: 'Export Parents' })).toBeInTheDocument();
   });
 
   it("exports a nested table across every root item, naming each row's parent", async () => {
@@ -618,15 +785,15 @@ describe('recursive collection tables', () => {
     fireEvent.click(screen.getByRole('button', { name: `Expand relationships for ${parent.id}` }));
     const nested = await screen.findByRole('region', { name: 'Children related items' });
     fireEvent.click(within(nested).getByRole('button', { name: 'Export Children' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'All' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'All parents' }));
     const file = await savedFile(() =>
       fireEvent.click(screen.getByRole('button', { name: 'Download CSV' })),
     );
 
     expect(file.text).toBe(
       [
-        'Parents ZUID,Parents,ZUID,Title,Parent key',
-        `${parent.id},Parent 1,${generated.children.items[1]!.id},Child 1,group-001`,
+        'Parents ZUID,Parents,Title,ZUID,Parent key',
+        `${parent.id},Parent 1,Child 1,${generated.children.items[1]!.id},group-001`,
         '',
       ].join('\r\n'),
     );
@@ -654,6 +821,7 @@ async function savedFile(download: () => void): Promise<{ name: string; text: st
   });
   try {
     download();
+    await vi.waitFor(() => expect(blob, 'the downloaded file').toBeDefined());
   } finally {
     click.mockRestore();
     Reflect.deleteProperty(URL, 'createObjectURL');

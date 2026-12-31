@@ -1,6 +1,8 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { createElement, Fragment, useState, type ReactNode } from 'react';
-import { droppedElements, parseRichText } from '../rich-text';
+import { droppedElements, mediaLabels, mediaText, parseRichText } from '../rich-text';
+import { tintedTexts } from '../hooks/useTextHighlight';
+import { FoundText } from './FoundText';
 import { PopoverContent } from './ui/popover';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 
@@ -81,10 +83,10 @@ function renderNode(node: Node, layout: RichTextLayout, key: number): ReactNode 
   const tag = node.localName;
   if (droppedElements.has(tag)) return null;
   if (tag === 'br') return layout === 'inline' ? ' ' : <br key={key} />;
-  if (tag === 'img') {
+  if (mediaLabels.has(tag)) {
     return (
       <span key={key} className="text-muted-foreground">
-        [{node.getAttribute('alt') || 'image'}]{' '}
+        {mediaText(node)}{' '}
       </span>
     );
   }
@@ -103,15 +105,15 @@ function renderNode(node: Node, layout: RichTextLayout, key: number): ReactNode 
   );
 }
 
+/** Spacing and list styles for rich text shown as blocks. */
+export const richTextBlockClassName =
+  'text-sm leading-relaxed [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:my-2 [&_pre]:whitespace-pre-wrap [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&>:first-child]:mt-0 [&>:last-child]:mb-0';
+
 /**
  * Renders WYSIWYG HTML, parsed by `parseRichText`, as React elements. No attribute survives, and
  * elements outside the formatting allowlist keep only their text, so stored markup cannot run
  * script or load anything.
  */
-/** Spacing and list styles for rich text shown as blocks. */
-export const richTextBlockClassName =
-  'text-sm leading-relaxed [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:my-2 [&_pre]:whitespace-pre-wrap [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&>:first-child]:mt-0 [&>:last-child]:mb-0';
-
 export function RichText({
   body,
   layout,
@@ -140,9 +142,11 @@ export function RichTextCell({
     <PopoverPrimitive.Trigger
       handle={richTextPreview}
       payload={html}
+      tabIndex={-1}
       openOnHover
       delay={400}
-      className="block w-full overflow-hidden text-left text-xs text-ellipsis whitespace-nowrap text-foreground outline-none hover:text-content-hover focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/45"
+      data-rich-text=""
+      className="block w-full overflow-hidden text-left text-xs text-ellipsis whitespace-nowrap outline-none hover:text-content-hover focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/45"
     >
       <RichText body={body} layout="inline" />
     </PopoverPrimitive.Trigger>
@@ -158,8 +162,15 @@ type RichTextSource = keyof typeof sourceLabels;
  */
 export function SharedRichTextPreview() {
   const [source, setSource] = useState<RichTextSource>('formatted');
+  // The searched words the table tints in the previewed cell.
+  const [words, setWords] = useState<readonly string[]>([]);
   return (
-    <PopoverPrimitive.Root handle={richTextPreview}>
+    <PopoverPrimitive.Root
+      handle={richTextPreview}
+      onOpenChange={(open, { trigger }) => {
+        if (open && trigger) setWords(tintedTexts(trigger));
+      }}
+    >
       {({ payload }) => {
         const body = payload === undefined ? undefined : parseRichText(payload);
         return payload === undefined || !body ? null : (
@@ -183,14 +194,16 @@ export function SharedRichTextPreview() {
                 <ToggleGroupItem value="html">{sourceLabels.html}</ToggleGroupItem>
               </ToggleGroup>
             </div>
-            <div className={`min-h-0 overflow-auto px-3 py-2.5 ${richTextBlockClassName}`}>
-              {source === 'html' ? (
-                <pre className="m-0 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground/90">
-                  {payload}
-                </pre>
-              ) : (
-                <RichText body={body} layout="block" />
-              )}
+            <div className="min-h-0 overflow-auto px-3 py-2.5">
+              <FoundText words={words} className={richTextBlockClassName}>
+                {source === 'html' ? (
+                  <pre className="m-0 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground/90">
+                    {payload}
+                  </pre>
+                ) : (
+                  <RichText body={body} layout="block" />
+                )}
+              </FoundText>
             </div>
           </PopoverContent>
         );

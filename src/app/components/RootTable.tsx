@@ -1,10 +1,11 @@
+import { LoaderCircle } from 'lucide-react';
 import {
   type ColumnSizingState,
   type ColumnVisibilityState,
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import { useEffect, useMemo, useState, type Ref, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react';
 import type {
   CollectionNode,
   CollectionNodeId,
@@ -13,7 +14,6 @@ import type {
   CollectionSnapshot,
   ContentItem,
   ContentScope,
-  ItemZuid,
   NodePresentation,
   ViewFilter,
 } from '../../domain';
@@ -23,11 +23,16 @@ import {
   sortItemIds,
   type ExplorerGraph,
 } from '../../explorer-core';
+import { collectionsRead, publicationsRead, uncertainCountNote } from '../collections-read';
+import type { Publications } from '../hooks/useViewPublications';
 import { contentItemVersionNumber } from '../item-version-preview';
 import type { CollectionLoadProgress } from '../../zesty-api';
 import {
   contentActionColumnWidth,
   createContentTableColumns,
+  hasPagination,
+  paginationHeight,
+  pinnedColumnIds,
   useContentTable,
 } from '../content-table-model';
 import {
@@ -40,24 +45,26 @@ import {
 } from '../content-item-presentation';
 import {
   buildLoadedViewGraph,
+  fieldsAwaitingNames,
+  flattenCollectionNodes,
   loadedItemsById,
   namedSortValue,
   type LoadedView,
 } from '../load-view';
+import { tableFilterContext } from '../table-filter-context';
 import { CellValue } from './CellValue';
-import {
-  ContentColumnsMenu,
-  ContentTableGrid,
-  ContentTablePagination,
-  HiddenSortNote,
-} from './ContentTable';
-import { plural, shownCount } from '../lib/utils';
-import { tableFilterControls } from './FilterControls';
+import type { NamesOffer } from './ColumnMenu';
+import { ContentColumnsMenu } from './ContentColumnsMenu';
+import { ContentTableGrid, HiddenSortNote } from './ContentTable';
+import { formatCount, plural, shownCount } from '../lib/utils';
+import { AddFilterButton, FilterChipRow, SearchButton } from './FilterControls';
+import { IncompleteViewNotice } from './IncompleteViewNotice';
 import { NestedTable, type SharedNodeTableState } from './NestedTable';
 import { RootTableExport } from './TableExport';
-import { PublicationStatusCell } from './PublicationStatusCell';
+import { PublicationStatusCell, PublicationStatusNotice } from './PublicationStatusCell';
 import { ScrollDockProvider } from './ScrollDock';
 import { TableSkeleton } from './TableSkeleton';
+import { UncertainResults } from './UncertainResults';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
 
@@ -85,19 +92,48 @@ export function RootTableSkeleton({
           </p>
           {progress ? (
             <p className="m-0 text-xs text-muted-foreground tabular-nums">
-              Loaded {progress.loaded.toLocaleString('en-US')} items
+              Loaded {formatCount(progress.loaded)} items
             </p>
           ) : (
             <Skeleton className="h-2.5 w-20" />
           )}
         </div>
         <div className="flex items-center gap-2 max-lg:w-full">
-          <Skeleton className="h-9 w-20" />
-          <Skeleton className="h-9 w-24" />
+          {['w-24', 'w-18', 'w-24', 'w-20'].map((width, index) => (
+            <Skeleton key={index} className={`h-8 ${width}`} />
+          ))}
         </div>
       </div>
       <TableSkeleton label={`Loading ${title}`} rows={8} />
     </section>
+  );
+}
+
+/** Floats over the previous items while the ones replacing them load. */
+export function ReplacingItemsStatus({
+  label,
+  progress,
+}: {
+  readonly label: string;
+  readonly progress?: CollectionLoadProgress | undefined;
+}) {
+  return (
+    // No height of its own, so the items below stay where they are.
+    <div className="sticky top-[84px] z-20 flex h-0 justify-center" role="status">
+      <span className="flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-4 text-sm whitespace-nowrap shadow-xl">
+        <LoaderCircle
+          size={14}
+          className="text-primary motion-safe:animate-spin"
+          aria-hidden="true"
+        />
+        {label}
+        {progress ? (
+          <span className="text-muted-foreground tabular-nums" aria-hidden="true">
+            {formatCount(progress.loaded)}
+          </span>
+        ) : null}
+      </span>
+    </div>
   );
 }
 
@@ -111,16 +147,21 @@ interface RootTableProps {
   readonly loadedView: LoadedView;
   readonly contentScope: ContentScope;
   /**
-   * Related data the search or view filters need is still loading, so the current results may be
+   * What the search or view filters need that is still loading, so the current results may be
    * wrong. The toolbar and chips stay usable while the results wait.
    */
-  readonly resultsPending?: boolean;
+  readonly waitingFor?: 'related collections' | 'publication status' | undefined;
+  /** The related collections are still being found, before they join the tree. */
+  readonly findingRelated: boolean;
   /** The version of an item live now; undefined until publication state is loaded or needed. */
-  readonly publishedVersion?: ((itemId: ItemZuid) => number | undefined) | undefined;
+  readonly publications?: Publications | undefined;
   readonly viewFilters?: readonly ViewFilter[];
   readonly onViewFiltersChange: (filters: readonly ViewFilter[]) => void;
+  /** Offers the names behind the ZUIDs of a relationship field of the node's collection. */
+  readonly namesOffer: (nodeId: CollectionNodeId, fieldName: string) => NamesOffer | undefined;
   readonly onOpenDetails: (item: ContentItem, trigger: HTMLElement) => void;
-  readonly onRetry: () => void;
+  /** Loads the related collections that failed again; settles once they have loaded or failed. */
+  readonly onRetry: () => Promise<void>;
   readonly onPresentationChange: (nodeId: CollectionNodeId, presentation: NodePresentation) => void;
   /** The page's sticky header; table headers stick below it. */
   readonly pageHeader: RefObject<HTMLElement | null>;
@@ -136,10 +177,12 @@ export function RootTable({
   treeRoot,
   loadedView,
   contentScope,
-  resultsPending = false,
-  publishedVersion,
+  waitingFor,
+  findingRelated,
+  publications,
   viewFilters = [],
   onViewFiltersChange,
+  namesOffer,
   onOpenDetails,
   onRetry,
   onPresentationChange,
@@ -150,6 +193,8 @@ export function RootTable({
     new Map(),
   );
   const { freeText } = treeRoot.presentation;
+  const resultsPending = waitingFor !== undefined;
+  const filterButton = useRef<HTMLButtonElement>(null);
   const itemColumnDefinitions = useMemo(
     () => contentItemColumns(schema, snapshot.items),
     [schema, snapshot.items],
@@ -182,8 +227,8 @@ export function RootTable({
     ],
   );
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 100 });
-  const [pinnedColumns, setPinnedColumns] = useState<readonly string[]>(
-    treeRoot.presentation.pinnedColumns ?? [],
+  const [pinnedColumns, setPinnedColumns] = useState(() =>
+    pinnedColumnIds(treeRoot.presentation.pinnedColumns, itemColumnDefinitions),
   );
 
   useEffect(() => {
@@ -209,13 +254,17 @@ export function RootTable({
   // Stays the same graph while only the presentation changes, so a column resize filters nothing.
   const loadedGraph = buildLoadedViewGraph(treeRoot, loadedView, contentScope);
   const graph = useMemo((): ExplorerGraph => {
-    if (!publishedVersion) return loadedGraph;
+    if (!publications) return loadedGraph;
+    const { failedModels, publishedVersion } = publications;
     return {
       ...loadedGraph,
-      publicationState: (item) =>
-        publicationStateOf(contentItemVersionNumber(item), publishedVersion(item.id)),
+      failedPublications: failedModels,
+      publicationState: (item, nodeId) =>
+        failedModels.has(loadedGraph.snapshot(nodeId).modelZuid)
+          ? undefined
+          : publicationStateOf(contentItemVersionNumber(item), publishedVersion(item.id)),
     };
-  }, [loadedGraph, publishedVersion]);
+  }, [loadedGraph, publications]);
   const allItemIds = useMemo(() => snapshot.items.map((item) => item.id), [snapshot.items]);
   // Filtering and sorting are memoized apart, so changing one doesn't repeat the other's work.
   const matchingIds = useMemo(
@@ -246,15 +295,15 @@ export function RootTable({
     [matchingIds, snapshot.itemsById, sortedIds],
   );
   // The root collection's filters are the view filters.
-  const filterControls = tableFilterControls({
+  const filterContext = tableFilterContext({
     node: treeRoot,
+    root: treeRoot,
     label: 'View filter',
-    addLabel: 'Add view filter',
     subject: treeRoot.name,
-    heading: 'View filters',
     loadedView,
     contentScope,
     graph,
+    findingRelated,
     itemIds: allItemIds,
     freeText,
     filters: viewFilters,
@@ -263,10 +312,23 @@ export function RootTable({
       applyViewFilters(filters);
     },
   });
+  const { missingData } = filterContext;
+  const filterReads = {
+    collections: collectionsRead(
+      { node: treeRoot, root: treeRoot, schemas: loadedView.schemas },
+      viewFilters,
+      freeText,
+    ),
+    publications: publicationsRead(treeRoot, viewFilters),
+  };
   const hasManagerLink = reference.area !== 'other';
   const canExpand = treeRoot.children.length > 0;
   const actionColumnWidth = contentActionColumnWidth(canExpand, hasManagerLink);
 
+  const awaitingNames = useMemo(
+    () => fieldsAwaitingNames(treeRoot.children, loadedView, contentScope),
+    [contentScope, loadedView, treeRoot.children],
+  );
   const columns = useMemo(
     () =>
       createContentTableColumns({
@@ -275,15 +337,16 @@ export function RootTable({
         renderValue: (value, column) => (
           <CellValue
             value={value}
-            richText={column.richText}
+            richText={column.richText && !column.lead}
             text={cellText(column, value, () => loadedItemsById(loadedView))}
+            awaitsNames={awaitingNames.has(column.id)}
           />
         ),
         renderStatus: (item) => (
           <PublicationStatusCell item={item} reference={{ ...reference, itemZuid: item.id }} />
         ),
       }),
-    [actionColumnWidth, itemColumnDefinitions, loadedView, reference],
+    [actionColumnWidth, awaitingNames, itemColumnDefinitions, loadedView, reference],
   );
 
   const table = useContentTable({
@@ -297,6 +360,7 @@ export function RootTable({
     onSortingChange: (updater) => {
       const next = typeof updater === 'function' ? updater(sorting) : updater;
       setSorting(next);
+      setPagination((current) => ({ ...current, pageIndex: 0 }));
     },
     onColumnSizingChange: (next) => {
       setColumnSizing(next);
@@ -327,6 +391,7 @@ export function RootTable({
   }
 
   function clearSearchAndFilters() {
+    filterButton.current?.focus();
     persistPresentation({ freeText: '' });
     applyViewFilters([]);
   }
@@ -340,7 +405,10 @@ export function RootTable({
   }
 
   return (
-    <ScrollDockProvider pageHeader={pageHeader}>
+    <ScrollDockProvider
+      pageHeader={pageHeader}
+      bottomInset={!resultsPending && hasPagination(filteredItems.length) ? paginationHeight : 0}
+    >
       <section
         className={`relative overflow-visible ${panelClassName}`}
         aria-label={`${title} collection`}
@@ -355,44 +423,63 @@ export function RootTable({
               {title}
             </h2>
             <span className="mt-0.5 block text-xs text-muted-foreground">
-              <span>
+              <span role="status">
                 {resultsPending
                   ? plural(snapshot.items.length, 'item', 'items')
                   : shownCount(filteredItems.length, snapshot.items.length, 'item', 'items')}
+                {missingData && !resultsPending ? ` · ${uncertainCountNote(missingData)}` : null}
               </span>
-              <HiddenSortNote table={table} columns={itemColumnDefinitions} />
+              {resultsPending ? (
+                <span aria-hidden="true"> · loading {waitingFor}…</span>
+              ) : (
+                <HiddenSortNote table={table} columns={itemColumnDefinitions} />
+              )}
             </span>
           </div>
           <div className="flex items-center gap-2 max-lg:w-full">
-            {filterControls.toolbarButton}
+            <SearchButton {...filterContext} searchLabel={`Search ${title}`} shortcut />
+            <AddFilterButton
+              {...filterContext}
+              addLabel="Add view filter"
+              buttonRef={filterButton}
+            />
             <ContentColumnsMenu
               table={table}
               columns={itemColumnDefinitions}
               label="Choose visible columns"
             />
-            {resultsPending ? null : (
-              <RootTableExport
-                title={title}
-                view={{ graph, loadedView, scope: contentScope }}
-                node={treeRoot}
-                filteredItems={filteredItems}
-                allItemIds={sortedIds}
-                columns={itemColumnDefinitions}
-                columnVisibility={columnVisibility}
-                pinnedColumns={pinnedColumns}
-              />
-            )}
+            <RootTableExport
+              title={title}
+              // A file made before the names arrive could hold the wrong rows.
+              waitingFor={waitingFor ?? (missingData?.finding ? 'related collections' : undefined)}
+              view={{ graph, loadedView, scope: contentScope }}
+              node={treeRoot}
+              filteredItems={filteredItems}
+              filterReads={filterReads}
+              allItemIds={sortedIds}
+              columns={itemColumnDefinitions}
+              columnVisibility={columnVisibility}
+              pinnedColumns={pinnedColumns}
+            />
           </div>
         </div>
-        {filterControls.chipRow}
-        {snapshot.partial ? (
-          <p
-            className="m-0 border-b border-warning-border bg-warning px-3.5 py-2 text-xs text-warning-foreground"
-            role="status"
-          >
-            Showing a partial collection. Results may be incomplete.
-          </p>
-        ) : null}
+        <FilterChipRow {...filterContext} heading="View filters" filterButton={filterButton} />
+        <IncompleteViewNotice
+          root={treeRoot}
+          loadedView={loadedView}
+          contentScope={contentScope}
+          failedPublications={graph.failedPublications}
+          onRetry={onRetry}
+          finalFocus={filterButton}
+        />
+        <PublicationStatusNotice
+          // The notice above already names a status that filters read.
+          nodes={flattenCollectionNodes(treeRoot).filter(
+            ({ presentation, reference: { modelZuid } }) =>
+              !presentation.statusColumnHidden && !graph.failedPublications.has(modelZuid),
+          )}
+          finalFocus={filterButton}
+        />
         {snapshot.items.length === 0 ? (
           <p className="m-0 p-7 text-center text-sm text-muted-foreground">
             {contentScope.state === 'published'
@@ -401,26 +488,47 @@ export function RootTable({
           </p>
         ) : (
           <>
-            {resultsPending ? <TableSkeleton label="Loading related results" rows={8} /> : null}
+            {resultsPending ? <TableSkeleton label={`Loading ${waitingFor}`} rows={8} /> : null}
             {/* Hidden rather than unmounted while results wait, so expanded rows stay open. */}
             <div hidden={resultsPending}>
               <ContentTableGrid
                 table={table}
+                columns={itemColumnDefinitions}
                 label={title}
                 reference={reference}
                 canExpand={canExpand}
+                freeText={freeText}
+                filterContext={filterContext}
+                namesOffer={(columnId) => namesOffer(treeRoot.id, columnId)}
                 onOpenDetails={onOpenDetails}
+                itemCount={filteredItems.length}
+                stickyPagination
                 emptyContent={
-                  <div className="flex flex-col items-center gap-2 p-7 text-center text-sm text-muted-foreground">
-                    <p className="m-0 font-medium text-foreground">
-                      No items match your search or filters.
-                    </p>
-                    {viewFilters.length > 0 || freeText !== '' ? (
-                      <Button variant="outline" size="sm" onClick={clearSearchAndFilters}>
-                        Clear search and filters
-                      </Button>
-                    ) : null}
-                  </div>
+                  missingData ? (
+                    <UncertainResults
+                      missing={missingData}
+                      clearLabel="Clear search and filters"
+                      onClear={clearSearchAndFilters}
+                      onRetry={() => {
+                        // Retry hides these results and itself, which would drop the focus.
+                        filterButton.current?.focus();
+                        return onRetry();
+                      }}
+                      finalFocus={filterButton}
+                      className="items-center p-7 text-center text-sm"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 p-7 text-center text-sm text-muted-foreground">
+                      <p className="m-0 font-medium text-foreground">
+                        No items match your search or filters.
+                      </p>
+                      {viewFilters.length > 0 || freeText !== '' ? (
+                        <Button variant="outline" size="sm" onClick={clearSearchAndFilters}>
+                          Clear search and filters
+                        </Button>
+                      ) : null}
+                    </div>
+                  )
                 }
                 renderExpandedRow={(item) => (
                   <div className="grid gap-2.5 border-l-3 border-accent/30 py-3 pr-3 pl-4.5">
@@ -436,16 +544,17 @@ export function RootTable({
                         nodeStates={nodeStates}
                         updateNodeState={updateNodeState}
                         onPresentationChange={onPresentationChange}
+                        namesOffer={namesOffer}
                         onOpenDetails={onOpenDetails}
                         onRetry={onRetry}
                         root={treeRoot}
                         rootItems={filteredItems}
+                        rootFilterReads={filterReads}
                       />
                     ))}
                   </div>
                 )}
               />
-              <ContentTablePagination table={table} itemCount={filteredItems.length} />
             </div>
           </>
         )}

@@ -32,14 +32,7 @@ import { CollectionPicker } from './CollectionPicker';
 import { ErrorTechnicalDetails } from './ErrorTechnicalDetails';
 import { FieldPathInput } from './FieldPathInput';
 import { Button } from './ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from './ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -451,11 +444,14 @@ function EditRelationship({
   parentSchema,
   childSchema,
   onChange,
+  returnFocus,
 }: {
   readonly node: CollectionNode;
   readonly parentSchema: CollectionSchema;
   readonly childSchema?: CollectionSchema;
   readonly onChange: TreeEditorProps['onRelationshipChange'];
+  /** Focused when the editor closes: the button of the menu it opened from. */
+  readonly returnFocus: React.RefObject<HTMLElement | null>;
 }) {
   const relationship = node.relationship;
   const discoveredNativeCandidates = childSchema
@@ -542,13 +538,18 @@ function EditRelationship({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        render={<DropdownMenuItem aria-label={`Edit relationship for ${node.name}`} />}
+      <DropdownMenuItem
+        aria-label={`Edit relationship for ${node.name}`}
+        onClick={() => setOpen(true)}
       >
         <Pencil size={12} />
         <span>Edit relationship</span>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-lg" closeLabel="Close relationship editor">
+      </DropdownMenuItem>
+      <DialogContent
+        className="sm:max-w-lg"
+        closeLabel="Close relationship editor"
+        finalFocus={returnFocus}
+      >
         <DialogHeader className="pr-10 text-left">
           <p className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
             Relationship
@@ -809,6 +810,7 @@ function TreeNodeRow({
                 parentSchema={schemas.get(parent.id)!}
                 {...(schemas.get(node.id) ? { childSchema: schemas.get(node.id)! } : {})}
                 onChange={onRelationshipChange}
+                returnFocus={actionsButton}
               />
             ) : null}
             {node.id !== root.id ? (

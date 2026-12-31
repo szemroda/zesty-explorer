@@ -68,6 +68,15 @@ describe('parseCsv', () => {
     ]);
   });
 
+  it('blames a quote for the number of cells it leaves, once per line', () => {
+    expect(parseCsv('title,body\nA "big" one\nB,b\n').fileProblems).toEqual([
+      { kind: 'stray-quote', line: 2 },
+    ]);
+    expect(parseCsv('title,body\nA,b\n"never closed,c\n').fileProblems).toEqual([
+      { kind: 'unclosed-quote', line: 3 },
+    ]);
+  });
+
   it('suspects another delimiter only when the header has no comma', () => {
     const parsed = parseCsv('title;path\nBerlin;berlin\n');
 

@@ -66,14 +66,17 @@ function lineText(line: DisplayLine): string {
   return line.tokens.map((token) => token.text).join('');
 }
 
-// The formatted source, each line indented two spaces per level.
+// The formatted source, each line indented two spaces per level. Search and history lay it out
+// without annotations, which has to give the same lines.
 function format(source: string, mode?: 'json' | 'markup', fileName = '/x') {
   const { document, analysis } = explain(source);
-  return formattedLines(
-    document,
-    analysis.annotations,
-    mode ?? sourceModeFor(fileName, document),
-  ).map((line) => '  '.repeat(line.indent) + lineText(line));
+  const layout = (annotations: typeof analysis.annotations) =>
+    formattedLines(document, annotations, mode ?? sourceModeFor(fileName, document)).map(
+      (line) => '  '.repeat(line.indent) + lineText(line),
+    );
+  const lines = layout(analysis.annotations);
+  expect(layout([])).toEqual(lines);
+  return lines;
 }
 
 // The messy one-line endpoint from the accepted prototype, with a relationship and a separator.
@@ -552,6 +555,32 @@ describe('Parsley highlighting', () => {
     expect([...matchingLines(formatted, loop.target)]).toEqual([60, 61, 62]);
     expect([...matchingLines(saved, `collection:${articles.modelZuid}`)]).toEqual([60, 61]);
     expect(formatted[61]?.indent).toBe(1);
+  });
+});
+
+describe('Includes in published code', () => {
+  it('resolves published names, and explains names that only latest files have', () => {
+    const files = [{ id: '11-part', fileName: 'previous', type: 'snippet' }] as const;
+    const latestFiles = [
+      { id: '11-part', fileName: 'renamed', type: 'snippet' },
+      { id: '11-draft', fileName: 'draft', type: 'snippet' },
+    ] as const;
+    const { analysis } = explain(
+      '{{include previous}}{{include renamed}}{{include draft}}{{include nope}}',
+      { files, latestFiles },
+    );
+    expect(
+      analysis.usage.snippets.map(({ name, fileId, latestFileId, detail }) => [
+        name,
+        fileId ?? latestFileId,
+        detail,
+      ]),
+    ).toEqual([
+      ['previous', '11-part', undefined],
+      ['renamed', '11-part', 'Published as “previous”'],
+      ['draft', '11-draft', 'Not published'],
+      ['nope', undefined, 'Not found in this instance’s files'],
+    ]);
   });
 });
 

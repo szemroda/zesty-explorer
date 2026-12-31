@@ -5,7 +5,6 @@
 import { Effect, Result } from 'effect';
 import {
   ArrowRight,
-  Copy,
   ExternalLink,
   FileCode2,
   LoaderCircle,
@@ -35,7 +34,6 @@ import {
 } from '../../zesty-api';
 import { endpointPath, endpointUrl, wildcardCount, type QueryParameter } from '../endpoint-address';
 import type { WebEngineBaseUrlsResult } from '../hooks/useCodeFiles';
-import { copyText } from '../copy-text';
 import { cn } from '../lib/utils';
 import { tokenClasses } from '../code-presentation';
 import {
@@ -45,6 +43,7 @@ import {
   formattedBody,
   type BodyFormat,
 } from '../response-body';
+import { CopyButton } from './CopyButton';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
@@ -54,9 +53,16 @@ interface ParameterRow extends QueryParameter {
   readonly id: number;
 }
 
-type RequestResult =
-  | { readonly kind: 'response'; readonly url: string; readonly response: EndpointResponse }
-  | { readonly kind: 'failure'; readonly url: string; readonly failure: EndpointFailure };
+type RequestResult = {
+  readonly url: string;
+  /** The file's version when it was sent, since a newer one may answer differently. */
+  readonly version: number;
+} & (
+  | { readonly kind: 'response'; readonly response: EndpointResponse }
+  | { readonly kind: 'failure'; readonly failure: EndpointFailure }
+  /** Leaving the file ended the request. */
+  | { readonly kind: 'cancelled' }
+);
 
 interface EndpointForm {
   /** Parameters that are sent, in order. Detected names not listed here are only suggested. */
@@ -66,6 +72,8 @@ interface EndpointForm {
   /** The origin chosen when several serve the code state; the preferred one when unset or gone. */
   readonly baseUrl?: string;
   readonly result?: RequestResult;
+  /** The pane shown last, which the file opens on again. */
+  readonly pane: Pane;
 }
 
 // Forms by deployment, instance, endpoint, and code state, kept until the page reloads.
@@ -85,6 +93,8 @@ interface EndpointRequestProps {
   readonly files: readonly CodeFile[];
   /** Where WebEngine serves the endpoint in this code state. */
   readonly hosts: WebEngineBaseUrlsResult;
+  /** Opens on the source, whichever pane was shown last. */
+  readonly opensOnSource: boolean;
   /** The source view the response replaces. */
   readonly children: ReactNode;
 }
@@ -95,33 +105,51 @@ export function EndpointRequest({
   file,
   files,
   hosts,
+  opensOnSource,
   children,
 }: EndpointRequestProps) {
   const formKey = `${instance.deployment}:${instance.instanceZuid}:${file.id}:${state}`;
   const path = endpointPath(file);
-  const [form, setForm] = useState<EndpointForm>(
-    () => forms.get(formKey) ?? { parameters: [], segments: [] },
-  );
+  const [form, setForm] = useState<EndpointForm>(() => ({
+    ...(forms.get(formKey) ?? { parameters: [], segments: [], pane: 'source' }),
+    ...(opensOnSource ? { pane: 'source' } : {}),
+  }));
   useEffect(() => {
     forms.set(formKey, form);
   }, [form, formKey]);
-  const [pane, setPane] = useState<Pane>('source');
+  const { pane } = form;
+  const setPane = (next: Pane) => setForm((current) => ({ ...current, pane: next }));
   const [sendingUrl, setSendingUrl] = useState<string>();
   const [focusedRow, setFocusedRow] = useState<{
     readonly id: number;
     readonly part: 'name' | 'value';
   }>();
   // Switching endpoint, code state, or instance unmounts the panel and cancels its request.
-  const controller = useRef<AbortController>(undefined);
+  const pending = useRef<{
+    readonly controller: AbortController;
+    readonly url: string;
+    readonly version: number;
+  }>(undefined);
   // Send and Cancel replace each other; focus follows to the replacement when the outgoing
   // button held it, and stays put when the user has moved on.
   const sendButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
+  const sendAgainButton = useRef<HTMLButtonElement>(null);
   const handOver = (from: RefObject<HTMLButtonElement | null>, to: typeof from) => {
     if (document.activeElement !== from.current) return;
     requestAnimationFrame(() => to.current?.focus());
   };
-  useEffect(() => () => controller.current?.abort(), []);
+  const { version } = file;
+  useEffect(
+    () => () => {
+      if (!pending.current) return;
+      const { controller, ...sent } = pending.current;
+      controller.abort();
+      const left = forms.get(formKey);
+      if (left) forms.set(formKey, { ...left, result: { kind: 'cancelled', ...sent } });
+    },
+    [formKey],
+  );
 
   const detected = useMemo(() => queryParameterNames(file, files), [file, files]);
   const suggested = detected.filter(
@@ -155,7 +183,9 @@ export function EndpointRequest({
   // A pending request hides the last result, so a resent request never shows stale content.
   const result = sendingUrl ? undefined : form.result;
   const response = result?.kind === 'response' ? result.response : undefined;
-  const stale = result !== undefined && result.url !== url;
+  const olderVersion = result !== undefined && result.version !== version;
+  const stale =
+    result !== undefined && result.kind !== 'cancelled' && (olderVersion || result.url !== url);
   // An error page's reason, such as a Parsley error, sits deep in its markup.
   const errorText = useMemo(
     () => (response && response.status >= 400 ? errorPageText(response.body) : undefined),
@@ -165,7 +195,9 @@ export function EndpointRequest({
   const announcement = sendingUrl
     ? 'Sending request'
     : stale && pane === 'response'
-      ? 'Response to an earlier request. Send to update it.'
+      ? olderVersion
+        ? `Sent while version ${result.version} was selected. Send again to check version ${version}.`
+        : 'Response to an earlier request. Send to update it.'
       : response
         ? `Request complete, ${response.status} ${response.statusText}, ${response.durationMs} milliseconds${errorText ? `. The page says: ${errorText}` : ''}`
         : result?.kind === 'failure'
@@ -205,18 +237,22 @@ export function EndpointRequest({
   const send = () => {
     if (!url || !sentUrl || blocked || sendingUrl) return;
     setPane('response');
-    handOver(sendButton, cancelButton);
+    handOver(
+      document.activeElement === sendAgainButton.current ? sendAgainButton : sendButton,
+      cancelButton,
+    );
     setSendingUrl(url);
     const request = new AbortController();
-    controller.current = request;
+    pending.current = { controller: request, url, version };
     Effect.runPromise(Effect.result(requestEndpoint(sentUrl)), { signal: request.signal }).then(
       (outcome) => {
         if (request.signal.aborted) return;
+        pending.current = undefined;
         handOver(cancelButton, sendButton);
         setSendingUrl(undefined);
         const result: RequestResult = Result.isSuccess(outcome)
-          ? { kind: 'response', url, response: outcome.success }
-          : { kind: 'failure', url, failure: outcome.failure };
+          ? { kind: 'response', url, version, response: outcome.success }
+          : { kind: 'failure', url, version, failure: outcome.failure };
         setForm((current) => ({ ...current, result }));
       },
       // Only an abort rejects, and it already reset the sending state.
@@ -224,7 +260,8 @@ export function EndpointRequest({
     );
   };
   const cancel = () => {
-    controller.current?.abort();
+    pending.current?.controller.abort();
+    pending.current = undefined;
     handOver(cancelButton, sendButton);
     setSendingUrl(undefined);
   };
@@ -237,7 +274,7 @@ export function EndpointRequest({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <form
-        className="border-border bg-surface-recessed focus-within:border-ring flex items-center gap-2 rounded-full border p-1"
+        className="border-border bg-surface-recessed focus-within:border-ring flex items-center gap-1.5 rounded-full border p-1"
         aria-label="Request"
         onSubmit={(event) => {
           event.preventDefault();
@@ -256,30 +293,39 @@ export function EndpointRequest({
             <FileCode2 size={14} aria-hidden="true" /> Source
           </ToggleGroupItem>
           <ToggleGroupItem value="response">
-            <Radio size={14} aria-hidden="true" /> Response
+            <Radio size={14} aria-hidden="true" /> Response{' '}
             {result?.kind === 'response' ? (
               <span
-                className={cn(
-                  'ml-1',
-                  result.url === url ? statusTone(result.response.status) : 'text-muted-foreground',
-                )}
+                className={stale ? 'text-muted-foreground' : statusTone(result.response.status)}
               >
                 {result.response.status}
               </span>
             ) : null}
           </ToggleGroupItem>
         </ToggleGroup>
-        <span className="text-muted-foreground text-[11px] font-bold">GET</span>
+        <span className="text-muted-foreground px-0.5 text-[11px] font-bold">GET</span>
 
-        {/* The scrollbar is hidden, so the last 1.5rem fades to show that more may follow. */}
-        <div className="flex min-w-0 flex-1 items-center overflow-x-auto pr-6 font-mono text-[13px] whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none]">
+        {/* One row, so the code below keeps its height. The origin gives up its room first; past
+            that the row scrolls, and as its scrollbar is hidden, the last 1.5rem fades to show that
+            more may follow. */}
+        <div
+          className="flex h-8 min-w-0 flex-1 items-center scroll-pr-7 overflow-x-auto pr-6 font-mono text-[13px] whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none]"
+          onWheel={({ currentTarget, deltaY }) => {
+            currentTarget.scrollLeft += deltaY;
+          }}
+        >
           {baseUrls && baseUrls.length > 1 ? (
-            <select
-              className="text-muted-foreground hover:text-foreground cursor-pointer bg-transparent outline-none"
-              aria-label="Live domain"
-              value={baseUrl}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, baseUrl: event.target.value }))
+            <TooltipTrigger
+              text={baseUrl}
+              render={
+                <select
+                  className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/45 min-w-6 cursor-pointer rounded-sm bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-inset"
+                  aria-label="Live domain"
+                  value={baseUrl}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, baseUrl: event.target.value }))
+                  }
+                />
               }
             >
               {baseUrls.map((origin) => (
@@ -287,29 +333,22 @@ export function EndpointRequest({
                   {origin}
                 </option>
               ))}
-            </select>
+            </TooltipTrigger>
           ) : (
-            // Below xl the origin folds to "…", so the path and its parameters keep the room.
-            // It is a Tab stop so a keyboard can show the host in the tooltip before Send.
+            // A Tab stop, so a keyboard can show a cut off host in the tooltip before Send.
             <TooltipTrigger
               text={baseUrl ?? 'No live domain'}
               render={
                 <span
                   className={cn(
-                    'text-muted-foreground focus-visible:ring-ring/45 rounded-sm outline-none focus-visible:ring-2',
+                    'text-muted-foreground focus-visible:ring-ring/45 min-w-6 truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset',
                     baseUrls && !baseUrl && 'text-amber-300',
                   )}
                   tabIndex={0}
                 />
               }
             >
-              <span className="max-xl:hidden">
-                {baseUrl ?? (baseUrls ? 'no live domain' : 'https://…')}
-              </span>
-              <span className="xl:hidden" aria-hidden="true">
-                …
-              </span>
-              <span className="sr-only xl:hidden">{baseUrl ?? 'No live domain'}</span>
+              {baseUrl ?? (baseUrls ? 'no live domain' : 'https://…')}
             </TooltipTrigger>
           )}
           {pathParts.map(({ text, wildcard }, index) => (
@@ -350,7 +389,7 @@ export function EndpointRequest({
               />
               <button
                 type="button"
-                className="text-muted-foreground hover:text-foreground ml-0.5 hidden group-focus-within:inline-flex group-hover:inline-flex"
+                className="text-muted-foreground hover:text-foreground invisible inline-flex shrink-0 px-0.5 group-focus-within:visible group-hover:visible"
                 aria-label={`Remove ?${parameter.name}`}
                 onClick={(event) => {
                   // The chip leaves; focus moves to the next parameter, the previous one, or Add.
@@ -375,7 +414,7 @@ export function EndpointRequest({
               text={passwordHint}
               render={
                 <span
-                  className="text-muted-foreground ml-1.5 inline-flex items-center gap-0.5 text-xs"
+                  className="text-muted-foreground mr-0.5 ml-1.5 inline-flex items-center gap-0.5 text-xs"
                   tabIndex={0}
                   aria-description={passwordHint}
                 />
@@ -398,17 +437,16 @@ export function EndpointRequest({
               +{name}
             </TooltipTrigger>
           ))}
-          <TooltipTrigger
-            text="Add a query parameter"
-            type="button"
-            className="text-muted-foreground hover:text-foreground ml-1.5 inline-flex rounded p-0.5"
-            aria-label="Add a query parameter"
-            onClick={() => addParameter('')}
-          >
-            <Plus size={13} aria-hidden="true" />
-          </TooltipTrigger>
         </div>
 
+        <TooltipTrigger
+          text="Add a query parameter"
+          render={<Button type="button" variant="ghost" size="icon-xs" />}
+          aria-label="Add a query parameter"
+          onClick={() => addParameter('')}
+        >
+          <Plus aria-hidden="true" />
+        </TooltipTrigger>
         <TooltipTrigger
           text={
             addsPassword
@@ -487,7 +525,15 @@ export function EndpointRequest({
         {children}
       </div>
       <div className="min-h-0 flex-1" hidden={pane !== 'response'}>
-        <ResponsePane result={result} stale={stale} errorText={errorText} sendingUrl={sendingUrl} />
+        <ResponsePane
+          result={result}
+          stale={stale}
+          version={version}
+          errorText={errorText}
+          sendingUrl={sendingUrl}
+          onSendAgain={blocked ? undefined : send}
+          sendAgainButton={sendAgainButton}
+        />
       </div>
     </div>
   );
@@ -498,15 +544,23 @@ type BodyPresentation = 'formatted' | 'received';
 function ResponsePane({
   result,
   stale,
+  version,
   errorText,
   sendingUrl,
+  onSendAgain,
+  sendAgainButton,
 }: {
   readonly result: RequestResult | undefined;
-  /** Whether the result is for an address other than the form's current one. */
+  /** Whether the result is for another address or file version than the form's current one. */
   readonly stale: boolean;
+  /** The file's current version. */
+  readonly version: number;
   /** An error page's words, read from its markup. */
   readonly errorText: string | undefined;
   readonly sendingUrl: string | undefined;
+  /** Undefined while the request can't be sent. */
+  readonly onSendAgain: (() => void) | undefined;
+  readonly sendAgainButton: RefObject<HTMLButtonElement | null>;
 }) {
   const [presentation, setPresentation] = useState<BodyPresentation>('formatted');
   const response = result?.kind === 'response' ? result.response : undefined;
@@ -522,18 +576,36 @@ function ResponsePane({
       className="border-border bg-surface-recessed flex h-full min-h-0 flex-col overflow-hidden rounded-xl border"
       aria-label="Response"
     >
-      {stale ? (
-        <p className="border-border border-b bg-amber-400/10 px-4 py-1.5 text-xs text-amber-200">
-          Response to an earlier request. Send to update it.
+      {stale && result ? (
+        <p className="border-border truncate border-b bg-amber-400/10 px-4 py-1.5 text-xs text-amber-200">
+          {result.version !== version ? (
+            `Sent while version ${result.version} was selected. Send again to check version ${version}.`
+          ) : (
+            <>
+              Response to an earlier request. Send to update it.{' '}
+              {/* The address bar shows the current URL, so this one shows only when it differs. */}
+              <TooltipTrigger
+                text={result.url}
+                render={<code className="text-amber-200/75" tabIndex={0} />}
+              >
+                {result.url}
+              </TooltipTrigger>
+            </>
+          )}
         </p>
       ) : null}
-      {result ? (
-        // Items wrap rather than clip at narrow widths; an older request's URL takes a row.
+      {result && result.kind !== 'cancelled' ? (
+        // Items wrap rather than clip at narrow widths.
         <div className="bg-surface-header border-border flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1.5 text-xs">
           {response ? (
             <>
               {/* Each item keeps its words together; only the URL shrinks. */}
-              <strong className={cn('shrink-0 whitespace-nowrap', statusTone(response.status))}>
+              <strong
+                className={cn(
+                  'shrink-0 whitespace-nowrap',
+                  stale ? 'text-muted-foreground' : statusTone(response.status),
+                )}
+              >
                 {response.status} {response.statusText}
               </strong>
               <span className="text-muted-foreground shrink-0 whitespace-nowrap">
@@ -567,31 +639,15 @@ function ResponsePane({
                 : 'No readable response'}
             </strong>
           )}
-          {/* The address bar shows the current URL, so this one shows only when it differs. */}
-          {stale ? (
-            <TooltipTrigger
-              text={result.url}
-              render={
-                <code
-                  className="text-muted-foreground truncate max-xl:order-first max-xl:basis-full xl:ml-auto"
-                  tabIndex={0}
-                />
-              }
-            >
-              {result.url}
-            </TooltipTrigger>
-          ) : null}
           {response ? (
-            <Button
+            <CopyButton
               variant="ghost"
               size="sm"
-              className={cn('-mr-2 shrink-0', stale ? 'max-xl:ml-auto' : 'ml-auto')}
-              aria-label="Copy response as received"
-              onClick={() => void copyText(response.body, 'Response copied', 'As received.')}
-            >
-              <Copy size={13} aria-hidden="true" /> Copy
-              {body === formatted ? <span className="max-xl:hidden"> as received</span> : null}
-            </Button>
+              className="-mr-2 ml-auto shrink-0"
+              text={response.body}
+              name="Response"
+              label={body === formatted ? 'Copy as received' : 'Copy'}
+            />
           ) : null}
         </div>
       ) : null}
@@ -637,6 +693,19 @@ function ResponsePane({
               <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
               Waiting for <code className="break-all">{sendingUrl}</code>
             </span>
+          </Message>
+        ) : result?.kind === 'cancelled' ? (
+          <Message>
+            This request was cancelled when you left the file.
+            <Button
+              ref={sendAgainButton}
+              variant="outline"
+              size="sm"
+              disabled={!onSendAgain}
+              onClick={onSendAgain}
+            >
+              Send again
+            </Button>
           </Message>
         ) : (
           <Message>Send the request to see its response here.</Message>
@@ -757,7 +826,7 @@ function AutoWidthInput({
   return (
     <input
       className={cn(
-        'placeholder:text-muted-foreground/50 rounded-sm bg-transparent outline-none focus-visible:ring-1 focus-visible:ring-ring/60',
+        'placeholder:text-muted-foreground/50 shrink-0 rounded-sm bg-transparent outline-none focus-visible:ring-1 focus-visible:ring-ring/60',
         className,
       )}
       style={{ width: `calc(${Math.max(value.length, placeholder.length, 1)}ch + 4px)` }}

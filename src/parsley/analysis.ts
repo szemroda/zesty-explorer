@@ -42,6 +42,11 @@ export interface AnalysisContext {
   readonly boundModelZuid?: ModelZuid;
   /** Files that an include may name. */
   readonly files: readonly CodeFileSummary[];
+  /**
+   * The latest saved files, when `files` holds the published ones. They explain an include that
+   * names no published file.
+   */
+  readonly latestFiles?: readonly CodeFileSummary[];
 }
 
 export type TokenKind =
@@ -100,6 +105,8 @@ export interface SnippetUsage extends UsageEntry {
   readonly name: string;
   /** The file an include resolves to, when one matches. */
   readonly fileId?: CodeFileZuid;
+  /** The file that has the name only in its latest version. */
+  readonly latestFileId?: CodeFileZuid;
   readonly dynamic: boolean;
 }
 
@@ -1031,7 +1038,9 @@ class Analyzer {
         ? ['The file is chosen when the page runs, so Zesty Explorer cannot open it.']
         : snippet.fileId
           ? ['Its code is not analyzed here. Open the snippet to see its explanation.']
-          : [`No file named “${snippet.name}” was returned for this instance.`];
+          : snippet.latestFileId
+            ? [`No published file has this name. ${snippet.detail}.`]
+            : [`No file named “${snippet.name}” was returned for this instance.`];
       return {
         target,
         number: nextNumber(),
@@ -1067,10 +1076,15 @@ class Analyzer {
       this.snippets.set(ref, entry);
       return entry;
     }
-    const file =
-      this.context.files.find(
-        (candidate) => candidate.fileName === target.name && candidate.type === 'snippet',
-      ) ?? this.context.files.find((candidate) => candidate.fileName === target.name);
+    const { files, latestFiles = [] } = this.context;
+    const file = fileNamed(target.name, files);
+    const latest = file ? undefined : fileNamed(target.name, latestFiles);
+    const publishedAs = files.find(({ id }) => id === latest?.id)?.fileName;
+    const missing = !latest
+      ? 'Not found in this instance’s files'
+      : publishedAs === undefined
+        ? 'Not published'
+        : `Published as “${publishedAs}”`;
     const ref = `snippet:${target.name}`;
     this.annotate(
       target.span,
@@ -1078,14 +1092,17 @@ class Analyzer {
       ref,
       file
         ? `Snippet ${target.name}. Its code is analyzed separately.`
-        : `No file named “${target.name}” was found.`,
+        : latest
+          ? `No published file is named “${target.name}”. ${missing}.`
+          : `No file named “${target.name}” was found.`,
     );
     const entry: SnippetUsage = {
       target: ref,
       label: target.name,
       name: target.name,
       dynamic: false,
-      ...(file ? { fileId: file.id } : { detail: 'Not found in this instance’s files' }),
+      ...(file ? { fileId: file.id } : { detail: missing }),
+      ...(latest ? { latestFileId: latest.id } : {}),
     };
     if (!this.snippets.has(ref)) this.snippets.set(ref, entry);
     return entry;
@@ -1296,6 +1313,12 @@ class Analyzer {
     });
     return steps;
   }
+}
+
+/** The file an include of `name` inserts: a snippet, or else any file with that name. */
+function fileNamed(name: string, files: readonly CodeFileSummary[]): CodeFileSummary | undefined {
+  const named = files.filter(({ fileName }) => fileName === name);
+  return named.find(({ type }) => type === 'snippet') ?? named[0];
 }
 
 /** Explains `document` using what the current session knows about the instance. */

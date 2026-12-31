@@ -1,5 +1,5 @@
 import type { CollectionNode, ContentItem, ContentScope, ItemZuid } from '../domain';
-import { filterNodeItemIds, sortItemIds, type ExplorerGraph } from '../explorer-core';
+import { filterNodeItemIds, isBlankText, sortItemIds, type ExplorerGraph } from '../explorer-core';
 import {
   cellText,
   columnIdForSort,
@@ -7,8 +7,14 @@ import {
   type ContentItemColumn,
   type ContentValueColumn,
 } from './content-item-presentation';
-import { snapshotQueryKey } from '../zesty-api';
-import { loadedItemsById, loadedSnapshot, namedSortValue, type LoadedView } from './load-view';
+import {
+  flattenCollectionNodes,
+  loadedItemsById,
+  loadedSnapshot,
+  namedSortValue,
+  nodesByLoadState,
+  type LoadedView,
+} from './load-view';
 import { richTextLines } from './rich-text';
 
 export type ExportCell = string | number | null;
@@ -68,6 +74,36 @@ export function inTableOrder<Column extends { readonly id: string }>(
   return columns.toSorted((left, right) => rank(left) - rank(right));
 }
 
+/**
+ * The relationship columns that a file would hold as ZUIDs, because the collections that name
+ * their items are still loading, failed to load, or loaded only in part.
+ */
+export function unnamedColumns(
+  view: ExportView,
+  root: CollectionNode,
+  node: CollectionNode,
+  columns: readonly ContentValueColumn[],
+): Readonly<Record<'loading' | 'failed' | 'partial', readonly string[]>> {
+  const relatedModel = new Map(
+    view.loadedView.schemas
+      .get(node.id)
+      ?.fields.map((field) => [field.name, field.relatedModelZuid]),
+  );
+  const { loading, failed, partial } = nodesByLoadState(
+    flattenCollectionNodes(root),
+    view.loadedView,
+    view.scope,
+  );
+  const namedBy = (nodes: readonly CollectionNode[]) => {
+    const models = new Set(nodes.map(({ reference }) => reference.modelZuid));
+    return columns.flatMap(({ id, label, relationship }) => {
+      const model = relatedModel.get(id);
+      return relationship && model && models.has(model) ? [label] : [];
+    });
+  };
+  return { loading: namedBy(loading), failed: namedBy(failed), partial: namedBy(partial) };
+}
+
 /** Builds the file's table. Cells read like the table shows them, with rich text as plain lines. */
 export function exportTable(view: ExportView, request: ExportRequest): ExportTable {
   const { rows, columns, parentNode, related = [] } = request;
@@ -101,18 +137,6 @@ export function exportHeaders({ columns, parentNode, related = [] }: ExportReque
   });
 }
 
-/** The nodes among `nodes` whose items did not all load, so a file of them can miss items. */
-export function incompleteNodes(
-  view: ExportView,
-  nodes: readonly CollectionNode[],
-): readonly CollectionNode[] {
-  return nodes.filter(
-    (node) =>
-      view.loadedView.snapshots.snapshots.get(snapshotQueryKey(node.reference, view.scope))
-        ?.status !== 'complete',
-  );
-}
-
 function exportCell(
   column: ContentValueColumn,
   item: ContentItem,
@@ -120,6 +144,7 @@ function exportCell(
 ): ExportCell {
   const value = column.read(item);
   if (value === null || value === undefined || value === '') return null;
+  if (column.richText && typeof value === 'string' && isBlankText(value)) return null;
   const shown = cellText(column, value, loadedItems);
   if (shown !== undefined) return shown;
   if (column.richText && typeof value === 'string') return richTextLines(value) || null;

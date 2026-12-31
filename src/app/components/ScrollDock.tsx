@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { createScrollDock, dockBarHeight, ScrollDockContext, type DockBar } from '../scroll-dock';
 import { TooltipTrigger } from './ui/tooltip';
@@ -7,6 +14,8 @@ interface ScrollDockProviderProps {
   readonly children: ReactNode;
   /** The page's sticky header; table headers stick below it. */
   readonly pageHeader: RefObject<HTMLElement | null>;
+  /** Height of what sticks to the window's bottom edge below the bars, or 0. */
+  readonly bottomInset: number;
 }
 
 /**
@@ -16,20 +25,38 @@ interface ScrollDockProviderProps {
  * above their parents' bars, in the same order as the tables' bottom edges. Header rows stick
  * below the page header the same way, nested tables' headers below their parents'.
  */
-export function ScrollDockProvider({ children, pageHeader }: ScrollDockProviderProps) {
+export function ScrollDockProvider({ children, pageHeader, bottomInset }: ScrollDockProviderProps) {
   const [bars, setBars] = useState<readonly DockBar[]>([]);
-  const [dock] = useState(() =>
-    createScrollDock(setBars, () => pageHeader.current?.getBoundingClientRect().bottom ?? 0),
+  const [{ dock, start, setBottomInset }] = useState(() =>
+    // Its height, not where it is: the end of a page that just got shorter pushes it off screen.
+    createScrollDock(setBars, () => pageHeader.current?.getBoundingClientRect().height ?? 0),
   );
 
-  useEffect(() => dock.start(), [dock]);
+  useEffect(() => start(), [start]);
+  useEffect(() => setBottomInset(bottomInset), [bottomInset, setBottomInset]);
+  // Focus scrolls clear of what sticks to the window's edges, and notices stay above it.
+  const covered = bottomInset + bars.length * dockBarHeight;
+  useEffect(() => {
+    const { style } = document.documentElement;
+    style.scrollPaddingBottom = `${covered}px`;
+    style.setProperty('--covered-bottom', `${covered}px`);
+    style.setProperty('--notice-inset', `${Math.max(covered + 8, bottomInset > 0 ? 72 : 24)}px`);
+    return () => {
+      style.removeProperty('scroll-padding-bottom');
+      style.removeProperty('--covered-bottom');
+      style.removeProperty('--notice-inset');
+    };
+  }, [bottomInset, covered]);
 
   return (
-    <ScrollDockContext value={dock.register}>
+    <ScrollDockContext value={dock}>
       {children}
       {bars.length > 0
         ? createPortal(
-            <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col-reverse items-start">
+            <div
+              className="pointer-events-none fixed inset-x-0 z-20 flex flex-col-reverse items-start"
+              style={{ bottom: bottomInset }}
+            >
               {bars.map((bar) => (
                 <DockedScrollbar key={bar.entry.id} bar={bar} />
               ))}
@@ -46,7 +73,8 @@ function DockedScrollbar({ bar }: { readonly bar: DockBar }) {
   const proxy = useRef<HTMLDivElement>(null);
   const { scroller, label } = bar.entry;
 
-  useEffect(() => {
+  // Stops before the bar leaves the page: a removed bar scrolls to 0, which the table must not follow.
+  useLayoutEffect(() => {
     const element = proxy.current;
     if (!element) return;
     const fromScroller = () => {

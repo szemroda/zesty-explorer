@@ -16,9 +16,10 @@ import {
   joinRelatedItems,
   sortableValue,
   type ExplorerGraph,
+  type RelatedTexts,
   type SortValue,
 } from '../explorer-core';
-import { relatedItemNames } from './content-item-presentation';
+import { itemDisplayLabel, relatedItemNames, relatedItemIds } from './content-item-presentation';
 import {
   snapshotQueryKey,
   type CollectionApi,
@@ -77,6 +78,30 @@ export function namedSortValue(view: LoadedView): SortValue {
   return valueOf;
 }
 
+// Reads relationship fields by the names their cells show, once the related items have loaded.
+function relatedTextsIn(view: LoadedView): RelatedTexts {
+  const relationshipFields = new Map(
+    [...view.schemas].map(([nodeId, schema]) => [
+      nodeId,
+      new Set(schema.fields.filter(({ kind }) => kind === 'relationship').map(({ name }) => name)),
+    ]),
+  );
+  return (nodeId, item, fieldName) => {
+    const value = item.fields[fieldName];
+    if (typeof value !== 'string' || !relationshipFields.get(nodeId)?.has(fieldName)) {
+      return undefined;
+    }
+    const items = loadedItemsById(view);
+    const ids = relatedItemIds(value);
+    const names = ids.flatMap((id) => {
+      const related = items.get(id);
+      return related ? [itemDisplayLabel(related)] : [];
+    });
+    const shown = relatedItemNames(value, items);
+    return [value, ...ids, ...names, ...(shown === undefined ? [] : [shown])];
+  };
+}
+
 export class ViewLoadError extends Error {
   constructor(readonly failure: ExplorerError) {
     super(failure.message);
@@ -123,14 +148,17 @@ export async function loadCollection(
   return { schema: result.success[0], snapshot: result.success[1], itemLimit };
 }
 
+/** A view of the loaded root, with the related collections of `earlier` until its own load. */
 export function rootLoadedView(
   root: CollectionNode,
   scope: ContentScope,
   loaded: LoadedCollection,
+  earlier?: LoadedView,
 ): LoadedView {
   return {
     snapshots: {
       snapshots: new Map([
+        ...(earlier?.snapshots.snapshots ?? []),
         [
           snapshotQueryKey(root.reference, scope),
           loaded.snapshot.partial
@@ -140,8 +168,8 @@ export function rootLoadedView(
       ]),
       totalItems: loaded.snapshot.items.length,
     },
-    schemas: new Map([[root.id, loaded.schema]]),
-    schemaErrors: new Map(),
+    schemas: new Map([...(earlier?.schemas ?? []), [root.id, loaded.schema]]),
+    schemaErrors: new Map(earlier?.schemaErrors),
   };
 }
 
@@ -258,6 +286,44 @@ export function loadedSnapshot(
     : undefined;
 }
 
+/** The parent fields whose ZUIDs get names once these related collections have loaded. */
+export function fieldsAwaitingNames(
+  children: readonly CollectionNode[],
+  loaded: LoadedView,
+  scope: ContentScope,
+): ReadonlySet<string> {
+  const { loading } = nodesByLoadState(children, loaded, scope);
+  return new Set(
+    loading.flatMap(({ relationship }) =>
+      relationship?.kind === 'native' && relationship.fieldSide === 'parent'
+        ? [relationship.field.at(-1) ?? '']
+        : [],
+    ),
+  );
+}
+
+/** The nodes among some whose items are not all there, by what became of their load. */
+export interface NodesByLoadState {
+  readonly loading: readonly CollectionNode[];
+  readonly failed: readonly CollectionNode[];
+  /** Loaded up to an item limit. */
+  readonly partial: readonly CollectionNode[];
+}
+
+export function nodesByLoadState(
+  nodes: readonly CollectionNode[],
+  loaded: LoadedView,
+  scope: ContentScope,
+): NodesByLoadState {
+  const statusOf = (node: CollectionNode) =>
+    loaded.snapshots.snapshots.get(snapshotQueryKey(node.reference, scope))?.status;
+  return {
+    loading: nodes.filter((node) => statusOf(node) === undefined),
+    failed: nodes.filter((node) => statusOf(node) === 'failed'),
+    partial: nodes.filter((node) => statusOf(node) === 'partial'),
+  };
+}
+
 export function buildLoadedViewGraph(
   root: CollectionNode,
   loaded: LoadedView,
@@ -305,6 +371,7 @@ export function buildLoadedViewGraph(
     snapshots,
     childrenByNode,
     relationshipsByChildNode,
+    relatedTexts: relatedTextsIn(loaded),
   });
   const entries = graphCache.get(loaded) ?? new Map<string, ExplorerGraph>();
   entries.set(key, graph);

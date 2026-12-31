@@ -1,18 +1,22 @@
 import { CornerDownLeft, FileWarning } from 'lucide-react';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { FieldZuid } from '../../domain';
 import {
-  describeFileProblem,
+  blankLineText,
+  describeLine,
   isDropped,
-  lineRange,
+  isHeaderLine,
+  issueKey,
+  issueWithAdvice,
   type ColumnCheck,
   type FileLine,
   type ImportCheck,
   type RowIssue,
   type RowOutcome,
+  unreadLineText,
 } from '../../import-check';
 import { listKeys } from '../lib/list-keys';
-import { cn } from '../lib/utils';
+import { cn, formatCount, plural } from '../lib/utils';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { TooltipTrigger } from './ui/tooltip';
@@ -23,41 +27,68 @@ const outcomeStripe: Readonly<Record<RowOutcome, string>> = {
   rejected: 'bg-destructive',
 };
 
-const outcomeWord: Readonly<Record<RowOutcome, string>> = {
-  created: 'will be created',
-  'at-risk': 'may fail',
-  rejected: 'won’t import',
-};
-
 const linesPerPage = 200;
 
 type KeptColumn = Extract<ColumnCheck, { readonly status: 'kept' }>;
 
+/** What the chosen finding is about. */
+interface GridFocus {
+  /** Header indexes. */
+  readonly columns: ReadonlySet<number>;
+  /** The problem its cells have, from `issueKey`. */
+  readonly issueKey: string | undefined;
+}
+
+const gutterWidth = 64;
+/** Lines scrolled to stay clear of the sticky header. */
+const headerMargin = 'scroll-mt-[4.625rem] scroll-mb-4';
+
+/** Scrolls sideways to the middle of a cell that the gutter or an edge of the table hides. */
+function revealSideways(scroller: HTMLElement, cell: Element) {
+  const frame = scroller.getBoundingClientRect();
+  const { left, right, width } = cell.getBoundingClientRect();
+  const start = frame.left + gutterWidth;
+  const end = frame.left + scroller.clientWidth;
+  if (left >= start && right <= end) return;
+  const middle = Math.max(0, (end - start - width) / 2);
+  scroller.scrollBy({ left: left - start - middle });
+}
+
 /** The file as a table: one row per record, blank line or unreadable line, marked by outcome. */
 export function ImportCheckGrid({
   check,
+  filter,
   lines,
   selectedLine,
   onSelect,
+  onStep,
+  onClose,
   highlight,
-  focusColumn,
+  focus,
   onMap,
   empty,
 }: {
   readonly check: ImportCheck;
+  /** Identifies what chose the lines; another filter starts at its first page. */
+  readonly filter: string;
   readonly lines: readonly FileLine[];
   readonly selectedLine: number | undefined;
-  readonly onSelect: (line: number) => void;
+  /** Opens or closes a line's details. */
+  readonly onSelect: (line: number, byKeyboard: boolean) => void;
+  /** Moves the open details, and focus, to another line. */
+  readonly onStep: (line: number) => void;
+  /** Closes the details of a line that is no longer on the page. */
+  readonly onClose: () => void;
   /** Maps a column header to a field, or to none. */
   readonly onMap: (header: string, field: FieldZuid | undefined) => void;
   /** Text to mark in cells. */
   readonly highlight?: string;
-  /** A header index to emphasise and scroll to. */
-  readonly focusColumn?: number;
+  /** The columns and cells to emphasise and scroll to. */
+  readonly focus: GridFocus | undefined;
   /** Shown instead of “Nothing matches.” when no line is shown. */
   readonly empty?: ReactNode;
 }) {
-  // The lines are one Tab stop: the last focused line, else the selected one, else the first.
+  // The lines are one Tab stop: the open line, else the last focused one, else the first.
   // Arrow keys, Home and End move between lines.
   const [focusedLine, setFocusedLine] = useState<number>();
   const keysHint = useId();
@@ -72,20 +103,48 @@ export function ImportCheckGrid({
     setPagedTo(selectedLine);
     setPage(pageOf(selectedLine) ?? page);
   }
+  const headerProblem = check.fileProblems.some(({ line }) => isHeaderLine(check.parsed, line));
+  const [shownFilter, setShownFilter] = useState(filter);
+  if (shownFilter !== filter) {
+    setShownFilter(filter);
+    setFocusedLine(undefined);
+    setPage(pageOf(selectedLine) ?? 0);
+  }
   const scroller = useRef<HTMLDivElement>(null);
+  // Other lines start at the top, at the first cell that made them match; the left edge otherwise.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollTo({ top: 0 });
+    const target = element.querySelector('[data-found], mark, th[data-focused]');
+    if (target) revealSideways(element, target);
+    else element.scrollTo({ left: 0 });
+  }, [filter]);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const row = element?.querySelector(`tr[data-line="${selectedLine}"]`);
+    if (!element || !row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    const target =
+      row.querySelector('mark') ??
+      row.querySelector('[data-found]') ??
+      row.querySelector('[data-primary]');
+    if (target) revealSideways(element, target);
+  }, [selectedLine]);
   const pageCount = Math.max(1, Math.ceil(lines.length / linesPerPage));
   const pageIndex = Math.min(page, pageCount - 1);
   const pageLines = lines.slice(pageIndex * linesPerPage, (pageIndex + 1) * linesPerPage);
   const openPage = (next: number) => {
     setPage(next);
+    onClose();
     scroller.current?.scrollTo({ top: 0 });
   };
   const shown = (line: number | undefined) =>
     line !== undefined && pageLines.some((entry) => entry.line === line);
-  const tabStop = shown(focusedLine)
-    ? focusedLine
-    : shown(selectedLine)
-      ? selectedLine
+  const tabStop = shown(selectedLine)
+    ? selectedLine
+    : shown(focusedLine)
+      ? focusedLine
       : pageLines[0]?.line;
   return (
     <>
@@ -104,7 +163,11 @@ export function ImportCheckGrid({
             <tr>
               <th
                 scope="col"
-                className="border-border bg-surface-header text-muted-foreground sticky top-0 left-0 z-30 w-16 border-r border-b px-3 py-2 text-right font-mono font-normal"
+                className={cn(
+                  'border-border bg-surface-header text-muted-foreground sticky top-0 left-0 z-30 w-16 border-r border-b px-3 py-2 text-right font-mono font-normal',
+                  headerProblem &&
+                    'text-destructive shadow-[inset_3px_0_0_var(--color-destructive)]',
+                )}
               >
                 <span className="sr-only">Line </span>
                 {check.parsed.headerLine}
@@ -115,7 +178,7 @@ export function ImportCheckGrid({
                   key={column.index}
                   column={column}
                   check={check}
-                  focused={column.index === focusColumn}
+                  focused={focus?.columns.has(column.index) ?? false}
                   onMap={onMap}
                 />
               ))}
@@ -129,6 +192,14 @@ export function ImportCheckGrid({
             onKeyDown={(event) => {
               const move = listKeys[event.key];
               if (!move) return;
+              // Open details follow the arrow keys, onto other pages too.
+              if (selectedLine !== undefined) {
+                const from = lines.findIndex((entry) => entry.line === focusedLine);
+                const next = lines[move(from, lines.length)];
+                event.preventDefault();
+                if (next) onStep(next.line);
+                return;
+              }
               const buttons = [
                 ...event.currentTarget.querySelectorAll<HTMLElement>('tr[data-line] > th button'),
               ];
@@ -148,7 +219,7 @@ export function ImportCheckGrid({
                 selected={entry.line === selectedLine}
                 onSelect={onSelect}
                 highlight={highlight}
-                focusColumn={focusColumn}
+                focus={focus}
               />
             ))}
           </tbody>
@@ -167,16 +238,18 @@ export function ImportCheckGrid({
           <Button
             variant="outline"
             disabled={pageIndex === 0}
+            focusableWhenDisabled
             onClick={() => openPage(pageIndex - 1)}
           >
             Previous
           </Button>
           <span className="text-foreground/80">
-            Page {pageIndex + 1} of {pageCount}
+            Page {formatCount(pageIndex + 1)} of {formatCount(pageCount)}
           </span>
           <Button
             variant="outline"
             disabled={pageIndex === pageCount - 1}
+            focusableWhenDisabled
             onClick={() => openPage(pageIndex + 1)}
           >
             Next
@@ -195,7 +268,7 @@ function columnTooltip(column: ColumnCheck, check: ImportCheck): string {
   if (!field && !pathPart) {
     return 'No field is chosen for this column, so Zesty drops it without a warning.';
   }
-  const filled = `${column.filled} of ${check.rows.length} rows filled`;
+  const filled = `${formatCount(column.filled)} of ${plural(check.rows.length, 'row', 'rows')} filled`;
   if (!field) {
     return `Becomes each page’s URL: lowercased, “&” becomes “and”, every other character becomes “-”. ${filled}.`;
   }
@@ -223,7 +296,9 @@ function ColumnHeader({
       data-focused={focused || undefined}
       className={cn(
         'border-border bg-surface-header sticky top-0 z-20 min-w-40 border-r border-b p-0 text-left align-top font-normal',
-        focused && 'bg-primary/15 shadow-[inset_0_-2px_0_var(--color-primary)]',
+        // Laid over the opaque background, so rows don't show through while scrolling.
+        focused &&
+          'bg-linear-to-r from-primary/15 to-primary/15 shadow-[inset_0_-2px_0_var(--color-primary)]',
       )}
     >
       <div className="px-3 pt-2">
@@ -290,7 +365,11 @@ function FieldSelect({
     >
       <SelectTrigger
         size="sm"
-        className={cn('h-7 w-full', isDropped(column) && 'text-muted-foreground')}
+        className={cn(
+          // Clears the sticky gutter when focus scrolls to it.
+          'h-7 w-full scroll-ml-18',
+          isDropped(column) && 'text-muted-foreground',
+        )}
         aria-label={`Field for column ${column.header}`}
         aria-describedby={hintId}
       >
@@ -323,30 +402,29 @@ function GridRow({
   selected,
   onSelect,
   highlight,
-  focusColumn,
+  focus,
 }: {
   readonly entry: FileLine;
   readonly check: ImportCheck;
   readonly tabbable: boolean;
   readonly keysHint: string;
   readonly selected: boolean;
-  readonly onSelect: (line: number) => void;
+  readonly onSelect: (line: number, byKeyboard: boolean) => void;
   readonly highlight: string | undefined;
-  readonly focusColumn: number | undefined;
+  readonly focus: GridFocus | undefined;
 }) {
   const rowClass = cn(
-    'group scroll-mt-10 scroll-mb-4 cursor-pointer',
+    'group cursor-pointer',
+    headerMargin,
     selected ? 'bg-primary/10' : 'hover:bg-surface-hover',
   );
+  // A click without a pointer comes from the keyboard.
+  const select = (event: MouseEvent) => onSelect(entry.line, event.detail === 0);
   if (entry.kind !== 'record') {
     const blank = entry.kind === 'blank';
-    const description = blank
-      ? 'Blank line · skipped by Zesty without a message'
-      : entry.problem
-        ? describeFileProblem(entry.problem)
-        : 'Not read as a record.';
+    const description = blank ? blankLineText : unreadLineText(entry.problem);
     return (
-      <tr data-line={entry.line} className={rowClass} onClick={() => onSelect(entry.line)}>
+      <tr data-line={entry.line} className={rowClass} onClick={select}>
         <Gutter
           lines={[entry.line]}
           stripe={blank ? undefined : outcomeStripe.rejected}
@@ -354,7 +432,7 @@ function GridRow({
           tabbable={tabbable}
           keysHint={keysHint}
           selected={selected}
-          label={`Line ${entry.line}: ${description}`}
+          label={describeLine(entry)}
         />
         <td
           colSpan={check.columns.length}
@@ -390,36 +468,41 @@ function GridRow({
   const { row, problem } = entry;
   const lineNumbers = Array.from({ length: row.record.lineSpan }, (_, index) => entry.line + index);
   const { primary } = row;
+  // Of a cell's problems, the one the chosen finding is about.
+  const issueIn = (column: ColumnCheck) => {
+    if (column.status === 'shadowed') return undefined;
+    const issues = row.issues.filter((issue) => issue.column === column.header);
+    return issues.find((issue) => issueKey(issue) === focus?.issueKey) ?? issues[0];
+  };
   return (
-    <tr data-line={entry.line} className={rowClass} onClick={() => onSelect(entry.line)}>
+    <tr data-line={entry.line} className={rowClass} onClick={select}>
       <Gutter
         lines={lineNumbers}
         stripe={problem ? outcomeStripe.rejected : outcomeStripe[row.outcome]}
         tabbable={tabbable}
         keysHint={keysHint}
         selected={selected}
-        label={`${lineRange(row)}, row ${row.row}: ${outcomeWord[row.outcome]}${
-          primary ? `. ${primary.message}` : ''
-        }`}
+        label={describeLine(entry)}
       />
       {check.columns.map((column) => (
         <Cell
           key={column.index}
           column={column}
           value={row.record.cells[column.index] ?? ''}
-          issue={
-            column.status === 'shadowed'
-              ? undefined
-              : row.issues.find((issue) => issue.column === column.header)
-          }
+          issue={issueIn(column)}
+          primary={primary !== undefined && issueIn(column) === primary}
           fileProblem={problem !== undefined}
           highlight={highlight}
-          focused={column.index === focusColumn}
+          focused={focus?.columns.has(column.index) ?? false}
+          found={focus?.issueKey !== undefined && hasKey(issueIn(column), focus.issueKey)}
         />
       ))}
     </tr>
   );
 }
+
+const hasKey = (issue: RowIssue | undefined, key: string) =>
+  issue !== undefined && issueKey(issue) === key;
 
 function Gutter({
   lines,
@@ -453,7 +536,10 @@ function Gutter({
         aria-pressed={selected}
         tabIndex={tabbable ? 0 : -1}
         aria-describedby={keysHint}
-        className="focus-visible:ring-ring/45 relative block w-16 cursor-pointer px-3 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+        className={cn(
+          'focus-visible:ring-ring/45 relative block w-16 cursor-pointer px-3 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset',
+          headerMargin,
+        )}
       >
         {stripe ? (
           <span
@@ -485,15 +571,21 @@ function Cell({
   fileProblem,
   highlight,
   focused,
+  primary,
+  found,
 }: {
   readonly column: ColumnCheck;
   readonly value: string;
   readonly issue: RowIssue | undefined;
+  /** The issue decides the row's outcome. */
+  readonly primary: boolean;
+  /** The issue is the one the chosen finding is about. */
+  readonly found: boolean;
   readonly fileProblem: boolean;
   readonly highlight: string | undefined;
   readonly focused: boolean;
 }) {
-  const parts = value.split('\n');
+  const parts = value.split('\n').map((part) => fromMatch(part, highlight));
   const content =
     value.trim() === '' && issue ? (
       <span className="text-destructive/80 italic">empty</span>
@@ -512,6 +604,8 @@ function Cell({
   const tone = issue ? (issue.certainty === 'possible' ? 'at-risk' : 'rejected') : undefined;
   return (
     <td
+      data-primary={primary || undefined}
+      data-found={found || undefined}
       className={cn(
         'border-border/60 relative max-w-64 border-r border-b p-0 align-top',
         isDropped(column) && 'text-muted-foreground/60',
@@ -523,7 +617,7 @@ function Cell({
     >
       {issue ? (
         <TooltipTrigger
-          text={issue.message}
+          text={issueWithAdvice(issue)}
           render={<span className="block px-3 py-1.5 outline-none" tabIndex={-1} />}
         >
           <span
@@ -542,6 +636,13 @@ function Cell({
       )}
     </td>
   );
+}
+
+/** Skips to a match that the end of the cell would cut off; the details show the whole value. */
+function fromMatch(text: string, query: string | undefined): string {
+  const needle = query?.trim().toLowerCase();
+  const at = needle ? text.toLowerCase().indexOf(needle) : -1;
+  return at > 24 ? `…${text.slice(at - 12)}` : text;
 }
 
 /** Marks every case-insensitive occurrence of `query` in `text`. */

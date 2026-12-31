@@ -150,3 +150,23 @@
     translate: 0 var(--sticky-travel, 0px);
   }
 }
+
+/* The words a search found, painted by useTextHighlight. */
+::highlight(search-match) {
+  background-color: --alpha(var(--color-primary) / 25%);
+}
+
+/* Notices wait behind dialogs, panels, and menus, so they never cover their buttons. */
+body:has(
+    [data-over-notices],
+    [data-slot='popover-content'][data-open],
+    [data-slot='dropdown-menu-content'][data-open]
+  )
+  [data-sonner-toaster] {
+  z-index: 40;
+}
+
+/* Notices clear a table's sticky pagination and docked scrollbars. */
+[data-sonner-toaster] {
+  --offset-bottom: var(--notice-inset, 24px) !important;
+}

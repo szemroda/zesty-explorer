@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { instanceReferenceFor } from '../../collection-reference';
 import type { InstanceListEntry, InstanceReference } from '../../domain';
@@ -39,6 +40,7 @@ function renderList({
       current={current}
       onChoose={onChoose}
       onPasteUrl={onPasteUrl}
+      searchInput={createRef()}
     />,
   );
   return screen.getByRole('combobox', {
@@ -58,8 +60,8 @@ describe('InstancePicker', () => {
       'Zulu8-zulu123',
       '8-unnamed8-unnamed',
     ]);
-    fireEvent.change(search, { target: { value: 'ACME' } });
-    expect(optionTexts()).toEqual(['Acme Corp8-acme001', 'Acme Corp8-acme123']);
+    fireEvent.change(search, { target: { value: '001 ACME' } });
+    expect(optionTexts()).toEqual(['Acme Corp8-acme001']);
     fireEvent.change(search, { target: { value: '8-unnamed' } });
     fireEvent.click(screen.getByRole('option', { name: /8-unnamed/ }));
     expect(onChoose).toHaveBeenCalledWith(entries[0]!.reference);
@@ -73,6 +75,17 @@ describe('InstancePicker', () => {
     expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Zulu');
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(onChoose.mock.calls[0]?.[0]).toMatchObject({ instanceZuid: '8-zulu123' });
+  });
+
+  it('starts on the open instance, on the best match while searching, and Escape clears the search', () => {
+    const search = renderList({ current: instanceReferenceFor('8-zulu123', 'production') });
+    const active = () => screen.getByRole('option', { selected: true });
+    expect(active()).toHaveTextContent('Zulu');
+    fireEvent.change(search, { target: { value: 'a' } });
+    expect(active()).toHaveTextContent('8-acme001');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveValue('');
+    expect(active()).toHaveTextContent('Zulu');
   });
 
   it('places the open unlisted instance first and keeps its collection suggestion', () => {
@@ -143,23 +156,26 @@ describe('InstancePicker', () => {
   });
 
   it('opens a pasted URL at once and a typed one only on Enter, showing what is wrong with it', () => {
-    const onPasteUrl = vi.fn(() => 'This host is not an allowed Zesty deployment host.');
+    const onPasteUrl = vi.fn(
+      () =>
+        'This is not a Zesty URL. Paste one from Zesty Manager, such as 8-….manager.zesty.io/content/6-….',
+    );
     const search = renderList({ onPasteUrl });
     fireEvent.change(search, { target: { value: 'https://8-acme123.manager.zesty.io/' } });
     expect(onPasteUrl).not.toHaveBeenCalled();
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(onPasteUrl).toHaveBeenLastCalledWith('https://8-acme123.manager.zesty.io/');
 
-    fireEvent.input(search, {
-      target: { value: 'https://example.com/content' },
-      inputType: 'insertFromPaste',
-    });
+    fireEvent.paste(search, { clipboardData: { getData: () => 'https://example.com/content' } });
     expect(onPasteUrl).toHaveBeenLastCalledWith('https://example.com/content');
-    expect(screen.getByRole('option')).toHaveTextContent(
-      'Open this Zesty URLhttps://example.com/content',
-    );
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'This host is not an allowed Zesty deployment host.',
+      'This is not a Zesty URL. Paste one from Zesty Manager, such as 8-….manager.zesty.io/content/6-….',
+    );
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'https://example.com/content/6' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('option')).toHaveTextContent(
+      'Open this Zesty URLhttps://example.com/content/6',
     );
   });
 });

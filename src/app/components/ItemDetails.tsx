@@ -1,9 +1,14 @@
-import { Copy, ExternalLink, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { ContentItem, ContentItemReference } from '../../domain';
+import { ExternalLink, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import type { CollectionSchema, ContentItem, ContentItemReference } from '../../domain';
 import type { ItemVersionApi } from '../../zesty-api';
-import { itemDisplayLabel, managerItemUrl } from '../content-item-presentation';
-import { copyText } from '../copy-text';
+import {
+  itemDisplayLabel,
+  isHtml,
+  itemFieldPresentation,
+  managerItemUrl,
+  type ItemFieldPresentation,
+} from '../content-item-presentation';
 import { useItemVersionPreview } from '../hooks/useItemVersionPreview';
 import {
   compareContentItems,
@@ -13,14 +18,20 @@ import {
 } from '../item-version-comparison';
 import {
   authorLabel,
+  contentItemVersionNumber,
   formattedDate,
-  matchesVersionPreviewOption,
   savedDescription,
+  searchVersionOptions,
 } from '../item-version-preview';
+import { CopyButton } from './CopyButton';
+import { FoundText } from './FoundText';
+import { HistoryNotices, NoVersionsFound } from './HistoryNotices';
+import { CopyFieldValue, FieldName, ShownFieldValue } from './ItemField';
 import { FieldsComparison, RawJsonComparison } from './ItemVersionComparison';
 import {
+  HistoryPaneBody,
+  HistoryPaneHeader,
   ModeToggle,
-  ResourceNotice,
   VersionBadges,
   VersionCardList,
   SavedVersionsSidebar,
@@ -41,10 +52,18 @@ interface ItemDetailsProps {
   readonly sessionToken: string;
   readonly credentialRevision: string;
   readonly item: ContentItem | undefined;
+  /** The item's collection, which names and orders its fields. */
+  readonly schema: CollectionSchema | undefined;
+  /** Every item the view holds, to name related ones. */
+  readonly loadedItems: () => ReadonlyMap<string, ContentItem>;
+  /** The words the table is searched for, tinted in the version it shows. */
+  readonly searchedWords: readonly string[];
   readonly onClose: () => void;
   readonly onAuthenticationFailure: () => void;
-  readonly finalFocus: RefObject<HTMLElement | null>;
+  readonly finalFocus: ComponentProps<typeof DialogContent>['finalFocus'];
 }
+
+const noWords: readonly string[] = [];
 
 function formatted(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -55,33 +74,25 @@ function isDetailFormat(value: unknown): value is 'fields' | 'raw' {
   return value === 'fields' || value === 'raw';
 }
 
-function CopyValue({ value, name }: { readonly value: unknown; readonly name: string }) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      className="absolute top-2.5 right-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
-      aria-label={`Copy ${name}`}
-      onClick={() => void copyText(formatted(value), `${name} copied`)}
-    >
-      <Copy size={13} />
-    </Button>
-  );
-}
-
-const htmlTag = /<\/?[a-z][^>]*>/i;
-
 /**
  * One value as it reads best: HTML formatted like the table's rich text preview, text with its
- * line breaks, structures as indented JSON, and empty values named. Copy still copies the source.
+ * line breaks, structures as indented JSON, and empty values named. `shown` replaces a value the
+ * table shows otherwise, like a related item's name. Copy still copies the source.
  */
-function FieldValue({ value }: { readonly value: unknown }) {
+function FieldValue({
+  value,
+  shown,
+}: {
+  readonly value: unknown;
+  readonly shown?: string | undefined;
+}) {
+  if (shown !== undefined) return <ShownFieldValue shown={shown} stored={value} />;
   if (value === null || value === undefined) {
     return <span className="text-muted-foreground italic">null</span>;
   }
   if (value === '') return <span className="text-muted-foreground italic">empty text</span>;
   if (typeof value === 'string') {
-    const body = htmlTag.test(value) ? parseRichText(value) : undefined;
+    const body = isHtml(value) ? parseRichText(value) : undefined;
     if (body) {
       return (
         <div className={cn(richTextBlockClassName, 'text-xs leading-5')}>
@@ -101,16 +112,30 @@ function FieldValue({ value }: { readonly value: unknown }) {
   return formatted(value);
 }
 
-function ValuesList({ values }: { readonly values: Readonly<Record<string, unknown>> }) {
+function ValuesList({
+  values,
+  fields,
+}: {
+  readonly values: Readonly<Record<string, unknown>>;
+  /** Set for content fields; technical metadata has only names. */
+  readonly fields?: ItemFieldPresentation;
+}) {
+  const entries = Object.entries(values);
   return (
     <dl className="m-0 divide-y divide-border border-y border-border">
-      {Object.entries(values).map(([name, value]) => (
+      {(fields?.inOrder(entries, ([name]) => name) ?? entries).map(([name, value]) => (
         <div className="group relative grid grid-cols-[150px_1fr] gap-4 px-3 py-3 pr-10" key={name}>
-          <dt className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{name}</dt>
+          <dt className="min-w-0 text-xs leading-5 [overflow-wrap:anywhere]">
+            <FieldName name={name} label={fields?.label(name)} />
+          </dt>
           <dd className="m-0 min-w-0 text-xs leading-5 text-foreground [overflow-wrap:anywhere]">
-            <FieldValue value={value} />
+            <FieldValue value={value} shown={fields?.text(name, value)} />
           </dd>
-          <CopyValue name={name} value={value} />
+          <CopyFieldValue
+            className="absolute top-2.5 right-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
+            copyName={fields?.copyName(name, value) ?? name}
+            value={value}
+          />
         </div>
       ))}
     </dl>
@@ -123,6 +148,9 @@ function ItemDetailsPanel({
   sessionToken,
   credentialRevision,
   item,
+  schema,
+  loadedItems,
+  searchedWords,
   onClose,
   onAuthenticationFailure,
   finalFocus,
@@ -143,6 +171,7 @@ function ItemDetailsPanel({
     sessionToken,
     credentialRevision,
   });
+  const fields = useMemo(() => itemFieldPresentation(schema, loadedItems), [schema, loadedItems]);
   const authenticationFailed = [preview.history, preview.publishings, preview.authors].some(
     (resource) => resource.error?.kind === 'authentication',
   );
@@ -150,28 +179,30 @@ function ItemDetailsPanel({
     if (authenticationFailed) onAuthenticationFailure();
   }, [authenticationFailed, onAuthenticationFailure]);
   const visibleOptions = useMemo(
-    () =>
-      preview.history.isLoading
-        ? []
-        : preview.options.filter((option) => matchesVersionPreviewOption(option, search)),
+    () => (preview.history.isLoading ? [] : searchVersionOptions(preview.options, search)),
     [preview.history.isLoading, preview.options, search],
   );
   const selected = preview.selectedOption;
-  const historyLoaded = !preview.history.isLoading && !preview.history.error;
+  const shownInTable = !selected || selected.number === contentItemVersionNumber(item);
+  const historyLoaded = preview.history.isLoaded;
   const pair =
     mode === 'compare' && historyLoaded
       ? resolveVersionPair(preview.options, selected?.number, chosenPair)
       : undefined;
   const comparison = pair ? compareContentItems(pair.before.item, pair.after.item) : undefined;
   const comparisonUnavailable = preview.history.isLoading
-    ? 'Loading saved versions…'
-    : preview.history.error
-      ? 'Saved versions could not load.'
-      : 'This item has only one saved version.';
+    ? 'Saved versions are loading…'
+    : !historyLoaded
+      ? 'Saved versions couldn’t load.'
+      : preview.options.length < 2
+        ? 'This item has only one saved version.'
+        : undefined;
+  const rawJson = JSON.stringify(preview.selectedItem.raw, null, 2);
   const managerUrl = managerItemUrl(reference, item.id);
-  function selectMode(next: HistoryMode) {
-    setMode(next);
-    setChosenPair(undefined);
+  function previewVersion(number: number) {
+    preview.selectVersion(number);
+    // Comparing starts from the previewed version; a chosen pair holds until another is previewed.
+    if (number !== selected?.number) setChosenPair(undefined);
   }
 
   return (
@@ -179,6 +210,7 @@ function ItemDetailsPanel({
       <DialogContent
         className="grid h-[min(820px,calc(100vh-32px))] w-[min(1120px,calc(100vw-32px))] grid-rows-[65px_minmax(0,1fr)] gap-0 overflow-hidden p-0"
         aria-labelledby="details-title"
+        data-over-notices
         initialFocus={searchInput}
         finalFocus={finalFocus}
         showCloseButton={false}
@@ -189,10 +221,25 @@ function ItemDetailsPanel({
               Item history
             </span>
             <span className="h-4 w-px bg-border" aria-hidden="true" />
-            <DialogTitle id="details-title" className="truncate text-base">
+            <DialogTitle
+              id="details-title"
+              className="truncate text-base"
+              // Previewed whole when cut off.
+              data-cell-text
+            >
               {itemDisplayLabel(item)}
             </DialogTitle>
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">{item.id}</span>
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+              <span className="font-mono text-xs">{item.id}</span>
+              <CopyButton
+                iconOnly
+                variant="ghost"
+                size="icon-xs"
+                text={item.id}
+                name="Item ZUID"
+                label="Copy item ZUID"
+              />
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {managerUrl ? (
@@ -218,32 +265,24 @@ function ItemDetailsPanel({
         <div className="grid min-h-0 grid-cols-[285px_minmax(0,1fr)]">
           <SavedVersionsSidebar
             isLoading={preview.history.isLoading}
-            total={preview.history.error ? undefined : preview.options.length}
+            total={historyLoaded ? preview.options.length : undefined}
             searchRef={searchInput}
+            found={visibleOptions.length}
             search={mode === 'view' ? search : undefined}
             onSearchChange={setSearch}
+            checking={
+              historyLoaded && preview.publishings.isLoading
+                ? 'Checking publication status…'
+                : undefined
+            }
           >
-            {preview.history.error ? (
-              <ResourceNotice
-                label="Saved versions could not load."
-                error={preview.history.error}
-                retry={preview.history.retry}
-              />
-            ) : null}
-            {preview.publishings.error ? (
-              <ResourceNotice
-                label="Publishing statuses could not load."
-                error={preview.publishings.error}
-                retry={preview.publishings.retry}
-              />
-            ) : null}
-            {preview.authors.error ? (
-              <ResourceNotice
-                label="Authors could not load."
-                error={preview.authors.error}
-                retry={preview.authors.retry}
-              />
-            ) : null}
+            <HistoryNotices
+              sources={[
+                { name: 'Saved versions', resource: preview.history, essential: true },
+                { name: 'Publication status', resource: preview.publishings },
+                { name: 'Authors', resource: preview.authors },
+              ]}
+            />
             {mode === 'compare' ? (
               pair ? (
                 <VersionPairSelect options={preview.options} pair={pair} onChange={setChosenPair} />
@@ -257,38 +296,53 @@ function ItemDetailsPanel({
                 <VersionCardList
                   options={visibleOptions}
                   selectedNumber={selected?.number}
-                  onSelect={preview.selectVersion}
+                  onSelect={previewVersion}
                 />
                 {!preview.history.isLoading && visibleOptions.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                    No saved versions match this search.
-                  </p>
+                  <NoVersionsFound
+                    historyLoaded={historyLoaded}
+                    sources={[
+                      ['authors', preview.authors],
+                      ['publication status', preview.publishings],
+                    ]}
+                  />
                 ) : null}
               </>
             )}
           </SavedVersionsSidebar>
 
           <section
-            className="min-h-0 overflow-y-auto p-5 md:p-6"
+            className="min-h-0"
             aria-label={mode === 'compare' ? 'Version comparison' : 'Version preview'}
           >
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-              {mode === 'compare' ? (
-                <div>
-                  <h2 className="text-2xl font-bold">
-                    {pair
+            <Tabs
+              className="grid h-full grid-rows-[auto_minmax(0,1fr)] gap-0"
+              value={format}
+              onValueChange={(value) => {
+                if (!isDetailFormat(value)) return;
+                setFormat(value);
+              }}
+            >
+              <HistoryPaneHeader
+                title={
+                  mode === 'view'
+                    ? `Version ${selected?.number ?? '—'}`
+                    : pair
                       ? `Version ${pair.before.number} → ${pair.after.number}`
-                      : 'Compare versions'}
-                  </h2>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {comparison ? describeComparison(comparison) : comparisonUnavailable}
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <h2 className="text-2xl font-bold">Version {selected?.number ?? '—'}</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
+                      : 'Compare versions'
+                }
+                badges={
+                  mode === 'view' && selected ? <VersionBadges option={selected} /> : undefined
+                }
+                description={
+                  mode === 'compare' ? (
+                    comparison ? (
+                      describeComparison(comparison)
+                    ) : (
+                      comparisonUnavailable
+                    )
+                  ) : (
+                    <>
                       {savedDescription(selected?.savedAt)} ·{' '}
                       {/* Until history loads, the item in view has no author to name yet. */}
                       {preview.history.isLoading
@@ -302,84 +356,70 @@ function ItemDetailsPanel({
                           · Publishes {formattedDate(selected.scheduledAt)}
                         </span>
                       ) : null}
-                    </p>
-                    {/* A row of their own, so moving between versions never shifts them. */}
-                    {/* Kept one badge tall when empty, so stepping through versions never shifts the
-                        fields below. */}
-                    <div className="mt-2 min-h-5.5">
-                      {selected ? <VersionBadges option={selected} /> : null}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <Tabs
-              value={format}
-              onValueChange={(value) => {
-                if (!isDetailFormat(value)) return;
-                setFormat(value);
-              }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <TabsList aria-label="Item detail format">
-                  <TabsTrigger value="fields">Fields</TabsTrigger>
-                  <TabsTrigger value="raw">Raw JSON</TabsTrigger>
-                </TabsList>
-                <ModeToggle
-                  label="Item history mode"
-                  mode={mode}
-                  onChange={selectMode}
-                  compareDisabled={!historyLoaded || preview.options.length < 2}
-                />
-              </div>
-              <TabsContent value="raw">
-                {mode === 'view' ? (
-                  <div className="grid gap-2">
-                    <Button
+                    </>
+                  )
+                }
+                toggle={
+                  <ModeToggle
+                    label="Item history mode"
+                    mode={mode}
+                    onChange={setMode}
+                    compareUnavailable={comparisonUnavailable}
+                  />
+                }
+                tabs={
+                  <TabsList aria-label="Item detail format">
+                    <TabsTrigger value="fields">Fields</TabsTrigger>
+                    <TabsTrigger value="raw">Raw JSON</TabsTrigger>
+                  </TabsList>
+                }
+                action={
+                  format === 'raw' && mode === 'view' ? (
+                    <CopyButton
                       variant="outline"
                       size="sm"
-                      className="justify-self-end"
-                      onClick={() =>
-                        void copyText(
-                          JSON.stringify(preview.selectedItem.raw, null, 2),
-                          'Raw JSON copied',
-                        )
-                      }
-                    >
-                      <Copy size={13} aria-hidden="true" /> Copy JSON
-                    </Button>
-                    <pre className="overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre text-code-content">
-                      {JSON.stringify(preview.selectedItem.raw, null, 2)}
+                      text={rawJson}
+                      name="Raw JSON"
+                      label="Copy JSON"
+                    />
+                  ) : undefined
+                }
+              />
+              <HistoryPaneBody mode={mode} presentation={format} pair={pair}>
+                <TabsContent value="raw">
+                  {mode === 'view' ? (
+                    <pre className="m-0 rounded-lg border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre-wrap text-code-content [overflow-wrap:anywhere]">
+                      {rawJson}
                     </pre>
-                  </div>
-                ) : pair ? (
-                  <RawJsonComparison
-                    key={`${pair.before.number}-${pair.after.number}`}
-                    pair={pair}
-                  />
-                ) : null}
-              </TabsContent>
-              <TabsContent value="fields">
-                {mode === 'view' ? (
-                  <>
-                    <h3 className="mt-3 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
-                      Content fields
-                    </h3>
-                    <ValuesList values={preview.selectedItem.fields} />
-                    <h3 className="mt-6 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
-                      Technical metadata
-                    </h3>
-                    <ValuesList values={preview.selectedItem.metadata} />
-                  </>
-                ) : pair && comparison ? (
-                  <FieldsComparison
-                    key={`${pair.before.number}-${pair.after.number}`}
-                    comparison={comparison}
-                    pair={pair}
-                  />
-                ) : null}
-              </TabsContent>
+                  ) : pair ? (
+                    <RawJsonComparison
+                      key={`${pair.before.number}-${pair.after.number}`}
+                      pair={pair}
+                    />
+                  ) : null}
+                </TabsContent>
+                <TabsContent value="fields">
+                  {mode === 'view' ? (
+                    <FoundText words={shownInTable ? searchedWords : noWords} selector="dd">
+                      <h3 className="mt-3 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                        Content fields
+                      </h3>
+                      <ValuesList values={preview.selectedItem.fields} fields={fields} />
+                      <h3 className="mt-6 mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                        Technical metadata
+                      </h3>
+                      <ValuesList values={preview.selectedItem.metadata} />
+                    </FoundText>
+                  ) : pair && comparison ? (
+                    <FieldsComparison
+                      key={`${pair.before.number}-${pair.after.number}`}
+                      comparison={comparison}
+                      fields={fields}
+                      pair={pair}
+                    />
+                  ) : null}
+                </TabsContent>
+              </HistoryPaneBody>
             </Tabs>
           </section>
         </div>

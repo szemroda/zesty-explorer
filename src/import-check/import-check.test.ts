@@ -70,7 +70,7 @@ const cities = [
 function check(
   csv = cities,
   collection = schema,
-  zestyDataComplete = true,
+  unchecked: ImportCheck['unchecked'] = [],
   mapping?: ImportMapping,
 ): ImportCheck {
   return checkImport({
@@ -81,7 +81,7 @@ function check(
     modelType: 'pageset',
     existingPaths: indexExistingPaths(existingItems),
     relatedItems: new Map([[countries, new Set(['7-country-de', '7-country-fr'])]]),
-    zestyDataComplete,
+    unchecked,
   });
 }
 
@@ -124,7 +124,6 @@ describe('checkImport', () => {
     expect(result.rows[6]).toMatchObject({
       issues: [{ code: 'number-invalid', value: '4,5', certainty: 'possible' }],
     });
-    expect(result.rows[6]?.issues[0]?.message).toContain('use a dot for decimals');
     expect(result.rows[0]?.values.body).toBe('Quiet, green');
     expect(result.unreadableTextRows.map((row) => row.row)).toEqual([7]);
     expect(result.multilineRows.map((row) => row.row)).toEqual([8, 9]);
@@ -186,7 +185,7 @@ describe('checkImport', () => {
     expect(check(csv).funnel).toMatchObject({ rejected: 2, created: 0 });
     let mapping = mapColumn(suggested, 'Town', '12-title');
     mapping = mapColumn(mapping, 'Score', '12-rating');
-    const result = check(csv, schema, true, { ...mapping, pathPart: 'Link' });
+    const result = check(csv, schema, [], { ...mapping, pathPart: 'Link' });
 
     expect(result.columns.map(describeColumn)).toEqual([
       'Town → title',
@@ -232,7 +231,7 @@ describe('checkImport', () => {
       'title',
       '12-body',
     );
-    const [row] = check(csv, schema, true, mapping).rows;
+    const [row] = check(csv, schema, [], mapping).rows;
 
     expect(row?.issues).toEqual([expect.objectContaining({ code: 'required-missing' })]);
     expect(row?.issues[0]).not.toHaveProperty('column');
@@ -241,7 +240,7 @@ describe('checkImport', () => {
   it('turns a column that also fills a field into the path part', () => {
     const csv = 'title\nBerlin\nberlin\n';
     const mapping = { ...suggestMapping(['title'], schema, 'pageset'), pathPart: 'title' };
-    const result = check(csv, schema, true, mapping);
+    const result = check(csv, schema, [], mapping);
 
     expect(result.columns.map(describeColumn)).toEqual(['title → title, path part']);
     expect(result.rows.map((row) => row.outcome)).toEqual(['created', 'rejected']);
@@ -261,7 +260,7 @@ describe('checkImport', () => {
   it('counts each row once, under its most certain reason', () => {
     const { reasons, funnel } = check();
 
-    expect(reasons.map((reason) => [reason.code, reason.rows.map((row) => row.row)])).toEqual([
+    expect(reasons.map((reason) => [reason.key, reason.rows.map((row) => row.row)])).toEqual([
       ['relationship-not-zuid', [5, 9]],
       ['path-duplicate', [2]],
       ['required-empty', [3]],
@@ -288,9 +287,8 @@ describe('checkImport', () => {
     });
 
     expect(result.rows.every((row) => row.issues[0]?.code === 'required-missing')).toBe(true);
-    expect(result.reasons.map((reason) => [reason.code, reason.rows.length])).toEqual([
-      ['required-missing', 9],
-    ]);
+    expect(result.reasons[0]).toMatchObject({ title: 'Teaser has no column' });
+    expect(result.reasons[0]?.rows).toHaveLength(9);
     expect(result.funnel).toMatchObject({ rejected: 9, atRisk: 0, created: 0 });
   });
 
@@ -354,6 +352,20 @@ describe('summarize', () => {
     expect(ignored?.findings.map((finding) => finding.column)).toEqual([4, 5]);
   });
 
+  it('finds every row with a problem, also where another problem decides the outcome', () => {
+    const csv = 'title,path,rating,country\n,a,x,7-country-de\nB,b,y,Germany\nC,c,z,\n';
+    const groupOf = (text: string, id: string) =>
+      summarize(check(text)).find((group) => group.id === id)?.findings;
+
+    expect(groupOf(csv, 'possible')).toMatchObject([
+      { label: 'Not a number', count: 1, countedElsewhere: 2, lines: new Set([2, 3, 4]) },
+    ]);
+    // Without the row it decides, the problem is still listed, outside the subtraction.
+    const withoutLast = csv.replace('C,c,z,\n', '');
+    expect(groupOf(withoutLast, 'possible')).toBeUndefined();
+    expect(groupOf(withoutLast, 'additional')).toMatchObject([{ label: 'Not a number', count: 2 }]);
+  });
+
   it('shows only the file problems when Zesty would reject the whole file', () => {
     const result = check('title,path\nBerlin,berlin\nParis,paris,extra\n');
 
@@ -368,14 +380,17 @@ describe('summarize', () => {
     ]);
   });
 
-  it('lists the first unreadable lines and sums up the rest', () => {
-    const [group] = summarize(check(`title,path\n${'Berlin\n'.repeat(120)}`));
-    expect(group?.findings).toHaveLength(51);
-    expect(group?.findings.at(-1)).toMatchObject({
-      label: 'More lines with problems',
-      count: 70,
-    });
-    expect(group?.findings.at(-1)?.lines?.has(121)).toBe(true);
+  it('sums up many unreadable lines of a kind, after the quotes that may have caused them', () => {
+    const [group] = summarize(check(`title,path\n${'Berlin\n'.repeat(120)}Par"is,paris\n`));
+    expect(group?.findings).toMatchObject([
+      { id: 'file-stray-quote-122', lines: new Set([122]) },
+      { label: 'Wrong number of columns', count: 120 },
+    ]);
+  });
+
+  it('asks about the file and collection when no column fills a field', () => {
+    const [file] = summarize(check('sku,price\nA1,20\n'));
+    expect(file?.findings[0]?.label).toBe('No column fills a field of this collection');
   });
 
   it('names a semicolon delimiter as the cause when it breaks the line structure', () => {
@@ -392,10 +407,18 @@ describe('summarize', () => {
     ]);
   });
 
-  it('says so when not every Zesty item could be compared', () => {
-    const [file] = summarize(check(['title,path', 'Berlin,berlin'].join('\n'), schema, false));
+  it('names each collection that could not be compared, and why', () => {
+    const [file] = summarize(
+      check('title,path\nBerlin,berlin', schema, [
+        { label: 'Cities', target: true, because: 'item-limit' },
+        { label: 'Countries', target: false, because: 'failed' },
+      ]),
+    );
 
-    expect(file).toMatchObject({ id: 'file', findings: [{ id: 'incomplete', tone: 'at-risk' }] });
+    expect(file?.findings.map(({ label, fix }) => `${label}. ${fix}`)).toEqual([
+      'Cities was read only in part. Only 200,000 of its items can be read, so a URL already in use can go unnoticed.',
+      'Countries couldn’t be read. Its ZUIDs weren’t checked.',
+    ]);
   });
 });
 
@@ -409,7 +432,9 @@ describe('file lines', () => {
         .map((entry) => entry.line);
 
     expect(lines.map((entry) => [entry.line, entry.kind])).toContainEqual([9, 'blank']);
-    expect(lines.filter((entry) => !needsAttention(entry)).map((entry) => entry.line)).toEqual([2]);
+    expect(
+      lines.filter((entry) => needsAttention(entry, false)).map((entry) => entry.line),
+    ).toEqual([3, 4, 5, 6, 7, 8, 12]);
     expect(parseLineQuery(' Line 11 ')).toEqual({ kind: 'line', line: 11 });
     expect(find('line 11')).toEqual([10]);
     expect(find('line 9')).toEqual([9]);
@@ -438,8 +463,10 @@ describe('exports', () => {
     expect(reparsed.records.map((record) => record.cells.slice(0, -1))).toEqual(
       result.rows.filter((row) => row.outcome !== 'created').map((row) => row.record.cells),
     );
-    expect(reparsed.records[0]?.cells.at(-1)).toMatch(/^Won.t import: .*like row 1\.$/);
-    expect(reparsed.records[5]?.cells.at(-1)).toMatch(/^May fail: /);
+    expect(reparsed.records[0]?.cells.at(-1)).toMatch(/^Won.t import: .*like row 1\. /);
+    expect(reparsed.records[5]?.cells.at(-1)).toMatch(
+      /^May fail: .* Use digits with a dot for decimals/,
+    );
     expect(importableRowsCsv(result).rows).toBe(3);
   });
 

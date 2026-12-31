@@ -523,14 +523,20 @@ export function formattedLines(
         tokens.forEach((token) => writer.push(token));
         return;
       }
-      if (kind !== 'each' || builder.slice(node.span).length <= wrapWidth) {
+      if (node.tag.kind !== 'each' || builder.slice(node.span).length <= wrapWidth) {
         ownLine(tokens);
         return;
       }
-      // Long loops read better with one clause per line.
+      // Long loops read better with one clause per line. The parsed tag says where clauses start,
+      // so the layout is the same with and without annotations.
+      const keywordStarts = new Set(node.tag.keywords.map(({ start }) => start));
+      let offset = node.span.start;
       writer.flush();
       for (const token of tokens) {
-        if (token.kind === 'keyword' && clauseKeywords.has(token.text.toLowerCase())) {
+        const startsClause =
+          keywordStarts.has(offset) && clauseKeywords.has(token.text.toLowerCase());
+        offset += token.text.length;
+        if (startsClause) {
           writer.flush();
           writer.indent += 2;
           writer.push(token);
