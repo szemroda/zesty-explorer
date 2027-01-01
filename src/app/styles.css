@@ -116,6 +116,23 @@
   }
 }
 
+/*
+ * Tabs that come back just as they were keep their layout while hidden, since laying out
+ * a long file or a table again takes longer than everything else that shows it. Only a layer before
+ * Tailwind's base styles overrides their important `display: none`.
+ */
+@layer theme {
+  [hidden][data-keep-layout] {
+    position: absolute;
+    inset-inline: 0;
+    display: block !important;
+    content-visibility: hidden;
+  }
+  [hidden][data-keep-layout='grid'] {
+    display: grid !important;
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

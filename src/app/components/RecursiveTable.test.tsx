@@ -106,6 +106,7 @@ function rootTable(props: Partial<ComponentProps<typeof RootTable>> = {}) {
       onRetry={vi.fn()}
       onPresentationChange={vi.fn()}
       onViewFiltersChange={vi.fn()}
+      shown
       pageHeader={{ current: null }}
       {...props}
     />

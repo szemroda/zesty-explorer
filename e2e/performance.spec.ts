@@ -310,10 +310,19 @@ test('keeps typing and switching quick beside a long code file', async ({ page }
   await page.getByLabel('Parameter name').last().focus();
   const parameterSamples = await keyPressTimings(page, 'category');
 
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  const tabSamples: number[] = [];
+  for (let index = 0; index < 5; index += 1) {
+    await page.getByRole('tab', { name: 'Explorer' }).click();
+    tabSamples.push(await nextPaintAfterClick(page.getByRole('tab', { name: 'Code' })));
+  }
+
   const timings = {
     fileFilter: percentile(filterSamples, 0.95),
     presentation: summarizeChanges(presentationSamples),
     parameter: percentile(parameterSamples, 0.95),
+    tabOnSlowComputer: percentile(tabSamples, 0.5),
   };
   console.info(
     'BROWSER PERF code tab',
@@ -326,6 +335,7 @@ test('keeps typing and switching quick beside a long code file', async ({ page }
   expect(timings.presentation.p95).toBeLessThan(100);
   expect(timings.presentation.settledP95).toBeLessThan(1_500);
   expect(timings.parameter).toBeLessThan(60);
+  expect(timings.tabOnSlowComputer).toBeLessThan(200);
 });
 
 test('finishes a page of rows on a slow computer while requests are answered', async ({ page }) => {

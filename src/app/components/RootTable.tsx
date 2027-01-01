@@ -163,6 +163,8 @@ interface RootTableProps {
   /** Loads the related collections that failed again; settles once they have loaded or failed. */
   readonly onRetry: () => Promise<void>;
   readonly onPresentationChange: (nodeId: CollectionNodeId, presentation: NodePresentation) => void;
+  /** Whether the table is on screen, not on a hidden tab. */
+  readonly shown: boolean;
   /** The page's sticky header; table headers stick below it. */
   readonly pageHeader: RefObject<HTMLElement | null>;
   /** Receives the collection heading, which can take focus when the view opens. */
@@ -186,6 +188,7 @@ export function RootTable({
   onOpenDetails,
   onRetry,
   onPresentationChange,
+  shown,
   pageHeader,
   headingRef,
 }: RootTableProps) {
@@ -408,6 +411,7 @@ export function RootTable({
 
   return (
     <ScrollDockProvider
+      shown={shown}
       pageHeader={pageHeader}
       bottomInset={!resultsPending && hasPagination(filteredItems.length) ? paginationHeight : 0}
     >

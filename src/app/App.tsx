@@ -86,6 +86,7 @@ import { CodeWorkspace } from './components/CodeWorkspace';
 import { OpenCollectionDialog } from './components/OpenCollectionDialog';
 import { ImportCheck } from './components/ImportCheck';
 import { createChildNode, createRootNode, sameCollection } from './view-state';
+import { useCopyOfShownTab } from './hooks/useCopyOfShownTab';
 import { useCodeTab } from './hooks/useCodeTab';
 import { refreshCodeFiles } from './hooks/useCodeFiles';
 import { refreshImportCheck } from './hooks/useImportCheck';
@@ -239,6 +240,7 @@ function suggestedRoot(instance: InstanceReference): CollectionCatalogEntry | un
 }
 
 function Explorer({ api, tokenStore }: ExplorerProps) {
+  useCopyOfShownTab();
   const queryClient = useQueryClient();
   const [initial] = useState(initialSharedView);
   const initialView = initial.state?.view;
@@ -1331,6 +1333,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
           showTree && 'lg:grid-cols-[16rem_minmax(0,1fr)]',
         )}
         hidden={visibleTab !== 'explorer'}
+        data-keep-layout="grid"
       >
         {showTree ? (
           <aside
@@ -1575,6 +1578,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
                   onOpenDetails={openDetails}
                   onRetry={retryView}
                   onPresentationChange={changePresentation}
+                  shown={visibleTab === 'explorer'}
                   pageHeader={pageHeader}
                   headingRef={focusOpenedView}
                 />
@@ -1585,7 +1589,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       </div>
 
       {showTabs && instance && codeOpened ? (
-        <div hidden={visibleTab !== 'code'}>
+        <div hidden={visibleTab !== 'code'} data-keep-layout>
           <CodeWorkspace
             key={code.instanceKey}
             api={api}
@@ -1603,7 +1607,7 @@ function Explorer({ api, tokenStore }: ExplorerProps) {
       ) : null}
 
       {showTabs && instance && importOpened ? (
-        <div hidden={visibleTab !== 'import'}>
+        <div hidden={visibleTab !== 'import'} data-keep-layout>
           <ImportCheck
             key={instanceKey(instance)}
             api={api}
