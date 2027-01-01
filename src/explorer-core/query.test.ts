@@ -496,6 +496,34 @@ describe('sorting, facets, and pages', () => {
     ]);
   });
 
+  it.each([
+    ['alike', ['2026-02-01 10:00:00', '2025-12-31 23:59:59', '2026-02-01 09:30:00']],
+    ['with and without a time', ['2026-02-01', '2025-12-31 23:59:59', '2026-01-15']],
+  ])('sorts timestamps written %s by time', (_, dates) => {
+    const source = snapshot([
+      ...dates.map((date, index) => item(`7-${index}00000`, { date })),
+      item('7-e00000', { date: null }),
+    ]);
+    const ids = source.items.map((entry) => entry.id);
+    const sorted = sortItemIds(source, ids, { fieldPath: ['date'], direction: 'desc' });
+    expect(sorted.map((id) => source.itemsById.get(id)?.fields['date'])).toEqual([
+      ...dates.toSorted().toReversed(),
+      null,
+    ]);
+  });
+
+  it('sorts equally long timestamps in different formats as it sorts any text', () => {
+    const dates = ['2026-02-01T10:00:00.11', '2026-02-01T10:00:00.1Z'];
+    const order = (values: readonly string[]) => {
+      const source = snapshot(values.map((date, index) => item(`7-${index}00000`, { date })));
+      const ids = source.items.map((entry) => entry.id);
+      return sortItemIds(source, ids, { fieldPath: ['date'], direction: 'asc' })
+        .map((id) => source.itemsById.get(id)?.fields['date'])
+        .filter((date) => dates.includes(String(date)));
+    };
+    expect(order(dates)).toEqual(order([...dates, 'some text']));
+  });
+
   it('computes scalar facets on demand and selects page IDs', () => {
     expect(facetValues(snapshot(items), ['category'])).toEqual(['news', 'opinion']);
     expect(

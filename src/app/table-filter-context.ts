@@ -8,7 +8,12 @@ import type {
   ItemZuid,
   ViewFilter,
 } from '../domain';
-import { filterNodeItemIds, relatedItemsAlong, type ExplorerGraph } from '../explorer-core';
+import {
+  filterNodeItemIds,
+  readSearchableTexts,
+  relatedItemsAlong,
+  type ExplorerGraph,
+} from '../explorer-core';
 import {
   collectionsRead,
   missingData,
@@ -141,6 +146,7 @@ export function tableFilterContext(options: TableFilterOptions): TableFilters {
     ),
     hint: options.hint,
     fields: cachedFilterFields(node, loadedView, contentScope.state),
+    readSearchableTexts: () => readSearchableTexts(graph, node.id, itemIds),
     countOptions: (field, edited) => {
       const snapshot = loadedSnapshot(field.node, loadedView, contentScope);
       if (!snapshot) return undefined;

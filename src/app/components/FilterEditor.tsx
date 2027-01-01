@@ -16,6 +16,7 @@ import {
 } from '../filter-fields';
 import { matchesTerms, searchTerms } from '../picker-list';
 import { suggestedNames, type RelatedName, type RelatedNameList } from '../related-names';
+import { useBackgroundWork } from '../hooks/useBackgroundWork';
 import { useFilterDraft, type DraftValueProps } from '../hooks/useFilterDraft';
 import { cn, listNames, plural } from '../lib/utils';
 import { Autocomplete } from './ui/autocomplete';
@@ -44,6 +45,8 @@ interface FilterContext {
   /** Says at the top of the editor what the filter affects, e.g. in a nested table. */
   readonly hint?: string | undefined;
   readonly fields: FilterFields;
+  /** Reads ahead what a search looks in. */
+  readonly readSearchableTexts: () => Iterator<unknown>;
   /**
    * How many rows each option would match beside the table's search and other filters, those but
    * the `edited` one; undefined while they need a collection that isn't fully loaded.
@@ -116,6 +119,7 @@ function FilterEditor({
   namesToSuggest,
   hint,
   fields,
+  readSearchableTexts,
   countOptions,
   search,
   filter,
@@ -141,6 +145,7 @@ function FilterEditor({
   }
 
   const searches = field !== undefined && isSearchField(field.field);
+  useBackgroundWork(searches, readSearchableTexts);
 
   const submitLabel = !searches
     ? filter
