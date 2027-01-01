@@ -7,6 +7,11 @@ import { cn } from '../lib/utils';
 import { FileName } from './FileName';
 import { TooltipTrigger } from './ui/tooltip';
 
+type ListedFile = Pick<CodeFile, 'id' | 'type' | 'fileName'>;
+
+/** Selects the files to move between, not those the filter leaves out. */
+export const listedFileButton = 'li:not([hidden]) button';
+
 /**
  * The listed files as one Tab stop: the last focused file, else the open one, else the first. Arrow
  * keys, Home and End move between files; a real instance lists hundreds.
@@ -14,17 +19,17 @@ import { TooltipTrigger } from './ui/tooltip';
 export function CodeFileList({
   ref,
   files,
+  listedFiles,
   openId,
-  filtered,
   onOpen,
   onLeaveTop,
 }: {
   readonly ref: RefObject<HTMLDivElement | null>;
-  /** Whether a filter leaves out files, which keeps the list at its first matches. */
-  readonly filtered: boolean;
   /** ArrowUp on the first file, e.g. back to the filter above. */
   readonly onLeaveTop: () => void;
-  readonly files: readonly Pick<CodeFile, 'id' | 'type' | 'fileName'>[];
+  readonly files: readonly ListedFile[];
+  /** Those of `files` that the filter leaves, all of them without one. */
+  readonly listedFiles: readonly ListedFile[];
   readonly openId: CodeFileZuid | undefined;
   readonly onOpen: (id: CodeFileZuid) => void;
 }) {
@@ -36,14 +41,15 @@ export function CodeFileList({
   const focusedId = focus && focus.openId === openId ? focus.id : undefined;
   const focusFile = useCallback((id: CodeFileZuid) => setFocus({ id, openId }), [openId]);
   const keysHint = useId();
+  const filtered = listedFiles.length < files.length;
+  const showsFiles = listedFiles.length > 0;
   // A file opened from a snippet or a link, or listed again after a filter, may be far down.
-  const showsFiles = files.length > 0;
   useEffect(() => {
     if (filtered || !showsFiles) return;
     ref.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }, [ref, openId, filtered, showsFiles]);
-  const ids = files.map((file) => file.id);
-  const tabStop = [focusedId, openId].find((id) => id && ids.includes(id)) ?? ids[0];
+  const listedIds = new Set(listedFiles.map((file) => file.id));
+  const tabStop = [focusedId, openId].find((id) => id && listedIds.has(id)) ?? listedFiles[0]?.id;
   return (
     <>
       <span id={keysHint} hidden>
@@ -54,7 +60,7 @@ export function CodeFileList({
         onKeyDown={(event) => {
           const move = listKeys[event.key];
           if (!move) return;
-          const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>('button')];
+          const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>(listedFileButton)];
           const index = buttons.indexOf(event.target as HTMLElement);
           if (index < 0) return;
           event.preventDefault();
@@ -64,9 +70,11 @@ export function CodeFileList({
       >
         <ul className="grid grid-cols-1 gap-0.5">
           {files.map((file) => (
-            // The browser lays out only the files in view.
+            // The browser lays out only the files in view. Those the filter leaves out stay, since
+            // making hundreds again for a shorter filter would hold up typing.
             <li
               key={file.id}
+              hidden={!listedIds.has(file.id)}
               className="[contain-intrinsic-block-size:auto_2.75rem] [content-visibility:auto]"
             >
               <FileButton
@@ -85,7 +93,7 @@ export function CodeFileList({
   );
 }
 
-// Memoized, so typing in the filter renders only the files it brings back, not hundreds.
+// Memoized, so typing in the filter doesn't render hundreds.
 const FileButton = memo(function FileButton({
   file,
   open,
@@ -94,7 +102,7 @@ const FileButton = memo(function FileButton({
   onFocus,
   onOpen,
 }: {
-  readonly file: Pick<CodeFile, 'id' | 'type' | 'fileName'>;
+  readonly file: ListedFile;
   readonly open: boolean;
   readonly tabStop: boolean;
   /** The id of the text that says which keys move between files. */

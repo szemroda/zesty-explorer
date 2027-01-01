@@ -34,7 +34,8 @@ interface ShownTooltip {
 }
 
 function tooltipOf(trigger: HTMLElement | undefined): ShownTooltip | undefined {
-  return trigger?.isConnected ? { trigger, text: trigger.dataset['tooltip'] ?? '' } : undefined;
+  if (!trigger?.isConnected || trigger.closest('[hidden]')) return undefined;
+  return { trigger, text: trigger.dataset['tooltip'] ?? '' };
 }
 
 function sameText(left: ShownTooltip | undefined, right: ShownTooltip | undefined): boolean {
@@ -152,7 +153,11 @@ function SharedTooltip() {
     follow();
     const observer = new MutationObserver(follow);
     observer.observe(trigger, { attributeFilter: ['data-tooltip'] });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['hidden'],
+    });
     return () => observer.disconnect();
   }, [trigger]);
 

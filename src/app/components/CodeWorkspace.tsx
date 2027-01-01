@@ -56,7 +56,7 @@ import { Card, CardContent, CardFooter, CardHeader } from './ui/card';
 import { Input } from './ui/input';
 import { Kbd } from './ui/kbd';
 import { Skeleton } from './ui/skeleton';
-import { CodeFileList } from './CodeFileList';
+import { CodeFileList, listedFileButton } from './CodeFileList';
 
 function byFileName(left: CodeFile, right: CodeFile): number {
   return left.fileName.localeCompare(right.fileName, 'en', { numeric: true, sensitivity: 'base' });
@@ -275,7 +275,7 @@ export function CodeWorkspace({
                   return;
                 }
                 if (event.key !== 'ArrowDown') return;
-                const target = fileList.current?.querySelector<HTMLElement>('button');
+                const target = fileList.current?.querySelector<HTMLElement>(listedFileButton);
                 if (!target) return;
                 event.preventDefault();
                 target.focus();
@@ -323,9 +323,9 @@ export function CodeWorkspace({
           ) : null}
           <CodeFileList
             ref={fileList}
-            files={listedFiles}
+            files={files}
+            listedFiles={listedFiles}
             openId={fileId}
-            filtered={listedFiles.length < files.length}
             onOpen={openFromList}
             onLeaveTop={() => fileFilterInput.current?.focus()}
           />
