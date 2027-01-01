@@ -1,19 +1,19 @@
 // Source code with line numbers, for the Code tab and code history.
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import type { CodeFileZuid } from '../../domain';
 import { nodeTarget, refCollection, type DisplayLine, type DisplayToken } from '../../parsley';
 import { tokenClasses, type ToneLookup } from '../code-presentation';
+import { linesPerBlock, type ShownBlocks } from '../hooks/useBlocksInSteps';
 import { cn } from '../lib/utils';
 
 // Dimming the other lines of a longer source makes hovering an entry stutter.
 const maxDimmedLines = 500;
 
-// The browser lays out only the blocks of lines in view.
-const linesPerBlock = 50;
-
 /** The columns a line takes, for the width of a block that is not laid out yet. */
 function columnsOf(line: DisplayLine): number {
-  return line.tokens.reduce((columns, token) => columns + token.text.length, line.indent * 2);
+  let columns = line.indent * 2;
+  for (const token of line.tokens) columns += token.text.length;
+  return columns;
 }
 
 /**
@@ -22,12 +22,15 @@ function columnsOf(line: DisplayLine): number {
  */
 export function SourceLines({
   lines,
+  shownBlocks,
   saved,
   matches,
   matchClassName,
   ...actions
 }: TokenActions & {
   readonly lines: readonly DisplayLine[];
+  /** The other blocks of lines only take up their room. All show when unset. */
+  readonly shownBlocks?: ShownBlocks;
   readonly saved: boolean;
   /** The highlighted lines, by index. */
   readonly matches?: ReadonlySet<number> | undefined;
@@ -51,37 +54,75 @@ export function SourceLines({
         dimmable && matches?.size && '[&_[data-line]:not([data-highlighted])]:opacity-35',
       )}
     >
-      {blocks.map(({ start, blockLines, columns }) => (
-        <div
+      {blocks.map(({ start, blockLines, columns }, block) => (
+        <SourceBlock
           key={start}
-          // Wrapped lines have no height to foresee, so they are all laid out.
-          {...(saved
-            ? {}
-            : {
-                className: '[content-visibility:auto]',
-                style: {
-                  containIntrinsicSize: `auto calc(${columns}ch + 4rem) auto ${blockLines.length}lh`,
-                },
-              })}
-        >
-          {blockLines.map((line, at) => {
-            const index = start + at;
-            return (
-              <SourceLine
-                key={index}
-                line={line}
-                index={index}
-                saved={saved}
-                {...(matches?.has(index) ? { highlight: matchClassName ?? '' } : {})}
-                {...actions}
-              />
-            );
-          })}
-        </div>
+          start={start}
+          lines={blockLines}
+          columns={columns}
+          shown={!shownBlocks || (block >= shownBlocks.first && block < shownBlocks.end)}
+          saved={saved}
+          {...(blockLines.some((_, at) => matches?.has(start + at))
+            ? { matches, matchClassName }
+            : {})}
+          {...actions}
+        />
       ))}
     </div>
   );
 }
+
+const SourceBlock = memo(function SourceBlock({
+  start,
+  lines,
+  columns,
+  shown,
+  saved,
+  matches,
+  matchClassName,
+  ...actions
+}: TokenActions & {
+  /** The index of the first line. */
+  readonly start: number;
+  readonly lines: readonly DisplayLine[];
+  /** Of the longest line. */
+  readonly columns: number;
+  readonly shown: boolean;
+  readonly saved: boolean;
+  /** Unset where no line of the block matches. */
+  readonly matches?: ReadonlySet<number> | undefined;
+  readonly matchClassName?: string | undefined;
+}) {
+  const width = `calc(${columns}ch + 4rem)`;
+  const height = `${lines.length}lh`;
+  if (!shown) return <div style={saved ? { height } : { height, width }} />;
+  return (
+    <div
+      // The browser lays out only the blocks in view. Wrapped lines have no height to foresee, so
+      // they are all laid out.
+      {...(saved
+        ? {}
+        : {
+            className: '[content-visibility:auto]',
+            style: { containIntrinsicSize: `auto ${width} auto ${height}` },
+          })}
+    >
+      {lines.map((line, at) => {
+        const index = start + at;
+        return (
+          <SourceLine
+            key={index}
+            line={line}
+            index={index}
+            saved={saved}
+            {...(matches?.has(index) ? { highlight: matchClassName ?? '' } : {})}
+            {...actions}
+          />
+        );
+      })}
+    </div>
+  );
+});
 
 interface SourceLineProps extends TokenActions {
   readonly line: DisplayLine;
@@ -114,8 +155,8 @@ const SourceLine = memo(function SourceLine({
       <span
         className={cn('min-w-0 pr-4', saved ? 'break-all whitespace-pre-wrap' : 'whitespace-pre')}
       >
-        <IndentGuides count={line.indent} />
-        <LineTokens line={line} saved={saved} {...actions} />
+        {line.indent > 0 ? indentGuides(line.indent) : null}
+        {lineTokens(line, saved, actions)}
       </span>
     </div>
   );
@@ -150,16 +191,20 @@ function fileOf(token: DisplayToken, snippetFiles: TokenActions['snippetFiles'])
   return token.ref ? snippetFiles?.get(token.ref) : undefined;
 }
 
-function IndentGuides({ count }: { readonly count: number }) {
-  return Array.from({ length: count }, (_, guide) => (
+// What follows makes elements with plain functions, since a long file has too many tokens for each
+// to be a component.
+
+/** A line to the left of every two columns of indentation, all in one element. */
+function indentGuides(count: number): ReactNode {
+  return (
     <span
-      key={guide}
-      className="border-divider-emphasis inline-block w-[2ch] border-l"
+      className="inline-block bg-[repeating-linear-gradient(to_right,var(--divider-emphasis)_0_1px,transparent_1px_2ch)]"
+      style={{ width: `${count * 2}ch` }}
       aria-hidden="true"
     >
-      {' '}
+      {' '.repeat(count)}
     </span>
-  ));
+  );
 }
 
 // In `As saved`, leading whitespace stays as saved but draws a guide every two columns.
@@ -181,14 +226,7 @@ interface TokenActions {
   readonly onOpenInclude?: (fileId: CodeFileZuid, include: string) => void;
 }
 
-function LineTokens({
-  line,
-  saved,
-  ...actions
-}: TokenActions & {
-  readonly line: DisplayLine;
-  readonly saved: boolean;
-}) {
+function lineTokens(line: DisplayLine, saved: boolean, actions: TokenActions): ReactNode {
   return line.tokens.map((token, index) => {
     if (saved && index === 0 && token.kind === 'text') {
       const indent = /^[ \t]+/.exec(token.text)?.[0];
@@ -196,30 +234,38 @@ function LineTokens({
         return (
           <span key={index}>
             <SavedIndent text={indent} />
-            <TokenSpan token={{ ...token, text: token.text.slice(indent.length) }} {...actions} />
+            {tokenSpan({ ...token, text: token.text.slice(indent.length) }, 0, actions)}
           </span>
         );
       }
     }
-    return <TokenSpan key={index} token={token} {...actions} />;
+    return tokenSpan(token, index, actions);
   });
 }
 
-function TokenSpan({
-  token,
-  toneFor,
-  onSelect,
-  snippetFiles,
-  onOpenInclude,
-}: TokenActions & { readonly token: DisplayToken }) {
+function tokenSpan(
+  token: DisplayToken,
+  key: number,
+  { toneFor, onSelect, snippetFiles, onOpenInclude }: TokenActions,
+): ReactNode {
+  // Space between words looks the same in any color.
+  if (token.kind === 'text' && !token.text.trim()) return token.text;
   const collection = refCollection(token.ref);
   const tone = collection ? toneFor(collection) : undefined;
-  const className = cn(
-    tokenClasses[token.kind],
-    tone && token.kind === 'collection' && cn(tone.text, tone.chip),
-    tone && (token.kind === 'alias' || token.kind === 'field') && tone.text,
-  );
-  if (!token.hint) return <span className={className}>{token.text}</span>;
+  const className = tone
+    ? cn(
+        tokenClasses[token.kind],
+        token.kind === 'collection' && cn(tone.text, tone.chip),
+        (token.kind === 'alias' || token.kind === 'field') && tone.text,
+      )
+    : tokenClasses[token.kind];
+  if (!token.hint) {
+    return (
+      <span key={key} className={className}>
+        {token.text}
+      </span>
+    );
+  }
   const { ref } = token;
   const fileId = fileOf(token, snippetFiles);
   const include = token.owners[0];
@@ -228,6 +274,7 @@ function TokenSpan({
   if (fileId && include && onOpenInclude) act = () => onOpenInclude(fileId, nodeTarget(include));
   return (
     <span
+      key={key}
       data-tooltip={fileId ? `Open snippet ${token.text}` : token.hint}
       className={cn(
         className,

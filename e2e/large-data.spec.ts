@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { pasteUrl, signIn } from './helpers';
-import { installLargeInstance, largeCollectionUrl, largeInstanceUrl } from './large-fixtures';
+import {
+  installLargeInstance,
+  largeCollectionUrl,
+  largeInstanceUrl,
+  longFileLines,
+} from './large-fixtures';
 
 // Large tables and files render their first part at once and the rest right after. These tests
 // press keys in between.
@@ -18,7 +23,8 @@ test('reaches the last line from the keyboard while a long file renders', async 
       if (steps.length === 0) return;
       observer.disconnect();
       document.body.dataset['linesAtFocus'] = `${document.querySelectorAll('[data-line]').length}`;
-      steps[steps.length - 1].focus();
+      steps[0].focus();
+      steps[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     });
     observer.observe(document.body, { childList: true, subtree: true });
   });
@@ -29,7 +35,30 @@ test('reaches the last line from the keyboard while a long file renders', async 
     const line = document.querySelector('[data-line][data-highlighted]')?.getBoundingClientRect();
     return source && line && line.top >= source.top && line.bottom <= source.bottom;
   });
+  // The last loop of the file, on its last step.
+  await expect(page.locator('[data-entry]:focus')).toContainText('400.1');
+  await expect(page.locator('[data-line][data-highlighted]').first()).toContainText('s399');
   await expect(page.locator('body')).toHaveAttribute('data-lines-at-focus', '100');
+});
+
+test('keeps the place in a long file between presentations, also with wrapped lines', async ({
+  page,
+}) => {
+  await installLargeInstance(page);
+  await signIn(page);
+  await pasteUrl(page, largeInstanceUrl);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  await page.getByRole('button', { name: /file-0\.html/ }).click();
+  const source = page.getByTestId('code-lines');
+  const lines = source.locator('[data-line]');
+  await expect(lines).toHaveCount(longFileLines.formatted);
+  const top = 1_200 * 24;
+  await source.evaluate((element, to) => element.scrollTo({ top: to, behavior: 'instant' }), top);
+  await page.getByRole('button', { name: 'As saved', exact: true }).click();
+  await expect(lines).toHaveCount(longFileLines.saved);
+  await page.getByRole('button', { name: 'Formatted', exact: true }).click();
+  await expect(lines).toHaveCount(longFileLines.formatted);
+  expect(await source.evaluate((element) => element.scrollTop)).toBe(top);
 });
 
 test('reaches the last row from the keyboard while a page of rows renders', async ({ page }) => {

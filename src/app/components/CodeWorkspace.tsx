@@ -1,15 +1,7 @@
 // The Code tab: every `/web/views` file of the instance and the selected file's explained source.
 import { ArrowLeft, ExternalLink, FileCode2, FileQuestion, History, Search } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   CodeFile,
   CodeFileZuid,
@@ -21,9 +13,7 @@ import type {
 } from '../../domain';
 import {
   analyzeParsley,
-  formattedLines,
   parseParsley,
-  savedLines,
   sourceModeFor,
   type CodeCollection,
   type CodeFileSummary,
@@ -50,6 +40,7 @@ import {
 } from '../hooks/useCodeFiles';
 import type { VersionNumberPair } from '../item-version-comparison';
 import { useCutFileName } from '../hooks/useCutFileName';
+import { useInBatches } from '../hooks/useInBatches';
 import { useSlashKey } from '../hooks/useSlashKey';
 import { CodeFileHistory } from './CodeFileHistory';
 import { CodeSourceView, type CallSite, type SourcePresentation } from './CodeSourceView';
@@ -628,46 +619,38 @@ function ExplainedFile({
     modelZuids: requested,
     credentials,
   });
-  // Schemas arrive one by one, each explaining the whole file again. Deferred, the page stays
-  // responsive and those that arrive together are explained together.
-  const explainedSchemas = useDeferredValue(schemas);
   const document = useMemo(() => parseParsley(file.code), [file.code]);
   const analysis = useMemo(
     () =>
       analyzeParsley(document, {
         collections,
-        schemas: explainedSchemas,
+        schemas,
         files,
         ...(latestFiles ? { latestFiles } : {}),
         ...(file.contentModelZuid ? { boundModelZuid: file.contentModelZuid } : {}),
       }),
-    [collections, document, explainedSchemas, file.contentModelZuid, files, latestFiles],
+    [collections, document, schemas, file.contentModelZuid, files, latestFiles],
   );
   const missing = analysis.wantedModels.filter((modelZuid) => !requested.includes(modelZuid));
   if (missing.length) setRequested([...requested, ...missing]);
+  const fieldsLoading = isLoading || missing.length > 0;
+  // Each schema explains the whole file again, and a long one takes long to render.
+  const explained = useInBatches(analysis, { arriving: fieldsLoading, source: document });
 
   const mode = sourceModeFor(file.fileName, document);
-  const saved = useMemo(
-    () => savedLines(document, analysis.annotations, mode),
-    [analysis.annotations, document, mode],
-  );
-  const formatted = useMemo(
-    () => formattedLines(document, analysis.annotations, mode),
-    [analysis.annotations, document, mode],
-  );
 
   const source = !file.code.trim() ? (
     <Empty title="This file is empty" description={`Version ${file.version} has no code.`} />
   ) : (
     <CodeSourceView
-      analysis={analysis}
+      analysis={explained}
       code={file.code}
-      saved={saved}
-      formatted={formatted}
+      document={document}
+      mode={mode}
       presentation={presentation}
       onPresentationChange={onPresentationChange}
       {...(returnTo ? { returnTo } : {})}
-      fieldsLoading={isLoading || missing.length > 0 || explainedSchemas !== schemas}
+      fieldsLoading={fieldsLoading}
       // A schema this version of the file no longer needs may have failed too.
       {...(failed && analysis.wantedModels.length > 0 ? { onRetryFields: retryFailed } : {})}
       toneFor={toneFor}

@@ -34,14 +34,15 @@ const rootFields = modelFields('root', [
 const childFields = modelFields('child', [['title', 'Title', 'text']]);
 
 // A long endpoint with loops, conditions, and includes, and enough other files to fill the list.
-// Formatting moves each `end-each` to a line of its own.
+// Formatting moves each `end-each` to a line of its own. As saved, the headings wrap.
 export const longFileLines = { saved: 2_000, formatted: 2_400 };
 
+const longClass = 'title '.repeat(50).trim();
 const longEndpoint = Array.from(
   { length: 400 },
   (_, index) => `{{each stories as s${index} where s${index}.score > ${index} limit 3}}
   <article class="card {{if {s${index}.score} = 1}}first{{end-if}}">
-    <h2>{{s${index}.title}}</h2>
+    <h2 class="${longClass}">{{s${index}.title}}</h2>
     <a href="/more?page={get_var.page}">{{s${index}.childRef.title}}</a>
   </article>{{end-each}}`,
 ).join('\n');
