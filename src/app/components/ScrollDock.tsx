@@ -39,18 +39,18 @@ export function ScrollDockProvider({ children, pageHeader, bottomInset }: Scroll
   useEffect(() => {
     const { style } = document.documentElement;
     style.scrollPaddingBottom = `${covered}px`;
-    style.setProperty('--covered-bottom', `${covered}px`);
-    style.setProperty('--notice-inset', `${Math.max(covered + 8, bottomInset > 0 ? 72 : 24)}px`);
-    return () => {
-      style.removeProperty('scroll-padding-bottom');
-      style.removeProperty('--covered-bottom');
-      style.removeProperty('--notice-inset');
-    };
-  }, [bottomInset, covered]);
+    return () => void style.removeProperty('scroll-padding-bottom');
+  }, [covered]);
+  const noticeInset = Math.max(covered + 8, bottomInset > 0 ? 72 : 24);
 
   return (
     <ScrollDockContext value={dock}>
       {children}
+      {/* Set on the elements that read them: on the page, a change would restyle every element. */}
+      <style>
+        {`[data-sticky-pagination] { --covered-bottom: ${covered}px; }
+        [data-sonner-toaster] { --notice-inset: ${noticeInset}px; }`}
+      </style>
       {bars.length > 0
         ? createPortal(
             <div

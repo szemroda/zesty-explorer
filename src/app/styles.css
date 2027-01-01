@@ -124,9 +124,13 @@
 
 /* The last column pinned at a grid's left edge; it casts a shadow once the grid scrolls. */
 @utility sticky-edge {
-  box-shadow:
-    --theme(--shadow-sticky),
-    14px 0 16px -8px rgb(0 0 0 / calc(0.95 * var(--grid-scrolled, 0)));
+  box-shadow: --theme(--shadow-sticky);
+  /* A cell of the scrolled grid itself, not of one nested in it. */
+  [data-scrolled] > table > * > tr > & {
+    box-shadow:
+      --theme(--shadow-sticky),
+      14px 0 16px -8px rgb(0 0 0 / 0.95);
+  }
 }
 
 /*

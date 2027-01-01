@@ -1,4 +1,3 @@
-import { FlexRender } from '@tanstack/react-table';
 import { ChevronDown, ChevronLeft, ChevronRight, Eye, ExternalLink } from 'lucide-react';
 import {
   Fragment,
@@ -7,13 +6,11 @@ import {
   type ReactNode,
   use,
   useCallback,
-  useDeferredValue,
   useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { flushSync } from 'react-dom';
 import type { CollectionReference, ContentItem } from '../../domain';
 import { searchPhrases } from '../../explorer-core';
 import {
@@ -38,6 +35,7 @@ import { termsPattern } from '../picker-list';
 import { useCellCopy } from '../hooks/useCellCopy';
 import { gridRowAttribute, useGridNavigation } from '../hooks/useGridNavigation';
 import { useReadingPlace } from '../hooks/useReadingPlace';
+import { useSteps } from '../hooks/useSteps';
 import { useTextHighlight } from '../hooks/useTextHighlight';
 import { cn, formatCount } from '../lib/utils';
 import { ColumnMenuHeader, type NamesOffer } from './ColumnMenu';
@@ -91,27 +89,16 @@ function pinnedCellPlacement(
 }
 
 /**
- * Returns the function that flips the frame's edge state, 0 or 1, for CSS to read:
- * `--grid-scrolled` once the scroller leaves its left edge, and `--grid-more-right` while
- * columns are hidden to the right. It writes only the values that changed.
+ * Marks the scroller for CSS to read: `data-scrolled` once it leaves its left edge, and
+ * `data-more-right` while columns are hidden to the right. Unlike custom properties, which every
+ * cell would inherit, these restyle only the elements that depend on them.
  */
-function edgeStateUpdater(scroller: HTMLElement, frame: HTMLElement) {
-  const written = new Map<string, string>();
-  const write = (name: string, on: boolean) => {
-    const value = on ? '1' : '0';
-    if (written.get(name) === value) return;
-    written.set(name, value);
-    frame.style.setProperty(name, value);
-  };
+function markEdges(scroller: HTMLElement) {
+  const { clientWidth, scrollLeft, scrollWidth } = scroller;
   // A few pixels of overflow come from borders and rounding, not hidden columns.
   const slack = 4;
-  return () => {
-    write('--grid-scrolled', scroller.scrollLeft > 1);
-    write(
-      '--grid-more-right',
-      scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > slack,
-    );
-  };
+  scroller.toggleAttribute('data-scrolled', scrollLeft > 1);
+  scroller.toggleAttribute('data-more-right', scrollWidth - clientWidth - scrollLeft > slack);
 }
 
 /** The texts of cells that a search reads. */
@@ -198,7 +185,6 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
   onOpenDetails,
   renderExpandedRow,
 }: ContentTableBodyRowProps) {
-  const cells = row.getAllCellsByColumnId();
   return (
     <Fragment>
       {/* Expanded, the row sticks over the table's header while its related tables scroll by, so it
@@ -208,16 +194,17 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
         className={`group hover:bg-transparent ${expanded ? 'sticky-to-window sticky z-8' : ''}`}
       >
         {columns.map((column, index) => {
-          const cell = cells[column.id]!;
+          const meta = column.columnDef.meta;
+          const shown = meta?.renderCell?.(row.original);
           const placement = pinnedCellPlacement(index, stickyCount);
           return (
             <TableCell
-              key={cell.id}
+              key={column.id}
               className={cn(
                 gridCellFocus,
                 'h-10 max-w-[520px] border-b border-divider-subtle px-3 py-1 align-middle whitespace-nowrap group-hover:bg-surface-hover',
-                column.columnDef.meta?.lead ? 'font-medium' : 'text-foreground/80',
-                column.columnDef.meta?.numeric && 'text-right tabular-nums',
+                meta?.lead ? 'font-medium' : 'text-foreground/80',
+                meta?.numeric && 'text-right tabular-nums',
                 index < stickyCount && 'z-3 bg-panel',
                 expanded && 'bg-surface-header',
                 column.id === actionsColumnId && 'px-2',
@@ -236,12 +223,12 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
                   }
                   onOpenDetails={onOpenDetails}
                 />
-              ) : column.columnDef.meta?.lead && !isBlankValue(cell.getValue()) ? (
+              ) : meta?.lead && !isBlankValue(row.getValue(column.id)) ? (
                 <ItemNameButton onOpen={(trigger) => onOpenDetails(row.original, trigger)}>
-                  <FlexRender cell={cell} />
+                  {shown}
                 </ItemNameButton>
               ) : (
-                <FlexRender cell={cell} />
+                shown
               )}
             </TableCell>
           );
@@ -264,32 +251,42 @@ const ContentTableBodyRow = memo(function ContentTableBodyRow({
   );
 }, sameBodyRow);
 
-// More rows than a window shows at once.
+// More rows than a window shows at once, and how many follow in each step.
 const firstRowCount = 30;
+const rowStep = 35;
 // Every collapsed row's height, in pixels.
 const rowHeight = 40;
-const noRows: readonly ContentTableRowModel[] = [];
+
+interface ShownRows {
+  readonly rows: readonly ContentTableRowModel[];
+  readonly count: number;
+  /** Rows after the first `count` that were shown before the rows changed. */
+  readonly keptIds: ReadonlySet<string>;
+}
+
+function rowsShown({ rows, count, keptIds }: ShownRows): readonly ContentTableRowModel[] {
+  if (count >= rows.length) return rows;
+  return rows.filter((row, index) => index < count || keptIds.has(row.original.id));
+}
 
 /**
- * A page of rows in two steps: the first ones at once, the rest right after they are on screen, so
- * sorting, searching, and paging answer sooner. Rows on the page before stay, with their state.
- * `completeRows` renders the rest now, for a key or a press that may need the whole page.
+ * A page of rows in steps, so sorting, searching, and paging answer sooner. Rows that were shown
+ * before stay, with their state.
  */
 function useRowsInSteps(rows: readonly ContentTableRowModel[]) {
-  const settledRows = useDeferredValue(rows, noRows);
-  const [completedRows, setCompletedRows] = useState(noRows);
-  const steps = useMemo(() => {
-    if (settledRows === rows || completedRows === rows) return { shownRows: rows, missingRows: 0 };
-    const kept = new Set(settledRows.map((row) => row.original.id));
-    const shownRows = rows.filter(
-      (row, index) => index < firstRowCount || kept.has(row.original.id),
-    );
-    return { shownRows, missingRows: rows.length - shownRows.length };
-  }, [completedRows, rows, settledRows]);
-  const completeRows = () => {
-    if (steps.missingRows > 0) flushSync(() => setCompletedRows(rows));
-  };
-  return { ...steps, completeRows };
+  const { count, complete } = useSteps(rows, {
+    total: rows.length,
+    first: firstRowCount,
+    step: rowStep,
+  });
+  const [shown, setShown] = useState<ShownRows>({ rows, count, keptIds: new Set() });
+  if (shown.rows !== rows) {
+    setShown({ rows, count, keptIds: new Set(rowsShown(shown).map((row) => row.original.id)) });
+  } else if (shown.count !== count) {
+    setShown({ ...shown, count });
+  }
+  const shownRows = rowsShown(shown);
+  return { shownRows, missingRows: rows.length - shownRows.length, completeRows: complete };
 }
 
 export function ContentTableGrid({
@@ -359,12 +356,11 @@ export function ContentTableGrid({
   const scrollerRef = useCallback(
     (element: HTMLDivElement | null) => {
       scroller.current = element;
-      const frame = element?.parentElement;
-      if (!element || !frame) return;
-      const updateEdges = edgeStateUpdater(element, frame);
+      if (!element) return;
+      const updateEdges = () => markEdges(element);
       const resized = () => {
-        updateEdges();
         setScrollerWidth(element.clientWidth || undefined);
+        updateEdges();
       };
       resized();
       element.addEventListener('scroll', updateEdges, { passive: true });
@@ -403,7 +399,7 @@ export function ContentTableGrid({
       <div className="relative isolate w-full min-w-0">
         <div
           ref={scrollerRef}
-          className="@container w-full min-w-0 overflow-x-auto has-[>table:focus-visible]:outline-2 has-[>table:focus-visible]:-outline-offset-2 has-[>table:focus-visible]:outline-ring/60"
+          className="@container peer w-full min-w-0 overflow-x-auto has-[>table:focus-visible]:outline-2 has-[>table:focus-visible]:-outline-offset-2 has-[>table:focus-visible]:outline-ring/60"
           // Keeps a focused cell or header from scrolling into view underneath the sticky columns.
           style={{ scrollPaddingInlineStart: stickyWidth }}
         >
@@ -537,8 +533,7 @@ export function ContentTableGrid({
         </div>
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 z-5 w-14 bg-linear-to-l from-black/70 via-black/30 to-transparent transition-opacity duration-150"
-          style={{ opacity: 'var(--grid-more-right, 0)' }}
+          className="pointer-events-none absolute inset-y-0 right-0 z-5 w-14 bg-linear-to-l from-black/70 via-black/30 to-transparent opacity-0 transition-opacity duration-150 peer-data-more-right:opacity-100"
         />
       </div>
       <span id={hintId} hidden>
@@ -733,6 +728,7 @@ function ContentTablePagination({
     <div
       role="group"
       aria-label={`${label} pages`}
+      data-sticky-pagination={sticky ? '' : undefined}
       className={cn(
         'flex items-center justify-end gap-2 border-t border-border px-3 text-xs text-muted-foreground',
         // The footer sits in the space that focus scrolls clear of, so its own controls opt out.

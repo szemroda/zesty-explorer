@@ -326,3 +326,25 @@ test('keeps typing and switching quick beside a long code file', async ({ page }
   expect(timings.presentation.settledP95).toBeLessThan(1_500);
   expect(timings.parameter).toBeLessThan(60);
 });
+
+test('finishes a page of rows on a slow computer while requests are answered', async ({ page }) => {
+  await installLargeInstance(page, { otherModels: 200 });
+  await signIn(page);
+  await pasteUrl(page, largeCollectionUrl);
+  await page.getByRole('checkbox', { name: 'Add related collections' }).check();
+  await page.getByRole('button', { name: /^Open (?!a collection$|URL$)/ }).click();
+  const rows = 'tbody > tr[data-grid-row]';
+  await expect(page.locator(rows)).toHaveCount(100);
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  const samples: ChangeTiming[] = [];
+  for (let index = 0; index < 5; index += 1) {
+    const nextPage = page.getByRole('button', { name: 'Next page' });
+    samples.push(await changeTimingAfterClick(nextPage, rows, 100));
+  }
+  await expect(page.getByText('501–600 of 10,000', { exact: true })).toBeVisible();
+  await expect(page.getByText('Finding related collections…')).toBeVisible();
+  const timing = summarizeChanges(samples);
+  console.info('BROWSER PERF page while requests are answered', timing);
+  expect(timing.settledP95).toBeLessThan(2_500);
+});

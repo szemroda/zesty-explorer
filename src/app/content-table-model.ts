@@ -34,7 +34,15 @@ const contentTableFeatures = tableFeatures({
   rowSortingFeature,
   rowPaginationFeature,
   paginatedRowModel: createPaginatedRowModel(),
-  columnMeta: metaHelper<{ readonly lead?: true; readonly numeric?: true }>(),
+  columnMeta: metaHelper<{
+    readonly lead?: true;
+    readonly numeric?: true;
+    /**
+     * What a body cell shows. Called as a function rather than set as the column's `cell`, which
+     * renders as a component: new columns, made as related items load, would rebuild every cell.
+     */
+    readonly renderCell?: (item: ContentItem) => ReactNode;
+  }>(),
 });
 
 const contentColumnHelper = createColumnHelper<typeof contentTableFeatures, ContentItem>();
@@ -80,7 +88,7 @@ export function createContentTableColumns({
             header: column.label,
             size: column.defaultWidth,
             enableSorting: false,
-            cell: ({ row }) => renderStatus(row.original),
+            meta: { renderCell: renderStatus },
           })
         : contentColumnHelper.accessor((item) => column.read(item), {
             id: column.id,
@@ -90,8 +98,8 @@ export function createContentTableColumns({
             meta: {
               ...(column.lead && { lead: true }),
               ...(column.numeric && { numeric: true }),
+              renderCell: (item) => renderValue(column.read(item), column),
             },
-            cell: ({ getValue }) => renderValue(getValue(), column),
           }),
     ),
   ]);
