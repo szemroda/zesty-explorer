@@ -1,11 +1,23 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { pasteUrl, signIn } from './helpers';
 import {
   installLargeInstance,
+  longAnswer,
   largeCollectionUrl,
   largeInstanceUrl,
   longFileLines,
 } from './large-fixtures';
+
+/** What copying all of an element gives. */
+function selectedText(locator: Locator): Promise<string> {
+  return locator.evaluate((element) => {
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(element);
+    const text = selection.toString();
+    selection.removeAllRanges();
+    return text;
+  });
+}
 
 // Large tables and files render their first part at once and the rest right after. These tests
 // press keys in between.
@@ -59,6 +71,37 @@ test('keeps the place in a long file between presentations, also with wrapped li
   await page.getByRole('button', { name: 'Formatted', exact: true }).click();
   await expect(lines).toHaveCount(longFileLines.formatted);
   expect(await source.evaluate((element) => element.scrollTop)).toBe(top);
+});
+
+test('renders a long response from the part in view, and all of it after that', async ({
+  page,
+}) => {
+  await installLargeInstance(page);
+  await signIn(page);
+  await pasteUrl(page, largeInstanceUrl);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  await page.getByRole('button', { name: /file-0\.html/ }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const presentation = page.getByRole('group', { name: 'Response presentation' });
+  const body = page.getByTestId('response-body');
+  await presentation.getByRole('button', { name: 'As received' }).click();
+  await expect.poll(() => selectedText(body)).toBe(longAnswer);
+
+  await body.evaluate((element) => {
+    const scroller = element.parentElement!;
+    scroller.scrollTo({ top: 1_000 * 24, behavior: 'instant' });
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      document.body.dataset['firstShown'] = scroller.textContent;
+    });
+    observer.observe(scroller, { childList: true });
+  });
+  await presentation.getByRole('button', { name: 'Formatted' }).click();
+  const formatted = JSON.stringify(JSON.parse(longAnswer), null, 2);
+  const firstShown = await page.evaluate(() => document.body.dataset['firstShown']);
+  expect(firstShown).toContain(formatted.split('\n').slice(1_000, 1_040).join('\n'));
+  expect(firstShown).not.toContain('"Alpine lake review 1"');
+  await expect.poll(() => selectedText(body)).toBe(formatted);
 });
 
 test('reaches the last row from the keyboard while a page of rows renders', async ({ page }) => {

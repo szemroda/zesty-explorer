@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyTokens, errorPageText, formattedBody } from './response-body';
+import { bodyBlocks, bodyTokens, errorPageText, formattedBody } from './response-body';
 
 describe('formattedBody', () => {
   it.each([
@@ -145,6 +145,31 @@ describe('bodyTokens', () => {
 
     expect(runs).toEqual(expected);
     expect(tokens.map(({ text }) => text).join('')).toBe(body);
+  });
+});
+
+describe('bodyBlocks', () => {
+  const textOf = ({ tokens }: { readonly tokens: readonly { readonly text: string }[] }) =>
+    tokens.map(({ text }) => text).join('');
+
+  it('splits runs that span lines and keeps every character', () => {
+    const body = '<p>\n<!-- a\nlong\nnote --></p>\n<b>x</b>';
+    const blocks = bodyBlocks(bodyTokens(body, 'markup'), 2);
+    expect(blocks.map(textOf)).toEqual(['<p>\n<!-- a\n', 'long\nnote --></p>\n', '<b>x</b>']);
+    expect(blocks[1]!.tokens[0]).toEqual({ text: 'long\nnote -->', kind: 'comment' });
+    expect(blocks.map(({ start, lineCount, columns }) => [start, lineCount, columns])).toEqual([
+      [0, 2, 6],
+      [2, 2, 12],
+      [4, 1, 8],
+    ]);
+  });
+
+  it('counts the empty line that a final line end leaves', () => {
+    const blocks = bodyBlocks([{ text: 'a\nb\n', kind: 'text' }], 2);
+    expect(blocks.map(({ start, lineCount }) => [start, lineCount])).toEqual([
+      [0, 2],
+      [2, 1],
+    ]);
   });
 });
 

@@ -38,7 +38,7 @@ import {
 } from '../../parsley';
 import { neutralTone, type CollectionTone, type ToneLookup } from '../code-presentation';
 import { useOffscreenLine, type OffscreenLine, visibleSpan } from '../hooks/useOffscreenLine';
-import { useBlocksInSteps } from '../hooks/useBlocksInSteps';
+import { lineHeight, useBlocksInSteps } from '../hooks/useBlocksInSteps';
 import { useSteps } from '../hooks/useSteps';
 import { isReachable } from '../hooks/useSlashKey';
 import { listKeys } from '../lib/list-keys';
@@ -88,9 +88,6 @@ const accessLabels: Readonly<Record<CollectionAccess, string>> = {
   bound: 'this item',
   reference: 'referenced',
 };
-
-// Of a line that doesn't wrap, in pixels.
-const lineHeight = 24;
 
 function toneForTarget(
   target: string | undefined,

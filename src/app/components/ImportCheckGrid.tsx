@@ -589,6 +589,11 @@ function Cell({
   const content =
     value.trim() === '' && issue ? (
       <span className="text-destructive/80 italic">empty</span>
+    ) : parts.length === 1 ? (
+      // Most cells, so one element instead of the two that line breaks need.
+      <span className="block truncate leading-5">
+        <Highlighted text={parts[0]!} query={highlight} />
+      </span>
     ) : (
       parts.map((part, index) => (
         <span key={index} className="flex items-center gap-1 leading-5">

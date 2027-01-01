@@ -56,6 +56,17 @@ const codeFiles = Array.from({ length: 500 }, (_, index) => ({
   updatedAt: '2026-02-01T00:00:00Z',
 }));
 
+/** What endpoints answer: an item a line, and just short enough to be colored once formatted. */
+export const longAnswer = `[\n${Array.from({ length: 1_300 }, (_, id) =>
+  JSON.stringify({
+    id,
+    title: `Alpine lake review ${id}`,
+    url: `/stories/${id}`,
+    tags: ['lake', 'summer'],
+    featured: true,
+  }),
+).join(',\n')}\n]`;
+
 /**
  * Answers for an instance with a wide collection of 10,000 items and a long code file. The app reads
  * the fields of each of the `otherModels` in the background, one request every 150 ms.
@@ -64,7 +75,12 @@ export async function installLargeInstance(page: Page, { otherModels = 0 } = {})
   const others = Array.from({ length: otherModels }, (_, index) => model(`6-other-${index}`));
   await blockExternalRequests(page);
   await page.route('https://accounts.api.zesty.io/**', async (route) => {
-    await route.fulfill({ headers: cors, json: { data: [] } });
+    const isInstance = new URL(route.request().url()).pathname.endsWith('/instances/8-performance');
+    const data = isInstance ? { randomHashID: 'performance' } : [];
+    await route.fulfill({ headers: cors, json: { data } });
+  });
+  await page.route('https://performance-dev.webengine.zesty.io/**', async (route) => {
+    await route.fulfill({ headers: cors, contentType: 'application/json', body: longAnswer });
   });
   await page.route('https://8-performance.api.zesty.io/**', async (route) => {
     if (route.request().method() === 'OPTIONS') {

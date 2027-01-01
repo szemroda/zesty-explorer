@@ -35,15 +35,9 @@ import {
 import { endpointPath, endpointUrl, wildcardCount, type QueryParameter } from '../endpoint-address';
 import type { WebEngineBaseUrlsResult } from '../hooks/useCodeFiles';
 import { cn } from '../lib/utils';
-import { tokenClasses } from '../code-presentation';
-import {
-  bodyFormat,
-  bodyTokens,
-  errorPageText,
-  formattedBody,
-  type BodyFormat,
-} from '../response-body';
+import { bodyFormat, errorPageText, formattedBody } from '../response-body';
 import { CopyButton } from './CopyButton';
+import { ResponseBody } from './ResponseBody';
 import { Button } from './ui/button';
 import { buttonVariants } from './ui/button-variants';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
@@ -570,6 +564,10 @@ function ResponsePane({
   );
   const body = presentation === 'formatted' && formatted !== undefined ? formatted : response?.body;
   const format = response ? bodyFormat(response.body) : undefined;
+  // Each body gets elements of its own. React adds thousands of elements to one that is on the page
+  // far more slowly than it makes them together with a new one.
+  const [shown, setShown] = useState({ body, id: 0 });
+  if (shown.body !== body) setShown({ body, id: shown.id + 1 });
 
   return (
     <section
@@ -682,8 +680,10 @@ function ResponsePane({
         tabIndex={0}
         className="focus-visible:ring-ring/45 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
       >
-        {body !== undefined ? (
-          <ResponseBody text={body} format={format} />
+        {body === '' ? (
+          <Message>The response has an empty body.</Message>
+        ) : body !== undefined ? (
+          <ResponseBody key={shown.id} text={body} format={format} />
         ) : result?.kind === 'failure' ? (
           <FailureMessage url={result.url} failure={result.failure} />
         ) : sendingUrl ? (
@@ -712,57 +712,6 @@ function ResponsePane({
         )}
       </div>
     </section>
-  );
-}
-
-// Beyond this many lines, numbering would cost more than it helps, so the body goes without it.
-const numberedLineLimit = 100_000;
-
-// Beyond this many characters, coloring would take too long to render, so the body goes without it.
-const highlightLimit = 250_000;
-
-// Line numbers and text in two columns. Uncolored text stays one text node, which keeps
-// multi-megabyte bodies cheap to render.
-function ResponseBody({
-  text,
-  format,
-}: {
-  readonly text: string;
-  readonly format: BodyFormat | undefined;
-}) {
-  const tokens = useMemo(
-    () => (format && text.length <= highlightLimit ? bodyTokens(text, format) : undefined),
-    [format, text],
-  );
-  if (!text) return <Message>The response has an empty body.</Message>;
-  let lines = 1;
-  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) lines++;
-  return (
-    <div className="flex py-2 font-mono text-[12.5px] leading-6" data-testid="response-body">
-      {lines <= numberedLineLimit ? (
-        <pre
-          className="text-muted-foreground/60 w-12 shrink-0 pr-3 text-right select-none"
-          aria-hidden="true"
-        >
-          {Array.from({ length: lines }, (_, index) => index + 1).join('\n')}
-        </pre>
-      ) : (
-        <span className="w-4 shrink-0" />
-      )}
-      <pre className="text-code-content min-w-0 flex-1 pr-4 whitespace-pre">
-        {tokens
-          ? tokens.map((token, index) =>
-              token.kind === 'text' ? (
-                token.text
-              ) : (
-                <span key={index} className={tokenClasses[token.kind]}>
-                  {token.text}
-                </span>
-              ),
-            )
-          : text}
-      </pre>
-    </div>
   );
 }
 
