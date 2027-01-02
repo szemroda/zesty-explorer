@@ -53,6 +53,31 @@ test('reaches the last line from the keyboard while a long file renders', async 
   await expect(page.locator('body')).toHaveAttribute('data-lines-at-focus', '100');
 });
 
+test('moves only between the files the filter leaves, and back to the open one without it', async ({
+  page,
+}) => {
+  await installLargeInstance(page);
+  await signIn(page);
+  await pasteUrl(page, largeInstanceUrl);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  const filter = page.getByRole('searchbox', { name: 'Filter code files' });
+  const files = page.getByRole('navigation', { name: 'Code files' }).getByRole('button');
+  const file = (number: number) => files.filter({ hasText: `file-${number}.` });
+  await filter.fill('file-40');
+  await expect(files).toHaveCount(11);
+  await filter.press('ArrowDown');
+  await expect(file(40)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(file(409)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(file(408)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(file(408)).toHaveAttribute('aria-current', 'true');
+  await filter.fill('');
+  await expect(files).toHaveCount(500);
+  await expect(file(408)).toBeInViewport();
+});
+
 test('keeps the place in a long file between presentations, also with wrapped lines', async ({
   page,
 }) => {
