@@ -102,8 +102,12 @@ function toneForTarget(
   return collection ? toneFor(collection) : neutralTone;
 }
 
-/** Scrolls a line into view unless it already is, or returns false while it isn't rendered. */
+/**
+ * Scrolls a line into view unless it already is, or returns false while it isn't rendered. A hidden
+ * source keeps its place.
+ */
 function revealLine(container: HTMLElement | null, index: number): boolean {
+  if (container?.closest('[hidden]')) return true;
   const line = container?.querySelector<HTMLElement>(`[data-line="${index}"]`);
   if (!container || !line) return false;
   const visible = visibleSpan(container);

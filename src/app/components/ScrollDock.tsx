@@ -12,11 +12,15 @@ import { TooltipTrigger } from './ui/tooltip';
 
 interface ScrollDockProviderProps {
   readonly children: ReactNode;
+  /** Whether the tables are on screen, not on a hidden tab. */
+  readonly shown: boolean;
   /** The page's sticky header; table headers stick below it. */
   readonly pageHeader: RefObject<HTMLElement | null>;
   /** Height of what sticks to the window's bottom edge below the bars, or 0. */
   readonly bottomInset: number;
 }
+
+const noBars: readonly DockBar[] = [];
 
 /**
  * Keeps every table's horizontal scrollbar and header row within reach. While a registered table
@@ -25,14 +29,20 @@ interface ScrollDockProviderProps {
  * above their parents' bars, in the same order as the tables' bottom edges. Header rows stick
  * below the page header the same way, nested tables' headers below their parents'.
  */
-export function ScrollDockProvider({ children, pageHeader, bottomInset }: ScrollDockProviderProps) {
-  const [bars, setBars] = useState<readonly DockBar[]>([]);
+export function ScrollDockProvider({
+  children,
+  shown,
+  pageHeader,
+  bottomInset,
+}: ScrollDockProviderProps) {
+  const [measuredBars, setBars] = useState<readonly DockBar[]>([]);
   const [{ dock, start, setBottomInset }] = useState(() =>
     // Its height, not where it is: the end of a page that just got shorter pushes it off screen.
     createScrollDock(setBars, () => pageHeader.current?.getBoundingClientRect().height ?? 0),
   );
 
-  useEffect(() => start(), [start]);
+  const bars = shown ? measuredBars : noBars;
+  useEffect(() => (shown ? start() : undefined), [shown, start]);
   useEffect(() => setBottomInset(bottomInset), [bottomInset, setBottomInset]);
   // Focus scrolls clear of what sticks to the window's edges, and notices stay above it.
   const covered = bottomInset + bars.length * dockBarHeight;

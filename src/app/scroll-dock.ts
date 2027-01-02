@@ -222,7 +222,8 @@ let nextScrollerId = 0;
  * viewport line where the page's own sticky header ends. Bars dock `setBottomInset` pixels above
  * the window's bottom edge, 0 at first. Layout is re-measured at most once per frame, after
  * scrolls, resizes, DOM changes, and size changes of the page or any registered scroller. Nothing
- * is observed until `start`, and `start`'s cleanup releases every listener and observer.
+ * is observed, and no measure is scheduled, until `start`; its cleanup releases every listener and
+ * observer.
  */
 export function createScrollDock(
   onBarsChange: (bars: readonly DockBar[]) => void,
@@ -234,6 +235,7 @@ export function createScrollDock(
   let bars: readonly DockBar[] = [];
   let bottomInset = 0;
   const placements = new Map<HTMLElement, string>();
+  let started = false;
   let frame: number | undefined;
   // Stuck row placements depend on layout only, so scrolling alone leaves them as they are.
   let layoutChanged = true;
@@ -249,6 +251,7 @@ export function createScrollDock(
     onBarsChange(next);
   };
   const schedule = () => {
+    if (!started) return;
     frame ??= requestAnimationFrame(measure);
   };
   const relayout = () => {
@@ -302,6 +305,7 @@ export function createScrollDock(
 
   /** Starts following the window and the scrollers' sizes; returns the function that stops. */
   const start = () => {
+    started = true;
     window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', relayout);
     rowMoves = new MutationObserver(relayout);
@@ -317,6 +321,7 @@ export function createScrollDock(
     }
     relayout();
     return () => {
+      started = false;
       window.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', relayout);
       rowMoves?.disconnect();
