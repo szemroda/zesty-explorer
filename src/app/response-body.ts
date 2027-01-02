@@ -96,6 +96,58 @@ export function bodyTokens(body: string, format: BodyFormat): readonly BodyToken
   return tokens;
 }
 
+/** Some lines of a body, with the line ends that close them. */
+export interface BodyBlock {
+  readonly tokens: readonly BodyToken[];
+  /** The index of the first line. */
+  readonly start: number;
+  readonly lineCount: number;
+  /** The characters of the longest line. */
+  readonly columns: number;
+}
+
+/** The colored runs in blocks of `linesPerBlock` lines, so that parts of a long body can render. */
+export function bodyBlocks(
+  tokens: readonly BodyToken[],
+  linesPerBlock: number,
+): readonly BodyBlock[] {
+  const blocks: BodyBlock[] = [];
+  let block: BodyToken[] = [];
+  let start = 0;
+  let line = 0;
+  let column = 0;
+  let columns = 0;
+  const endLine = () => {
+    line += 1;
+    columns = Math.max(columns, column);
+    column = 0;
+  };
+  const endBlock = () => {
+    blocks.push({ tokens: block, start, lineCount: line - start, columns });
+    block = [];
+    start = line;
+    columns = 0;
+  };
+  for (const { text, kind } of tokens) {
+    let from = 0;
+    let lineStart = 0;
+    for (let end = text.indexOf('\n'); end >= 0; end = text.indexOf('\n', lineStart)) {
+      column += end - lineStart;
+      lineStart = end + 1;
+      endLine();
+      if (line - start < linesPerBlock) continue;
+      block.push({ text: text.slice(from, lineStart), kind });
+      endBlock();
+      from = lineStart;
+    }
+    column += text.length - lineStart;
+    if (from < text.length) block.push({ text: text.slice(from), kind });
+  }
+  endLine();
+  endBlock();
+  return blocks;
+}
+
 /**
  * Valid JSON indented like `JSON.stringify(value, null, 2)`, but from its own text: numbers keep
  * every digit and repeated keys stay, so the view never shows a value the server did not send.

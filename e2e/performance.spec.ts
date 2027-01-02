@@ -338,6 +338,25 @@ test('keeps typing and switching quick beside a long code file', async ({ page }
   expect(timings.tabOnSlowComputer).toBeLessThan(200);
 });
 
+test('shows a long response quickly in both presentations', async ({ page }) => {
+  await installLargeInstance(page);
+  await signIn(page);
+  await pasteUrl(page, largeInstanceUrl);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  await page.getByRole('button', { name: /file-0\.html/ }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByTestId('response-body')).toContainText('Alpine lake review 1299');
+  const presentation = page.getByRole('group', { name: 'Response presentation' });
+  const samples: number[] = [];
+  for (const name of ['As received', 'Formatted', 'As received', 'Formatted']) {
+    samples.push(await nextPaintAfterClick(presentation.getByRole('button', { name })));
+    await expect(page.getByTestId('response-body')).toContainText('Alpine lake review 1299');
+  }
+  const painted = percentile(samples, 0.95);
+  console.info('BROWSER PERF response presentation', { painted });
+  expect(painted).toBeLessThan(150);
+});
+
 test('finishes a page of rows on a slow computer while requests are answered', async ({ page }) => {
   await installLargeInstance(page, { otherModels: 200 });
   await signIn(page);

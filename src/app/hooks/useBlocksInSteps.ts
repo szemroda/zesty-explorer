@@ -1,7 +1,10 @@
 import { useSteps } from './useSteps';
 
-/** Source is laid out in blocks of this many lines. */
+/** Source and colored responses are laid out in blocks of this many lines. */
 export const linesPerBlock = 50;
+
+/** Of a line that doesn't wrap, in pixels. */
+export const lineHeight = 24;
 
 /** The blocks of lines to render now, from `first` up to but without `end`. */
 export interface ShownBlocks {
